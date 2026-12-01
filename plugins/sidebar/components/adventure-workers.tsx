@@ -1,10 +1,10 @@
+import { useVisibleSidebarThreads } from "../lib/use-visible-sidebar-threads";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   experimental_useProviders,
-  experimental_useSidebarThreads,
 } from "@get-bb/plugin-sdk/app";
 import type { ProjectTree } from "../lib/project-tree-schema";
-import { useClientState } from "../lib/client-state";
+import { useClientState, useDraftKeys } from "../lib/client-state";
 import { adventureRows, type WorkerRow } from "../lib/adventure-rows";
 import {
   modelLabel,
@@ -15,7 +15,6 @@ import {
 import { projectLabel } from "../lib/project-schema";
 import { threadTitle } from "../lib/status";
 import { containsThread, type ThreadNode } from "../lib/thread-tree";
-import { useBranchPullRequestEligibility } from "../lib/use-branch-pull-request-eligibility";
 import { HostIcon } from "../lib/host-icon";
 import { GroupCount } from "./group-count";
 import { ThreadChildren } from "./thread-children";
@@ -61,9 +60,10 @@ export function AdventureWorkers({
   onNavigate: () => void;
   onError: (error: unknown) => void;
 }) {
-  const native = experimental_useSidebarThreads();
+  const native = useVisibleSidebarThreads();
   const { providers } = experimental_useProviders();
   const client = useClientState();
+  const drafts = useDraftKeys(client.drafts);
   const listing = client.workerListing;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -71,22 +71,9 @@ export function AdventureWorkers({
     return () => window.clearInterval(timer);
   }, []);
   const { workers, others } = useMemo(
-    () => adventureRows(project, native.threads, client.drafts, facts, listing.sortBy),
-    [project, native.threads, client.drafts, facts, listing.sortBy],
+    () => adventureRows(project, native.threads, drafts, facts, listing.sortBy),
+    [project, native.threads, drafts, facts, listing.sortBy],
   );
-  const listedIds = useMemo(() => {
-    const ids: string[] = [];
-    const collect = (nodes: readonly ThreadNode[]) => {
-      for (const node of nodes) {
-        ids.push(node.thread.id);
-        collect(node.children);
-      }
-    };
-    collect(workers.map((w) => w.node));
-    collect(others);
-    return ids;
-  }, [workers, others]);
-  const branchPrEligible = useBranchPullRequestEligibility(listedIds);
   const byThread = new Map(workers.map((w) => [w.node.thread.id, w]));
   const providerNames = new Map(providers.map((p) => [p.id, p.displayName]));
   const providerRecords = new Map<string, ProviderIconRecord>(
@@ -109,7 +96,6 @@ export function AdventureWorkers({
         provider={providerNames.get(thread.providerId) ?? thread.providerId}
         providerRecord={providerRecords.get(thread.providerId) ?? { id: thread.providerId }}
         active={activeThreadId === thread.id}
-        branchPullRequestEligible={branchPrEligible.get(thread.id)}
         worker={
           worker && {
             ref: worker.ref,

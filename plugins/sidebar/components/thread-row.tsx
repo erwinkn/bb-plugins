@@ -2,7 +2,6 @@ import { useDraggable, useDroppable } from "@dnd-kit/core";
 import * as Menu from "@radix-ui/react-context-menu";
 import * as Popover from "@radix-ui/react-popover";
 import {
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -12,8 +11,9 @@ import {
   useRpc,
   useBbNavigate,
   experimental_ProviderIcon as ProviderIcon,
-  experimental_useSidebarThreadActions,
-  experimental_useSidebarThreadPullRequest,
+  useSdk,
+  experimental_useThreadActions,
+  experimental_ThreadRowMetadata as ThreadRowMetadata,
   experimental_useSidebarThreadSplit,
   type ExperimentalProviderIconProps,
   type PluginSidebarThread,
@@ -36,7 +36,6 @@ import {
 import { menuItemClass } from "./menus";
 import { usePortalScopeProps } from "../lib/portal-scope";
 import { relativeAge } from "../lib/time";
-import { PullRequestChip, PullRequestChipSpace } from "./pull-request";
 import { StatusIcon } from "./status-icon";
 import { ArchiveIcon } from "./archive-icon";
 import { ThreadInfo } from "./thread-info";
@@ -48,17 +47,6 @@ import { useLongPressMenu } from "../lib/use-long-press-menu";
 import { useFinePointer } from "../lib/use-fine-pointer";
 import { projectHueStep } from "../lib/project-hue";
 import { withoutRef } from "../lib/adventure-rows";
-
-/**
- * `experimental_useSidebarThreadActions` plus the prefetch member newer hosts
- * add; optional so rows stay a no-op on hosts without it.
- */
-type SidebarThreadActionsWithPrefetch = ReturnType<
-  typeof experimental_useSidebarThreadActions
-> & {
-  /** Warms a thread after a short hover-intent delay; returns its cancel. */
-  experimental_prefetch?: (threadId: string) => () => void;
-};
 
 /** The provider record `experimental_ProviderIcon` reads artwork from. */
 export type ProviderIconRecord = ExperimentalProviderIconProps["provider"];
@@ -116,7 +104,6 @@ export function ThreadRow({
   sortBy,
   singleLine = false,
   nesting,
-  branchPullRequestEligible = true,
   snooze,
   worker,
   onNavigate,
@@ -145,12 +132,6 @@ export function ThreadRow({
   now: number;
   sortBy: SortBy;
   nesting?: ThreadRowNesting;
-  /**
-   * False hides BB's environment branch PR: on a shared project checkout or
-   * the default branch that PR is not the thread's own. Unevaluated threads
-   * default to showing it.
-   */
-  branchPullRequestEligible?: boolean;
   /** Snooze state and presets; omitted rows (archives) offer no snooze. */
   snooze?: ThreadRowSnooze;
   /**
@@ -165,8 +146,7 @@ export function ThreadRow({
   const changeSnooze = useSnoozeChange(onError);
   const navigate = useBbNavigate();
   const nested = depth > 0;
-  const actions: SidebarThreadActionsWithPrefetch =
-    experimental_useSidebarThreadActions();
+  const sdk = useSdk();
   const scope = usePortalScopeProps();
   const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -182,18 +162,6 @@ export function ThreadRow({
   const menuOpenedPicker = useRef(false);
   const rowRef = useRef<HTMLAnchorElement>(null);
   const restoreRowFocus = useRef(false);
-  // Cancels the pending hover/focus prefetch; undefined when idle or when the
-  // host predates `experimental_prefetch`.
-  const cancelPrefetch = useRef<(() => void) | undefined>(undefined);
-  const startPrefetch = () => {
-    cancelPrefetch.current?.();
-    cancelPrefetch.current = actions.experimental_prefetch?.(thread.id);
-  };
-  const stopPrefetch = () => {
-    cancelPrefetch.current?.();
-    cancelPrefetch.current = undefined;
-  };
-  useEffect(() => () => cancelPrefetch.current?.(), []);
   const closeEditor = () => {
     restoreRowFocus.current = true;
     setEditing(false);
@@ -234,15 +202,6 @@ export function ThreadRow({
   const { splitProps, isAvailable } = experimental_useSidebarThreadSplit(
     thread.id,
   );
-  const { pullRequest: environmentPullRequest } =
-    experimental_useSidebarThreadPullRequest(thread.id);
-  // The environment's branch PR only counts as the thread's own when the
-  // environment is a thread-dedicated worktree on a non-default branch; a
-  // shared project checkout's PR must not be attributed to every thread on
-  // it.
-  const pullRequest = branchPullRequestEligible
-    ? environmentPullRequest
-    : null;
   const title = threadTitle(thread);
   const shownTitle = worker ? withoutRef(title, worker.ref) : title;
   const branch = worker ? undefined : thread.environment?.branchName;
@@ -268,12 +227,6 @@ export function ThreadRow({
       })
       .catch(onError);
   };
-  const openPullRequest = (url: string) => {
-    // BB's browser preference: a tab of its in-app browser on desktop, else
-    // the external browser. A host without the URL opener gets a new tab.
-    if (!navigate.openUrl(url))
-      window.open(url, "_blank", "noopener,noreferrer");
-  };
   const timestamp = sortTime(thread, sortBy);
   const age = (
     <time
@@ -286,7 +239,7 @@ export function ThreadRow({
   );
   const open = (split = false) => {
     if (thread.isArchived) navigate.toThread(thread.id);
-    else actions.open(thread.id, { split });
+    else navigate.toThread(thread.id, { split });
     // Opening a woke thread clears its attention signal.
     if (snooze?.woke) changeSnooze({ action: "acknowledge", threadId: thread.id });
     onNavigate();
@@ -318,14 +271,8 @@ export function ThreadRow({
       <div
         data-thread-status={thread.isArchived ? "archived" : status}
         data-thread-snoozed={sleeping ? "" : undefined}
-        onPointerEnter={() => {
-          setHovered(true);
-          startPrefetch();
-        }}
-        onPointerLeave={() => {
-          setHovered(false);
-          stopPrefetch();
-        }}
+        onPointerEnter={() => setHovered(true)}
+        onPointerLeave={() => setHovered(false)}
         className={`group relative flex min-w-0 items-center rounded-md ${active ? "bg-accent text-accent-foreground" : `${status === "attention" && !thread.isArchived ? "bg-[var(--surface-attention)]" : ""} hover:bg-accent/60`} ${nestTargetState ? NEST_TARGET_STATE_CLASS[nestTargetState] : ""} ${draggable.isDragging ? "opacity-50" : ""}`}
       >
         {accentStep !== null && (
@@ -360,7 +307,7 @@ export function ThreadRow({
               setRenameError(null);
               renameInputRef.current?.focus();
               try {
-                await actions.rename(thread.id, nextTitle);
+                await sdk.threads.update({ threadId: thread.id, title: nextTitle });
                 closeEditor();
               } catch {
                 setRenameError("Could not rename the thread. Try again.");
@@ -400,7 +347,6 @@ export function ThreadRow({
             project={project}
             provider={provider}
             parent={parent}
-            pullRequest={pullRequest}
             disabled={menuOpen}
           >
             <Menu.Trigger asChild>
@@ -410,14 +356,12 @@ export function ThreadRow({
                 {...(dndEnabled ? { "aria-roledescription": "draggable" } : {})}
                 {...(!thread.isArchived ? splitProps : {})}
                 {...longPress}
-                href={`/projects/${encodeURIComponent(thread.projectId)}/threads/${encodeURIComponent(thread.id)}`}
+                href={thread.href}
                 draggable={false}
                 data-sidebar-thread-shortcut-target=""
                 data-sidebar-thread-id={thread.id}
                 aria-current={active ? "page" : undefined}
                 aria-haspopup="menu"
-                onFocus={startPrefetch}
-                onBlur={stopPrefetch}
                 onPointerDown={(event) => {
                   suppressClick.current = false;
                   longPress.onPointerDown(event);
@@ -575,20 +519,13 @@ export function ThreadRow({
                           {worker.ref}
                         </span>
                       )}
-                      {pullRequest && (
-                        <PullRequestChipSpace pullRequest={pullRequest} />
-                      )}
+                      <ThreadRowMetadata thread={thread} />
                       {showProject && (
-                        <>
-                          {pullRequest && (
-                            <span aria-hidden="true">·</span>
-                          )}
-                          <span className="shrink-0">{project}</span>
-                        </>
+                        <span className="shrink-0">{project}</span>
                       )}
                       {branch && (
                         <>
-                          {(pullRequest || showProject) && (
+                          {showProject && (
                             <span aria-hidden="true">·</span>
                           )}
                           <span
@@ -624,32 +561,6 @@ export function ThreadRow({
               </a>
             </Menu.Trigger>
           </ThreadInfo>
-          {pullRequest && !singleLine && (
-            // The chip's own link sits beside the row link, over the space the
-            // row keeps for it: the same left padding, the second line's
-            // height above the row's bottom padding, and an invisible copy of
-            // any parent arrow before it. Only the chip takes pointer events.
-            <span
-              data-thread-pull-request-layer=""
-              className={`pointer-events-none absolute bottom-2 flex h-4 items-center gap-1 text-xs leading-4 text-[var(--subtle-foreground)]`}
-              style={{ left: `${nested ? 1.75 + (depth - 1) * 1.5 : 0.5}rem` }}
-            >
-              {thread.parentThreadId && !nested && !worker && (
-                <span aria-hidden="true" className="invisible">
-                  ↳
-                </span>
-              )}
-              {worker && (
-                <span aria-hidden="true" className="invisible tabular-nums">
-                  {worker.ref}
-                </span>
-              )}
-              <PullRequestChip
-                pullRequest={pullRequest}
-                onOpen={openPullRequest}
-              />
-            </span>
-          )}
           <Menu.Portal>
             <Menu.Content
               {...scope}
@@ -688,16 +599,7 @@ export function ThreadRow({
                   >
                     Rename
                   </Menu.Item>
-                  <Menu.Item
-                    className={menuItemClass}
-                    onSelect={() => {
-                      void actions
-                        .setRead(thread.id, thread.isUnread)
-                        .catch(onError);
-                    }}
-                  >
-                    Mark as {thread.isUnread ? "read" : "unread"}
-                  </Menu.Item>
+                  <CoreMenuItem thread={thread} actionKey="bb--core/read" />
                   {canSnooze && sleeping && (
                     <Menu.Item className={menuItemClass} onSelect={unsnooze}>
                       Unsnooze
@@ -744,16 +646,7 @@ export function ThreadRow({
                       </Menu.Portal>
                     </Menu.Sub>
                   )}
-                  <Menu.Item
-                    className={menuItemClass}
-                    onSelect={() => {
-                      void actions
-                        .setPinned(thread.id, !thread.isPinned)
-                        .catch(onError);
-                    }}
-                  >
-                    {thread.isPinned ? "Unpin" : "Pin"}
-                  </Menu.Item>
+                  <CoreMenuItem thread={thread} actionKey="bb--core/pin" />
                   {nesting && nesting.candidates.length > 0 && (
                     <Menu.Sub>
                       <Menu.SubTrigger className={menuItemClass}>
@@ -822,5 +715,17 @@ export function ThreadRow({
       </Popover.Root>
       {children}
     </li>
+  );
+}
+
+function CoreMenuItem({ thread, actionKey }: { thread: PluginSidebarThread; actionKey: string }) {
+  const [entry] = experimental_useThreadActions({
+    ...thread,
+    environment: thread.environment?.id ? { id: thread.environment.id, path: thread.environment.path } : null,
+  }, { keys: [actionKey] });
+  return entry && (
+    <Menu.Item className={menuItemClass} disabled={entry.action.disabled} onSelect={() => void entry.action.run()}>
+      {entry.action.label}
+    </Menu.Item>
   );
 }

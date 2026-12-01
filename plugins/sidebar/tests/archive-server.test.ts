@@ -107,6 +107,8 @@ describe("archive API", () => {
           list: async () => [
             {
               ...makeThreadResponse({ id: "old", archivedAt: 123 }),
+              environmentPath: null,
+              environmentIsWorktree: null,
               environmentName: null,
               environmentBranchName: null,
               environmentProviderId: null,

@@ -116,7 +116,7 @@ describe("adventureRows", () => {
     expect(group({ indicator: "runtime" }, stale)).toBe("working");
     expect(group({ indicator: "unread-error" }, stale)).toBe("stopped");
     // An unread error outranks work the host still counts (plan mode), as in statusOf.
-    expect(group({ indicator: "unread-error", activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 1, goals: 0 } }, stale)).toBe("stopped");
+    expect(group({ indicator: "unread-error", activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 1 } }, stale)).toBe("stopped");
     expect(group({}, stale)).toBe("done");
     // A queued child the server knows keeps it waiting, with or without the error.
     expect(group({ indicator: "unread-error" }, { group: "working", quiet: "waiting", errored: "waiting" })).toBe("waiting");

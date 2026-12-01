@@ -5,11 +5,9 @@ import {
   loadPluginApp,
   renderSlot as renderSdkSlot,
 } from "@get-bb/plugin-sdk/testing/app";
-import type { PluginSidebarPullRequest } from "@get-bb/plugin-sdk/app";
 import { OTHER_THREADS, parseState, updateState } from "../lib/client-state";
 import { projectHueStep } from "../lib/project-hue";
 import { STATUS_COLOR_CLASS } from "../components/status-icon";
-import { pullRequestColorClass } from "../components/pull-request";
 import { thread, seedInitiativeCache } from "./fixtures";
 
 const app = await loadPluginApp(() => import("../app"));
@@ -36,27 +34,17 @@ const props = {
   Original: () => <p>BB fallback</p>,
 };
 const projects = [
-  { id: "project-1", name: "One", isPersonal: false },
-  { id: "project-2", name: "Two", isPersonal: false },
-  { id: "personal", name: "Personal", isPersonal: true },
+  { id: "project-1", name: "One", isPersonal: false, href: "/compose", settingsHref: "/settings" },
+  { id: "project-2", name: "Two", isPersonal: false, href: "/compose", settingsHref: "/settings" },
+  { id: "personal", name: "Personal", isPersonal: true, href: "/compose", settingsHref: "/settings" },
 ];
 const environment = {
   id: "env",
   name: "Local",
   branchName: "feat/colors",
   providerId: null,
-  workspaceDisplayKind: "managed-worktree" as const,
+  path: null, isWorktree: true, workspaceDisplayKind: "managed-worktree" as const,
 };
-const pullRequest = (
-  state: PluginSidebarPullRequest["state"],
-  attention: PluginSidebarPullRequest["attention"] = "none",
-): PluginSidebarPullRequest => ({
-  number: 7,
-  title: "Tint the sidebar",
-  url: "https://github.com/example/bb/pull/7",
-  state,
-  attention,
-});
 const threads = [
   thread({ id: "done", title: "Read reply", environment }),
   thread({ id: "unread", title: "New reply", isUnread: true, projectId: "project-2" }),
@@ -182,7 +170,7 @@ describe("provider and branch glyphs", () => {
     expect(codex.hasAttribute("data-provider-logo")).toBe(false);
   });
   it("puts a neutral git-branch glyph, as large as the pull request glyph, before the branch name", () => {
-    const slot = mount({ sidebarPullRequests: { done: pullRequest("open") } });
+    const slot = mount();
     const branch = row(slot, "done").querySelector("[data-thread-branch]")!;
     expect(branch.textContent).toBe("feat/colors");
     const glyph = branch.querySelector("[data-icon='GitBranch']")!;
@@ -190,8 +178,6 @@ describe("provider and branch glyphs", () => {
     expect(glyph.getAttribute("class") ?? "").not.toMatch(/text-\[|bbp-/);
     expect(glyph.classList.contains("size-3.5")).toBe(true);
     expect(glyph.classList.contains("size-3")).toBe(false);
-    const pullRequestGlyph = row(slot, "done").querySelector("[data-pull-request-state]")!;
-    expect(pullRequestGlyph.classList.contains("size-3.5")).toBe(true);
     // The flex row centers the glyph on the text.
     expect(branch.className).toContain("items-center");
     expect(row(slot, "unread").querySelector("[data-thread-branch]")).toBeNull();
@@ -280,8 +266,8 @@ describe("project header new thread", () => {
     expect(header.querySelector("[data-group-count]")).toBeNull();
     expect(header.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(button);
-    expect(slot.inspection.sidebarActionCalls).toEqual([
-      { method: "openNewThread", options: { projectId: "project-2", focusPrompt: true } },
+    expect(slot.inspection.navigateCalls).toEqual([
+      { method: "toCompose", options: { projectId: "project-2", focusPrompt: true } },
     ]);
     expect(props.onNavigate).toHaveBeenCalledTimes(1);
     // The header did not collapse.
@@ -307,8 +293,8 @@ describe("project header new thread", () => {
     expect(plus(slot, "project-1")).toBeNull();
     fireEvent.pointerOver(line);
     fireEvent.click(plus(slot, "project-1")!);
-    expect(slot.inspection.sidebarActionCalls).toEqual([
-      { method: "openNewThread", options: { projectId: "project-1", focusPrompt: true } },
+    expect(slot.inspection.navigateCalls).toEqual([
+      { method: "toCompose", options: { projectId: "project-1", focusPrompt: true } },
     ]);
   });
   it("gives an unknown project no '+'", () => {
@@ -323,57 +309,6 @@ describe("project header new thread", () => {
     expect(slot.getByRole("button", { name: "Unknown project" })).toBeTruthy();
     expect(plus(slot, "gone")).toBeNull();
     expect(plus(slot, "project-1")).not.toBeNull();
-  });
-});
-
-describe("pull request link", () => {
-  it("aligns chip colors to the palette roles", () => {
-    expect(pullRequestColorClass(pullRequest("merged", "merged"))).toBe("text-[var(--bbp-agent,var(--pr-merged))]");
-    expect(pullRequestColorClass(pullRequest("open"))).toBe("text-[var(--bbp-done,var(--success))]");
-    expect(pullRequestColorClass(pullRequest("open", "checks_failed"))).toBe("text-[var(--bbp-attention,var(--warning-text))]");
-    expect(pullRequestColorClass(pullRequest("closed", "closed"))).toBe("text-[var(--bbp-error,var(--destructive-text))]");
-    expect(pullRequestColorClass(pullRequest("draft", "draft"))).toBe("text-[var(--bbp-edit,var(--warning-text))]");
-  });
-  it("opens the pull request through BB's URL opener without selecting the row", () => {
-    const openUrl = vi.fn(() => true);
-    const slot = mount({ sidebarPullRequests: { done: pullRequest("open") }, openUrl });
-    const link = within(wrapper(slot, "done")).getByRole("link", { name: "Open pull request #7: Tint the sidebar" });
-    // A real link: modifier clicks, middle clicks and Copy Link are the browser's.
-    expect(link.tagName).toBe("A");
-    expect(link.getAttribute("href")).toBe("https://github.com/example/bb/pull/7");
-    expect(link.getAttribute("target")).toBe("_blank");
-    expect(link.getAttribute("data-thread-pull-request")).toBe("");
-    expect(link.querySelector("[data-pull-request-state='open']")).not.toBeNull();
-    expect(link.className).toContain("hover:underline");
-    // A link never nests another: the chip sits beside the row link, over the
-    // invisible space the row keeps for it.
-    expect(row(slot, "done").querySelector("a")).toBeNull();
-    expect(row(slot, "done").contains(link)).toBe(false);
-    expect(row(slot, "done").querySelector("[data-thread-pull-request-space]")!.getAttribute("aria-hidden")).toBe("true");
-    // A plain left click (or Enter, which clicks a link) takes BB's browser preference.
-    expect(fireEvent.click(link)).toBe(false);
-    expect(openUrl).toHaveBeenCalledWith("https://github.com/example/bb/pull/7");
-    expect(slot.inspection.navigateCalls).toEqual([{ method: "openUrl", url: "https://github.com/example/bb/pull/7" }]);
-    // Modifier and middle clicks keep the anchor's default and never reach the row.
-    expect(fireEvent.click(link, { metaKey: true })).toBe(true);
-    expect(fireEvent.click(link, { button: 1 })).toBe(true);
-    expect(openUrl).toHaveBeenCalledTimes(1);
-    expect(slot.inspection.sidebarActionCalls).toEqual([]);
-    expect(props.onNavigate).not.toHaveBeenCalled();
-    // The context menu is the browser's own (Copy Link), not the row's.
-    expect(fireEvent.contextMenu(link)).toBe(true);
-    expect(slot.queryByRole("menu")).toBeNull();
-  });
-  it("falls back to a new tab when the host declines the URL", () => {
-    const open = vi.spyOn(window, "open").mockImplementation(() => null);
-    try {
-      const slot = mount({ sidebarPullRequests: { done: pullRequest("merged", "merged") }, openUrl: () => false });
-      fireEvent.click(within(wrapper(slot, "done")).getByRole("link", { name: /pull request/ }));
-      expect(open).toHaveBeenCalledWith("https://github.com/example/bb/pull/7", "_blank", "noopener,noreferrer");
-      expect(slot.inspection.sidebarActionCalls).toEqual([]);
-    } finally {
-      open.mockRestore();
-    }
   });
 });
 
@@ -401,7 +336,7 @@ describe("hover archive", () => {
     fireEvent.click(within(working).getByRole("button", { name: "Archive thread" }));
     await act(async () => {});
     expect(archiveTree).toHaveBeenCalledWith({ threadId: "working" });
-    expect(slot.inspection.sidebarActionCalls).toEqual([]);
+    expect(slot.inspection.navigateCalls).toEqual([]);
     expect(props.onNavigate).not.toHaveBeenCalled();
   });
   it("keeps the marker on touch viewports", () => {

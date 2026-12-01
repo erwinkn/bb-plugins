@@ -1,7 +1,6 @@
 import { useEffect, useRef, type ComponentType } from "react";
 import {
   QueryClientProvider,
-  keepPreviousData,
   queryOptions,
   replaceEqualDeep,
   useQueryClient,
@@ -18,8 +17,6 @@ import { z } from "zod";
 import type { projectModeContract } from "./project-mode-contract";
 import type { snoozeContract } from "./snooze-contract";
 import type { archiveContract, ArchivedThread } from "./archive-contract";
-import type { branchPullRequestContract } from "./branch-pull-request-contract";
-import { BRANCH_PULL_REQUESTS_CHANGED } from "./branch-pull-request";
 import { treeSchema } from "./project-tree-schema";
 import { projectOrderDocSchema } from "./project-order-schema";
 import { adventureWorkerSchema, type AdventureWorker } from "./adventure-workers";
@@ -64,8 +61,6 @@ export const queryKeys = {
   snoozes: ["snoozes"] as const,
   snoozePresets: ["snooze-presets"] as const,
   archives: ["archives"] as const,
-  allBranchPullRequests: ["branch-pull-requests"] as const,
-  branchPullRequests: (idsKey: string) => ["branch-pull-requests", idsKey] as const,
 };
 
 const treeDataSchema = z.object({
@@ -221,6 +216,17 @@ export const snoozePresetsQuery = (api: SnoozeApi) =>
 function sidebarThread(thread: ArchivedThread): PluginSidebarThread {
   return {
     ...thread,
+    lifecycleOwnerThreadId: null,
+    parentNotifications: "auto",
+    sourceThreadId: null,
+    status: "idle",
+    runtimeStatus: "idle",
+    queuedWork: "none",
+    pinnedAt: null,
+    pinSortKey: null,
+    isHidden: false,
+    displayTitle: thread.title ?? thread.titleFallback ?? thread.id,
+    href: `/projects/${encodeURIComponent(thread.projectId)}/threads/${encodeURIComponent(thread.id)}`,
     sectionId: null,
     originKind: null,
     originPluginId: null,
@@ -230,7 +236,6 @@ function sidebarThread(thread: ArchivedThread): PluginSidebarThread {
       backgroundAgents: 0,
       backgroundCommands: 0,
       planMode: 0,
-      goals: 0,
     },
     indicator: "none",
     indicatorLabel: null,
@@ -244,6 +249,8 @@ function sidebarThread(thread: ArchivedThread): PluginSidebarThread {
       ? {
           id: thread.environmentId,
           name: thread.environmentName,
+          path: thread.environmentPath,
+          isWorktree: thread.environmentIsWorktree,
           branchName: thread.environmentBranchName,
           providerId: thread.environmentProviderId,
           workspaceDisplayKind: thread.environmentWorkspaceDisplayKind,
@@ -269,52 +276,6 @@ export const archivesQuery = (api: PluginRpcClient<typeof archiveContract>) =>
     },
   });
 
-/** The most thread ids the contract takes in one call. */
-const ELIGIBILITY_BATCH = 1000;
-
-/**
- * Whether each listed thread's environment branch PR is its own, in one bulk
- * call per id set. Each new set is read, even one seen before (a thread's
- * checkout may have changed since), as is every set on reconnection or on the
- * server's BRANCH_PULL_REQUESTS_CHANGED, and the shown set on the safety poll
- * (the server answers from memory, so a poll costs it no read); the last
- * answer shows until the new one lands.
- */
-export const branchPullRequestsQuery = (
-  api: PluginRpcClient<typeof branchPullRequestContract>,
-  idsKey: string,
-) =>
-  queryOptions({
-    queryKey: queryKeys.branchPullRequests(idsKey),
-    // Reading `signal` lets TanStack cancel the read once the list moves to
-    // another set: a late answer for a set nobody shows is never cached, so it
-    // cannot pass for newer than the answer that followed it.
-    queryFn: async ({ signal }) => {
-      // No ids, no call. The contract caps one call at ELIGIBILITY_BATCH ids
-      // (an open archive list holds thousands), so a larger set reads in
-      // several calls whose answers merge.
-      const ids = idsKey === "" ? [] : idsKey.split("\0");
-      const batches: string[][] = [];
-      for (let start = 0; start < ids.length; start += ELIGIBILITY_BATCH)
-        batches.push(ids.slice(start, start + ELIGIBILITY_BATCH));
-      const answers = await Promise.all(
-        batches.map((threadIds) =>
-          deadline(api.call("branchPullRequestEligibility", { threadIds })),
-        ),
-      );
-      signal.throwIfAborted();
-      return Object.assign({}, ...answers.map((answer) => answer.eligible)) as Record<
-        string,
-        boolean
-      >;
-    },
-    staleTime: 0,
-    refetchOnWindowFocus: false,
-    refetchInterval: SAFETY_POLL_MS,
-    gcTime: 60_000,
-    placeholderData: keepPreviousData,
-  });
-
 /**
  * Routes the plugin's realtime signals to the queries they concern. A signal
  * carrying the new document applies it; the rest refresh their keys. Signals
@@ -334,9 +295,6 @@ function QuerySync() {
     refresh(client, typeof projectId === "string" ? queryKeys.workers(projectId) : ["adventure-workers"]);
   });
   useRealtime(INITIATIVE_THREADS_CHANGED, () => refresh(client, queryKeys.threadIds));
-  useRealtime(BRANCH_PULL_REQUESTS_CHANGED, () =>
-    refresh(client, queryKeys.allBranchPullRequests),
-  );
   useRealtime("archives-changed", () => refresh(client, queryKeys.archives));
   useRealtime(SNOOZE_CHANNEL, (payload) => {
     const parsed = snoozeDocSchema.safeParse(payload);

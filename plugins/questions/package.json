@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "type": "module",
   "engines": {
-    "bb": ">=0.43.1",
-    "bbPluginSdk": ">=0.4.47"
+    "bb": ">=0.50.1",
+    "bbPluginSdk": ">=0.6.157"
   },
   "bb": {
     "name": "Questions",
@@ -20,7 +20,7 @@
     "zod": "^4.3.6"
   },
   "devDependencies": {
-    "@get-bb/plugin-sdk": "0.4.87",
+    "@get-bb/plugin-sdk": "0.6.157",
     "@testing-library/react": "^16.3.0",
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.0.0",

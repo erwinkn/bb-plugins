@@ -2,7 +2,7 @@
 // questions right here; a panel round renders a compact card that opens
 // the side panel. Attributes are untrusted: the round is fetched by id.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useBbNavigate, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
+import { experimental_useAppPanel, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
 import type { PluginMessageDirectiveProps, PluginPendingInteractionProps } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import type { rpcContract } from "../../server";
@@ -15,10 +15,10 @@ import { Icon } from "@/components/ui/icon";
 import { QuestionEditor } from "./QuestionEditor";
 import { reportOutcome } from "./QuestionsPanel";
 
-export const QUESTIONS_ACTION_ID = "questions";
+import { QUESTIONS_TAB } from "./HeaderControl";
 
 function RoundCard({ threadId, round, answers, cancel }: { threadId: string; round: Round; answers: AnswerState[]; cancel?: () => Promise<void> }) {
-  const navigate = useBbNavigate();
+  const panel = experimental_useAppPanel();
   const submitted = round.questions.filter((question) => {
     const state = answers.find((item) => item.questionId === question.id);
     return state?.submitted !== null && state?.submitted !== undefined;
@@ -39,7 +39,7 @@ function RoundCard({ threadId, round, answers, cancel }: { threadId: string; rou
         onClick={() => {
           // No params: the host would open a second tab for a new params value.
           requestRound(threadId, round.id);
-          const opened = navigate.openThreadPanel({ actionId: QUESTIONS_ACTION_ID, title: "Questions" });
+          const opened = panel.openTab({ tab: QUESTIONS_TAB, title: "Questions" });
           if (!opened) {
             takeRequestedRound(threadId);
             toast.error("Open Questions from the panel launcher; this view has no side panel.");

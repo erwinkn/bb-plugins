@@ -99,7 +99,7 @@ Adventures…"; a picked Other threads draws at once.
 
 **Workers.** The section of a picked Adventure is titled with its name. The
 coordinator comes first, labelled "Coordinator", without the threads it
-spawned. Each worker is an ordinary thread row (status, hover prefetch, the
+spawned. Each worker is an ordinary thread row (status, the
 row menu, split and PR chip) whose title drops the leading worker id BB
 titles start with; its second line starts with the id (W474) and ends with
 the model and reasoning level from its Adventures execution profile ("Opus
@@ -155,7 +155,7 @@ without models.
 so two views of a query read it once. The tree and order, worker facts,
 Adventure thread ids and both snooze documents are saved to `localStorage` and
 restored before the first render, so a cold open draws them at once and reads
-each again in the background; the archive list, branch-PR eligibility and
+each again in the background; the archive list and
 thread ancestry stay in memory. Realtime signals drive the reads: a signal
 marks its queries stale and reads the ones on screen once, 200 ms after a
 burst, and a read in flight finishes and is followed by exactly one more (its
@@ -321,7 +321,7 @@ the limit.
 | --------------- | --------------------------------------------------------------------------- |
 | Needs Attention | Pending question or approval, an unread run error, or a snooze that ended.  |
 | Unread          | No current work; BB reports an unread reply.                                |
-| Working         | A live runtime, background agent, command, workflow, plan, or goal.         |
+| Working         | A live runtime, background agent, command, workflow, or plan.         |
 | Draft           | No attention, work, or unread reply; an unsent draft is known.              |
 | Done            | None of the above. This means idle and read, not confirmed task completion. |
 
@@ -438,35 +438,14 @@ branch. Under a project header the project name is omitted, because it would
 repeat the header; pinned rows keep it. Rows under **No project** have no
 project metadata at all, so they collapse to a single line: the title, the
 status marker, and the age. The age for the selected date sits at the right end of
-that line and refreshes each minute. The pull request indicator is the branch PR BB reports for the thread's
-environment: a state-colored icon and its number, green for open, purple for
-merged, red for closed, edit amber for a draft, and attention amber when an
-open pull request needs you. It is a real link to the PR, and never inside
-the row's link (a link can't nest a link): the row link keeps an invisible,
-`aria-hidden` copy of the chip so the line lays out as before, and the chip's
-own link sits beside the row link, absolutely positioned over that space with
-the row's left padding, bottom padding and line height. Modifier clicks,
-middle clicks and Copy Link behave natively on both links, and pressing the
-chip never selects the row, drags it, or opens the row's menus. It underlines on hover; a plain click, a
-tap, or Enter opens the pull request. It opens through BB's URL opener (`useBbNavigate().openUrl`),
-which follows the client's link preference: a tab of BB's built-in browser on
-desktop when "open links in the app browser" is on (the default), the
-external browser otherwise, and a plain new tab on a host without the opener.
-Metadata
-that does not fit fades out before the age instead of showing an ellipsis;
-the title fades before the status marker. The provider, the full branch, and
-the pull request title appear in an instant info card to the right on hover
-or keyboard focus. The pull request lookup uses BB's per-row sidebar hook, so
-BB owns its polling and staleness rules, but the chip only shows when the
-`branchPullRequestEligibility` RPC reports the thread's environment as
-eligible — a thread-dedicated worktree on a non-default branch. On a shared
-project checkout that PR belongs to the checkout, not to each thread on it,
-so it is hidden. One bulk call covers the whole visible list, re-read on
-mount, when the listed threads change, and on every realtime reconnection.
+that line and refreshes each minute. BB renders its registered metadata here, including the GitHub PR status badge
+when that plugin supplies one. Clicking metadata opens the thread. The row’s
+info card shows the full branch, project and provider on hover or focus.
+
 The card uses a 14 px title and 12 px details, with visible labels and values
 aligned in two columns. The branch and parent stay fully readable. Labels,
 provider, and dates use BB's subtle text color; status and values use the normal
-foreground. Only the status and the pull request have icons. Missing fields
+foreground. Missing fields
 are omitted.
 It uses BB's reported machine name, not a guessed local/cloud label. There is
 no environment management action. Long text wraps, and the card adjusts at
@@ -594,29 +573,18 @@ metadata as `{ snoozed: true, snoozedUntil }` in the `sidebar` namespace
 for agents and other plugins, and removed when the snooze ends.
 
 There is no snooze entry in the thread header's ellipsis menu: that menu is
-host-owned with no plugin slot (see *Desired upstream changes* in the root
-README).
+host-owned.
 
 ## Draft limits
 
-SDK 0.4.47 does not expose saved composer drafts in its thread list. An invisible
-composer banner observes public `useComposerView()` state, including attachment-only
-drafts. Only a thread/project ID and a draft-present flag are saved in this
-plugin's versioned localStorage key. Prompt text and attachments are never saved
-by the plugin.
-
-- Existing drafts become known when you open their composer once.
-- Draft flags stay after navigation and reload on this client.
-- Clearing text and attachments removes the flag when the composer is observed.
-- New-thread drafts appear as “New thread draft” under their project.
-- Queued messages and side chats are not treated as unsent main-thread drafts.
-- The SDK has no global draft-clear event. A draft cleared while the plugin is
-  disabled can have an old flag until you reopen its composer.
-- Drafts are client-local. Another device can have a different draft state.
+BB supplies the set of thread IDs with an unsent draft on this client. For new
+threads, the plugin observes the project composer and stores the project ID
+while text or attachments are present. These appear as “New thread draft”
+under the project. Clearing the composer removes the project flag.
 
 ## Local installation
 
-Requires BB 0.43.1 or later and Plugin SDK 0.4.87 or later. The saved-flag
+Requires BB 0.50.1 or later and Plugin SDK 0.6.157 or later. The saved-flag
 mirror uses per-thread plugin metadata, which arrived in BB 0.43.1.
 
 ```sh
@@ -677,10 +645,8 @@ Colors follow the theme plugin's palette roles with BB's own tokens as
 fallbacks, written as `var(--bbp-x, var(<BB token>))` so the look degrades to
 BB's defaults when the BB Color palette is not selected: attention amber
 (`--bbp-attention` / `--warning-text`), unread and files blue (`--bbp-file` /
-`--timeline-accent`), working and open green (`--bbp-done` / `--success`),
-errors and closed red (`--bbp-error` / `--destructive-text`), agents, drafts,
-and merged purple (`--bbp-agent` / `--pr-merged`), and draft
-pull requests in the edit amber (`--bbp-edit` / `--warning-text`). Every status
+`--timeline-accent`), working green (`--bbp-done` / `--success`),
+errors red (`--bbp-error` / `--destructive-text`), agents and drafts purple (`--bbp-agent` / `--pr-merged`). Every status
 keeps its own shape, so color never carries it alone; colored text only uses
 BB's `-text` tokens.
 

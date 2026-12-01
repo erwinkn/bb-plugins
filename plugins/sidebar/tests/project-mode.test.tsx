@@ -139,8 +139,8 @@ const richThreads = [
   }),
 ];
 const nativeProjects = [
-  { id: "project-1", name: "Repository", isPersonal: false },
-  { id: "project-2", name: "Second repo", isPersonal: false },
+  { id: "project-1", name: "Repository", isPersonal: false, href: "/compose", settingsHref: "/settings" },
+  { id: "project-2", name: "Second repo", isPersonal: false, href: "/compose", settingsHref: "/settings" },
 ];
 function mount(
   available = true,
@@ -183,7 +183,6 @@ function mount(
         return save(input as { expectedRevision: number; order: string[] });
       },
       renameTreeProject: async () => ({}),
-      branchPullRequestEligibility: async () => ({ eligible: {} }),
       // The thread list below the Initiatives hides their threads.
       initiativeThreads: async () => ({
         available: true,
@@ -511,7 +510,7 @@ describe("Projects sidebar mode", () => {
           isCompactViewport={false}
           searchQuery=""
           onNavigate={onNavigate}
-          Original={() => null}
+
         />,
       );
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });

@@ -1,3 +1,4 @@
+import { useVisibleSidebarThreads } from "./lib/use-visible-sidebar-threads";
 import { DndContext, DragOverlay, useDroppable } from "@dnd-kit/core";
 import { AdventuresSection } from "./components/project-mode";
 import {
@@ -11,8 +12,8 @@ import {
 } from "react";
 import {
   definePluginApp,
-  experimental_useSidebarThreads,
-  experimental_useSidebarThreadActions,
+  useSdk,
+  useBbNavigate,
   experimental_useProviders,
   useRealtimeConnectionState,
   useRpc,
@@ -32,7 +33,7 @@ import {
 import {
   toggleValue,
   updateState,
-  useClientState,
+  useClientState, useDraftKeys,
 } from "./lib/client-state";
 import { useArchives } from "./lib/use-archives";
 import {
@@ -45,7 +46,6 @@ import { withQueries } from "./lib/queries";
 import { isSleeping, isWoke, type SnoozeEntry } from "./lib/snooze-schema";
 import { SnoozeSettings } from "./components/snooze-settings";
 import { useUiPreferences } from "./lib/use-ui-preferences";
-import { useBranchPullRequestEligibility } from "./lib/use-branch-pull-request-eligibility";
 import { ListingMenu } from "./components/menus";
 import { sectionActionClass } from "./components/section-header";
 import { ProjectHeaderMenu } from "./components/project-header-menu";
@@ -228,26 +228,6 @@ function Group({
   );
 }
 
-// Thread arrays arrive with a fresh identity per host update, but a
-// content-checked snapshot keeps memoized derivations stable across unrelated
-// re-renders and still notices in-place edits (the test harness mutates the
-// same array to model an update).
-function useStableArray<T>(value: readonly T[]): readonly T[] {
-  const ref = useRef<{ snapshot: readonly T[]; result: readonly T[] } | null>(
-    null,
-  );
-  const prev = ref.current;
-  if (
-    prev &&
-    prev.snapshot.length === value.length &&
-    prev.snapshot.every((item, index) => item === value[index])
-  )
-    return prev.result;
-  const result = [...value];
-  ref.current = { snapshot: result, result };
-  return result;
-}
-
 /**
  * The Adventures picker, then the selected Adventure's workers or, when
  * Other threads is picked, every thread outside the Adventures, grouped and
@@ -255,10 +235,10 @@ function useStableArray<T>(value: readonly T[]): readonly T[] {
  * default); the selected Adventure never changes that list.
  */
 function ThreadsList(props: PluginThreadListProps) {
-  const { status, threads: rawThreads, projects } =
-    experimental_useSidebarThreads();
-  const hostThreads = useStableArray(rawThreads);
+  const { status, threads: hostThreads, projects } =
+    useVisibleSidebarThreads();
   const state = useClientState();
+  const drafts = useDraftKeys(state.drafts);
   const { listing } = state;
   const [error, setError] = useState<string | null>(null);
   const report = (cause: unknown) =>
@@ -337,18 +317,9 @@ function ThreadsList(props: PluginThreadListProps) {
         : [],
     [state.showArchives, archives.threads, initiativeHidden],
   );
-  // Branch-PR eligibility for every active thread in one bulk call. Archived
-  // rows are not asked about (an archive holds thousands of threads, each one
-  // a server lookup) and show no branch PR.
-  const branchPrEligible = useBranchPullRequestEligibility(
-    useMemo(() => threads.map((thread) => thread.id), [threads]),
-  );
-  const archivedIds = useMemo(
-    () => new Set(archives.threads.map((thread) => thread.id)),
-    [archives.threads],
-  );
   const { providers } = experimental_useProviders();
-  const actions = experimental_useSidebarThreadActions();
+  const sdk = useSdk();
+  const navigate = useBbNavigate();
   const connection = useRealtimeConnectionState();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -440,7 +411,7 @@ function ThreadsList(props: PluginThreadListProps) {
           applyDetachDecision(
             decision,
             reparent,
-            (threadId, pinned) => actions.setPinned(threadId, pinned),
+            (threadId, pinned) => pinned ? sdk.threads.pin({ threadId }) : sdk.threads.unpin({ threadId }),
             report,
             () => {
               let superseded = false;
@@ -453,16 +424,16 @@ function ThreadsList(props: PluginThreadListProps) {
           );
           return;
         case "pin":
-          void actions.setPinned(decision.activeId, true).catch(report);
+          void sdk.threads.pin({ threadId: decision.activeId }).catch(report);
           return;
         case "unpin":
-          void actions.setPinned(decision.activeId, false).catch(report);
+          void sdk.threads.unpin({ threadId: decision.activeId }).catch(report);
           return;
         case "rejected":
           return;
       }
     },
-    [reparent, actions],
+    [reparent, sdk],
   );
   const dnd = useThreadDnd({
     enabled: status === "ready",
@@ -507,7 +478,7 @@ function ThreadsList(props: PluginThreadListProps) {
       threadTitle(thread),
     ]),
   );
-  const knownDrafts = useMemo(() => new Set(state.drafts), [state.drafts]);
+  const knownDrafts = useMemo(() => new Set(drafts), [drafts]);
   // A sleeping snooze hides the thread and its descendants; a woke one keeps
   // the thread in Needs Attention until it is opened. The 60 s tick only
   // matters while entries exist, so an empty document does not rebuild the
@@ -684,7 +655,7 @@ function ThreadsList(props: PluginThreadListProps) {
     [archived, listing.sortBy, listing.sortDirection],
   );
   const openNew = (id?: string) => {
-    actions.openNewThread({ projectId: id, focusPrompt: true });
+    navigate.toCompose({ projectId: id, focusPrompt: true });
     props.onNavigate();
   };
   const removeProject = async (projectId: string) => {
@@ -719,9 +690,6 @@ function ThreadsList(props: PluginThreadListProps) {
           onSetParent: (parentThreadId) =>
             reparent(thread.id, parentThreadId),
         }}
-        branchPullRequestEligible={
-          archivedIds.has(thread.id) ? false : branchPrEligible.get(thread.id)
-        }
         snooze={{
           until: sleeping.get(thread.id)?.until ?? null,
           woke: wokeAt.has(thread.id),
@@ -1177,7 +1145,7 @@ export default definePluginApp((app) => {
   });
   app.composer.customize({
     id: "draft-tracking",
-    scopes: ["thread", "new-thread"],
+    scopes: ["new-thread"],
     banners: [{ id: "observe", chrome: "bare", component: DraftObserver }],
   });
 });

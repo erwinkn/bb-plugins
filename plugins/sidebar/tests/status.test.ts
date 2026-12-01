@@ -49,7 +49,6 @@ describe("status policy", () => {
     "background-command",
     "workflow",
     "plan-mode",
-    "goal",
     "working-draft",
   ] as const)("recognizes live %s even with an unread flag", (indicator) =>
     expect(statusOf(thread({ indicator, isUnread: true }), true)).toBe(
@@ -61,7 +60,6 @@ describe("status policy", () => {
     "backgroundAgents",
     "backgroundCommands",
     "planMode",
-    "goals",
   ] as const)("uses live %s counts", (activity) =>
     expect(
       statusOf(thread({ activity: { ...thread().activity, [activity]: 1 } })),

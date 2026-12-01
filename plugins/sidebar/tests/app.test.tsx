@@ -12,6 +12,7 @@ import {
   renderSlot as renderSdkSlot,
 } from "@get-bb/plugin-sdk/testing/app";
 import { OTHER_THREADS, parseState, updateState, recordDraft } from "../lib/client-state";
+import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { thread, visibleStatus, seedInitiativeCache } from "./fixtures";
 
 const splitOverride = vi.hoisted(() => ({ enabled: false, drag: vi.fn() }));
@@ -21,10 +22,6 @@ vi.mock("@get-bb/plugin-sdk/app", async (importOriginal) => {
     await importOriginal<typeof import("@get-bb/plugin-sdk/app")>();
   return {
     ...actual,
-    experimental_useSidebarThreadActions: () => {
-      const actions = actual.experimental_useSidebarThreadActions();
-      return { ...actions, rename: renameOverride.handler ?? actions.rename };
-    },
     experimental_useSidebarThreadSplit: (id: string) =>
       splitOverride.enabled
         ? {
@@ -37,10 +34,19 @@ vi.mock("@get-bb/plugin-sdk/app", async (importOriginal) => {
 });
 
 const app = await loadPluginApp(() => import("../app"));
+const coreAction = vi.fn();
 const mountedSlots: ReturnType<typeof renderSdkSlot>[] = [];
 const renderSlot: typeof renderSdkSlot = (registration, props, options) => {
   const slot = renderSdkSlot(registration, props, {
     ...options,
+    sdk: { threads: { update: async ({ threadId, title }) => {
+      await renameOverride.handler?.(threadId, title ?? "");
+      return makeThreadResponse({ id: threadId, title });
+    } } },
+    threadActions: (thread) => ["read", "pin"].map(id => ({
+      key: "bb--core/" + id, pluginId: "bb--core", group: "state",
+      action: { icon: "Circle", label: id === "pin" ? "Pin" : thread.isUnread ? "Mark read" : "Mark unread", run: async () => { coreAction(id, thread.id); } },
+    })),
     rpc: {
       listArchived: async () => [],
       archiveTree: async () => ({ ok: true }),
@@ -67,8 +73,8 @@ const props = {
   Original: () => <p>BB fallback</p>,
 };
 const projects = [
-  { id: "project-1", name: "One", isPersonal: false },
-  { id: "project-2", name: "Two", isPersonal: false },
+  { id: "project-1", name: "One", isPersonal: false, href: "/compose", settingsHref: "/settings" },
+  { id: "project-2", name: "Two", isPersonal: false, href: "/compose", settingsHref: "/settings" },
 ];
 const threads = [
   thread({ id: "done", title: "Read reply" }),
@@ -89,9 +95,9 @@ const groupRegions = (scope: Pick<ReturnType<typeof renderSdkSlot>, "queryAllByR
   scope
     .queryAllByRole("region")
     .filter((region) => !["Adventures", "Other threads"].includes(region.getAttribute("aria-label")!));
-const mount = () =>
+const mount = (sidebarDraftThreadIds: string[] = []) =>
   renderSlot(app.threadLists[0], props, {
-    sidebarThreads: { threads, projects },
+    sidebarThreads: { threads, projects }, sidebarDraftThreadIds,
   });
 // jsdom has no PointerEvent constructor. Preserve the fields Radix uses.
 function touch(target: Element, type: string, pointerType = "touch") {
@@ -114,6 +120,7 @@ beforeEach(() => {
     selected: OTHER_THREADS,
   }));
   vi.clearAllMocks();
+  coreAction.mockClear();
   renameOverride.handler = null;
 });
 afterEach(async () => {
@@ -163,8 +170,8 @@ describe("activity sidebar", () => {
     fireEvent.change(input, { target: { value: "  New child name  " } });
     fireEvent.submit(slot.getByRole("form", { name: "Rename thread" }));
     await waitFor(() => expect(slot.queryByRole("textbox")).toBeNull());
-    expect(slot.inspection.sidebarActionCalls).toEqual([
-      { method: "rename", threadId: "child", title: "New child name" },
+    expect(slot.inspection.sdkCalls).toEqual([
+      { method: "threads.update", args: [{ threadId: "child", title: "New child name" }] },
     ]);
     expect(props.onNavigate).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(slot.container.querySelector('[data-sidebar-thread-id="child"]'));
@@ -177,7 +184,7 @@ describe("activity sidebar", () => {
     else if (method === "Escape") fireEvent.keyDown(slot.getByRole("textbox"), { key: "Escape" });
     else fireEvent.submit(slot.getByRole("form", { name: "Rename thread" }));
     expect(slot.queryByRole("textbox")).toBeNull();
-    expect(slot.inspection.sidebarActionCalls).toEqual([]);
+    expect(slot.inspection.navigateCalls).toEqual([]);
     expect(document.activeElement).toBe(slot.container.querySelector('[data-sidebar-thread-id="working"]'));
   });
   it.each(["status", "project"] as const)(
@@ -288,9 +295,9 @@ describe("activity sidebar", () => {
     const slot = renderSlot(app.threadLists[0], props, {
       sidebarThreads: {
         projects: [
-          { id: "personal", name: "Personal", isPersonal: true },
-          { id: "project-z", name: "Zeta", isPersonal: false },
-          { id: "project-a", name: "Alpha", isPersonal: false },
+          { id: "personal", name: "Personal", isPersonal: true, href: "/compose", settingsHref: "/settings" },
+          { id: "project-z", name: "Zeta", isPersonal: false, href: "/compose", settingsHref: "/settings" },
+          { id: "project-a", name: "Alpha", isPersonal: false, href: "/compose", settingsHref: "/settings" },
         ],
         threads: [
           thread({ id: "t-personal", projectId: "personal" }),
@@ -313,13 +320,13 @@ describe("activity sidebar", () => {
       name: "Local",
       branchName: "main",
       providerId: "codex",
-      workspaceDisplayKind: "managed-worktree" as const,
+      path: null, isWorktree: true, workspaceDisplayKind: "managed-worktree" as const,
     };
     const slot = renderSlot(app.threadLists[0], props, {
       sidebarThreads: {
         projects: [
-          { id: "personal", name: "Personal", isPersonal: true },
-          { id: "project-1", name: "One", isPersonal: false },
+          { id: "personal", name: "Personal", isPersonal: true, href: "/compose", settingsHref: "/settings" },
+          { id: "project-1", name: "One", isPersonal: false, href: "/compose", settingsHref: "/settings" },
         ],
         threads: [
           thread({ id: "loose", projectId: "personal", environment }),
@@ -481,7 +488,7 @@ describe("activity sidebar", () => {
       expect(slot.inspection.navigateCalls).toEqual([
         { method: "toThread", threadId: "old-0" },
       ]);
-      expect(slot.inspection.sidebarActionCalls).toEqual([]);
+      expect(slot.inspection.sdkCalls).toEqual([]);
       fireEvent.contextMenu(row);
       expect(
         slot.getAllByRole("menuitem").map((item) => item.textContent),
@@ -583,13 +590,8 @@ describe("activity sidebar", () => {
     "keeps %s child hit areas full width and indents only their contents",
     (label, overrides) => {
       const ids = ["root", "child", "grandchild"];
-      if (label === "Draft") {
-        updateState((state) => ({
-          ...state,
-          drafts: ids.map((id) => `thread:${id}`),
-        }));
-      }
       const slot = renderSlot(app.threadLists[0], props, {
+        sidebarDraftThreadIds: label === "Draft" ? ids : [],
         sidebarThreads: {
           projects,
           threads: ids.map((id, depth) =>
@@ -702,7 +704,7 @@ describe("activity sidebar", () => {
         }),
       );
       expect(count(one)).toBe(23);
-      expect(slot.inspection.sidebarActionCalls).toEqual([]);
+      expect(slot.inspection.navigateCalls).toEqual([]);
     },
   );
 
@@ -809,9 +811,9 @@ describe("activity sidebar", () => {
         }),
       ).toBeTruthy();
       fireEvent.click(draft);
-      expect(slot.inspection.sidebarActionCalls).toEqual([
+      expect(slot.inspection.navigateCalls).toEqual([
         {
-          method: "openNewThread",
+          method: "toCompose",
           options: { projectId: "missing-project", focusPrompt: true },
         },
       ]);
@@ -829,7 +831,7 @@ describe("activity sidebar", () => {
         sidebarThreads: {
           threads: [],
           projects: [
-            { id: "missing-project", name: "Recovered", isPersonal: false },
+            { id: "missing-project", name: "Recovered", isPersonal: false, href: "/compose", settingsHref: "/settings" },
           ],
         },
       });
@@ -903,13 +905,8 @@ describe("activity sidebar", () => {
         ...overrides,
       }),
     );
-    if (label === "Draft") {
-      updateState((state) => ({
-        ...state,
-        drafts: roots.map((t) => `thread:${t.id}`),
-      }));
-    }
     const slot = renderSlot(app.threadLists[0], props, {
+      sidebarDraftThreadIds: label === "Draft" ? roots.map(t => t.id) : [],
       sidebarThreads: { threads: roots, projects },
     });
     const list = slot.getByRole("list", { name: `${label} threads` });
@@ -951,7 +948,7 @@ describe("activity sidebar", () => {
         .getByRole("list", { name: `${label} threads` })
         .querySelectorAll("[data-sidebar-thread-id]"),
     ).toHaveLength(size);
-    expect(slot.inspection.sidebarActionCalls).toEqual([]);
+    expect(slot.inspection.navigateCalls).toEqual([]);
     expect(props.onNavigate).not.toHaveBeenCalled();
   });
 
@@ -962,11 +959,12 @@ describe("activity sidebar", () => {
     updateState((state) => ({
       ...state,
       drafts: [
-        ...roots.map((t) => `thread:${t.id}`),
+
         ...projects.map((p) => `new:${p.id}`),
       ],
     }));
     const slot = renderSlot(app.threadLists[0], props, {
+      sidebarDraftThreadIds: roots.map(t => t.id),
       sidebarThreads: { threads: roots, projects },
     });
     const list = slot.getByRole("list", { name: "Draft threads" });
@@ -1098,7 +1096,7 @@ describe("activity sidebar", () => {
       expect(document.activeElement).toBe(
         within(list).getByRole("button", { name: /^Show fewer children/ }),
       );
-      expect(slot.inspection.sidebarActionCalls).toEqual([]);
+      expect(slot.inspection.navigateCalls).toEqual([]);
       expect(props.onNavigate).not.toHaveBeenCalled();
       fireEvent.click(
         within(list).getByRole("button", { name: /^Show fewer children/ }),
@@ -1178,8 +1176,8 @@ describe("activity sidebar", () => {
       document.querySelector('[data-thread-info="level-6"]')?.textContent,
     ).toContain("Level 5");
     fireEvent.click(deepest);
-    expect(slot.inspection.sidebarActionCalls).toEqual([
-      { method: "open", threadId: "level-6", options: { split: false } },
+    expect(slot.inspection.navigateCalls).toEqual([
+      { method: "toThread", threadId: "level-6", options: { split: false } },
     ]);
   });
   it("keeps the selected descendant visible without expanding every preceding sibling", () => {
@@ -1292,12 +1290,12 @@ describe("activity sidebar", () => {
       )!;
       fireEvent.contextMenu(row);
       const menu = await slot.findByRole("menu");
-      expect(slot.inspection.sidebarActionCalls).toEqual([]);
+      expect(slot.inspection.navigateCalls).toEqual([]);
       fireEvent.click(within(menu).getByRole("menuitem", { name: "Archive" }));
       await waitFor(() => expect(slot.inspection.rpcCalls).toContainEqual({
         method: "archiveTree", input: { threadId: id },
       }));
-      expect(slot.inspection.sidebarActionCalls).toEqual([]);
+      expect(slot.inspection.navigateCalls).toEqual([]);
       expect(props.onNavigate).not.toHaveBeenCalled();
       expect(slot.queryByRole("menu")).toBeNull();
     },
@@ -1326,14 +1324,12 @@ describe("activity sidebar", () => {
     expect(
       document.querySelector("[data-thread-touch-selection-guard]"),
     ).toBeNull();
-    expect(slot.inspection.sidebarActionCalls).toEqual([]);
+    expect(slot.inspection.navigateCalls).toEqual([]);
     expect(props.onNavigate).not.toHaveBeenCalled();
     fireEvent.click(
-      within(menu).getByRole("menuitem", { name: "Mark as read" }),
+      within(menu).getByRole("menuitem", { name: "Mark read" }),
     );
-    expect(slot.inspection.sidebarActionCalls).toEqual([
-      { method: "setRead", threadId: "unread", read: true },
-    ]);
+    expect(coreAction).toHaveBeenCalledWith("read", "unread");
   });
   it.each([{ key: "ContextMenu" }, { key: "F10", shiftKey: true }])(
     "opens row actions from the keyboard with $key",
@@ -1347,11 +1343,9 @@ describe("activity sidebar", () => {
       const menu = await slot.findByRole("menu", {
         name: "Actions for Read reply",
       });
-      expect(slot.inspection.sidebarActionCalls).toEqual([]);
+      expect(slot.inspection.navigateCalls).toEqual([]);
       fireEvent.click(within(menu).getByRole("menuitem", { name: "Pin" }));
-      expect(slot.inspection.sidebarActionCalls).toEqual([
-        { method: "setPinned", threadId: "done", pinned: true },
-      ]);
+      expect(coreAction).toHaveBeenCalledWith("pin", "done");
     },
   );
   it("reparents a nested thread through the row menu and detaches to top level", async () => {
@@ -1561,7 +1555,7 @@ describe("activity sidebar", () => {
       ).toBeNull();
       touch(row, "pointerup");
       fireEvent.click(row, { detail: 1 });
-      expect(slot.inspection.sidebarActionCalls).toEqual([]);
+      expect(slot.inspection.navigateCalls).toEqual([]);
       fireEvent.keyDown(slot.getByRole("menu"), { key: "Escape" });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(10);
@@ -1570,8 +1564,8 @@ describe("activity sidebar", () => {
       touch(row, "pointerdown");
       touch(row, "pointerup");
       fireEvent.click(row);
-      expect(slot.inspection.sidebarActionCalls).toEqual([
-        { method: "open", threadId: "child", options: { split: false } },
+      expect(slot.inspection.navigateCalls).toEqual([
+        { method: "toThread", threadId: "child", options: { split: false } },
       ]);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(800);
@@ -1646,8 +1640,8 @@ describe("activity sidebar", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     fireEvent.click(row, { detail: 0 });
-    expect(slot.inspection.sidebarActionCalls).toEqual([
-      { method: "open", threadId: "done", options: { split: false } },
+    expect(slot.inspection.navigateCalls).toEqual([
+      { method: "toThread", threadId: "done", options: { split: false } },
     ]);
   });
   it.each(["pointerup", "pointermove", "pointercancel"])(
@@ -1668,11 +1662,11 @@ describe("activity sidebar", () => {
           await vi.advanceTimersByTimeAsync(750);
         });
         expect(slot.queryByRole("menu")).toBeNull();
-        expect(slot.inspection.sidebarActionCalls).toEqual([]);
+        expect(slot.inspection.navigateCalls).toEqual([]);
         if (type === "pointerup") {
           fireEvent.click(row);
-          expect(slot.inspection.sidebarActionCalls).toEqual([
-            { method: "open", threadId: "done", options: { split: false } },
+          expect(slot.inspection.navigateCalls).toEqual([
+            { method: "toThread", threadId: "done", options: { split: false } },
           ]);
         }
       } finally {
@@ -1685,6 +1679,7 @@ describe("activity sidebar", () => {
     (groupBy) => {
       updateState((state) => ({ ...state, listing: { ...state.listing, groupBy } }));
       const slot = renderSlot(app.threadLists[0], props, {
+        sidebarDraftThreadIds: ["draft"],
         sidebarThreads: {
           projects,
           threads: [
@@ -1720,7 +1715,7 @@ describe("activity sidebar", () => {
           ],
         },
       });
-      act(() => recordDraft("thread:draft", true));
+      
       const children = slot.getByRole("list", { name: "Children of Parent" });
       fireEvent.click(
         within(children).getByRole("button", { name: /^Show more children/ }),
@@ -1771,15 +1766,21 @@ describe("activity sidebar", () => {
         await vi.advanceTimersByTimeAsync(800);
       });
       expect(document.querySelector('[role="menu"]')).toBeNull();
-      expect(slot.inspection.sidebarActionCalls).toEqual([]);
+      expect(slot.inspection.navigateCalls).toEqual([]);
     } finally {
       vi.useRealTimers();
     }
   });
+  it("keeps BB's hidden helper threads out of the list", () => {
+    const slot = renderSlot(app.threadLists[0], props, {
+      sidebarThreads: { projects, threads: [thread({ title: "Visible" }), thread({ id: "helper", title: "Helper", isHidden: true })] },
+    });
+    expect(slot.getByText("Visible")).toBeTruthy();
+    expect(slot.queryByText("Helper")).toBeNull();
+  });
   it("uses group labels with a glyph and count, and status icons for attention, draft, and working, plus unread dots", () => {
-    const slot = mount();
+    const slot = mount(["done"]);
     act(() => {
-      recordDraft("thread:done", true);
       recordDraft("new:project-1", true);
     });
     for (const group of groupRegions(slot)) {
@@ -1835,7 +1836,8 @@ describe("activity sidebar", () => {
   });
   it("uses an inset arrow inside each child row instead of an outside connecting line", () => {
     const slot = renderSlot(app.threadLists[0], props, {
-      sidebarThreads: {
+      sidebarDraftThreadIds: ["grandchild"],
+        sidebarThreads: {
         projects,
         threads: [
           thread({ id: "parent", title: "Done parent" }),
@@ -1852,7 +1854,7 @@ describe("activity sidebar", () => {
         ],
       },
     });
-    act(() => recordDraft("thread:grandchild", true));
+    
     const parent = slot.container.querySelector(
       '[data-sidebar-thread-id="parent"]',
     )!;
@@ -1915,8 +1917,8 @@ describe("activity sidebar", () => {
     expect(target.getAttribute("aria-current")).toBe("page");
     expect(target).toBeInstanceOf(HTMLAnchorElement);
     fireEvent.click(target);
-    expect(slot.inspection.sidebarActionCalls).toContainEqual({
-      method: "open",
+    expect(slot.inspection.navigateCalls).toContainEqual({
+      method: "toThread",
       threadId: "working",
       options: { split: false },
     });
@@ -1944,8 +1946,8 @@ describe("activity sidebar", () => {
       within(children).getByRole("img", { name: "Needs Attention" }),
     ).toBeTruthy();
     fireEvent.click(within(children).getByRole("link"), { metaKey: true });
-    expect(slot.inspection.sidebarActionCalls).toContainEqual({
-      method: "open",
+    expect(slot.inspection.navigateCalls).toContainEqual({
+      method: "toThread",
       threadId: "child",
       options: { split: true },
     });
@@ -1954,13 +1956,9 @@ describe("activity sidebar", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     fireEvent.click(
-      slot.getByRole("menuitem", { name: "Mark as unread", hidden: true }),
+      slot.getByRole("menuitem", { name: "Mark unread", hidden: true }),
     );
-    expect(slot.inspection.sidebarActionCalls).toContainEqual({
-      method: "setRead",
-      threadId: "child",
-      read: false,
-    });
+    expect(coreAction).toHaveBeenCalledWith("read", "child");
   });
   it("shows a child when its parent is hidden or archived", () => {
     updateState((state) => ({ ...state, hidden: ["done"] }));
@@ -1998,7 +1996,7 @@ describe("activity sidebar", () => {
     expect(slot.queryByRole("combobox")).toBeNull();
     expect(slot.getByText("New reply")).toBeTruthy();
     expect(slot.getByText("Blocked child")).toBeTruthy();
-    expect(slot.inspection.sidebarActionCalls).toEqual([]);
+    expect(slot.inspection.navigateCalls).toEqual([]);
   });
   it("hides empty categories and shows one clear message when nothing matches", () => {
     const slot = mount();
@@ -2022,7 +2020,7 @@ describe("activity sidebar", () => {
               name: "Local",
               branchName: "feature/activity",
               providerId: null,
-              workspaceDisplayKind: "managed-worktree",
+              path: null, isWorktree: true, workspaceDisplayKind: "managed-worktree",
             },
           }),
         ],
@@ -2075,94 +2073,7 @@ describe("activity sidebar", () => {
       expect(card.textContent).toContain(value);
     }
     expect(card.textContent).not.toContain("Manage Environment");
-    expect(slot.inspection.sidebarActionCalls).toEqual([]);
-  });
-  it("shows the pull request, project, and branch with a right-aligned age, and the PR in the info card", async () => {
-    const slot = renderSlot(app.threadLists[0], props, {
-      sidebarThreads: {
-        projects,
-        threads: [
-          thread({
-            id: "open",
-            title: "Open",
-            updatedAt: 100,
-            environment: {
-              id: "env",
-              name: "Local",
-              branchName: "feat/prod-step",
-              providerId: null,
-              workspaceDisplayKind: "managed-worktree",
-            },
-          }),
-          thread({ id: "merged", title: "Merged", updatedAt: 100 }),
-          thread({ id: "none", title: "None", updatedAt: 100 }),
-        ],
-      },
-      sidebarPullRequests: {
-        open: {
-          number: 2683,
-          title: "Reduce prod step overhead",
-          url: "https://github.com/example/capy/pull/2683",
-          state: "open",
-          attention: "checks_failed",
-        },
-        merged: {
-          number: 12,
-          title: "Ship it",
-          url: "https://github.com/example/capy/pull/12",
-          state: "merged",
-          attention: "merged",
-        },
-      },
-    });
-    const row = (id: string) =>
-      slot.container.querySelector(
-        `[data-sidebar-thread-id="${id}"]`,
-      ) as HTMLElement;
-    const lines = (id: string) =>
-      Array.from(row(id).children).filter((e) => e.tagName === "SPAN");
-    // Title line, then one metadata line.
-    expect(lines("open")).toHaveLength(2);
-    const meta = lines("open")[1] as HTMLElement;
-    // PR · project · branch on the left, age last.
-    expect(meta.firstElementChild?.textContent).toBe("#2683·One·feat/prod-step");
-    expect(meta.lastElementChild?.tagName).toBe("TIME");
-    // The row keeps the chip's space; the chip itself sits beside the row link.
-    const box = (id: string) => row(id).closest("[data-thread-status]") as HTMLElement;
-    expect(meta.querySelector("[data-thread-pull-request-space]")?.getAttribute("aria-hidden")).toBe("true");
-    expect(
-      within(box("open")).getByRole("img", {
-        name: "Open pull request #2683, checks failed",
-      }),
-    ).toBeTruthy();
-    expect(row("open").textContent).not.toContain("Reduce prod step overhead");
-    expect(
-      within(box("merged")).getByRole("img", {
-        name: "Merged pull request #12",
-      }),
-    ).toBeTruthy();
-    expect(lines("none")[1]!.firstElementChild?.textContent).toBe("One");
-    expect(lines("none")[1]!.querySelector("time")).not.toBeNull();
-    expect(box("none").querySelector("[data-thread-pull-request]")).toBeNull();
-    // A link cannot nest another link; the info card carries the title.
-    expect(row("open").querySelector("a")).toBeNull();
-    vi.useFakeTimers();
-    try {
-      touch(row("open"), "pointermove", "mouse");
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(0);
-      });
-    } finally {
-      vi.useRealTimers();
-    }
-    const card = document.querySelector('[data-thread-info="open"]')!;
-    expect(
-      Array.from(card.querySelectorAll("dt")).some((e) => e.textContent === "PR"),
-    ).toBe(true);
-    expect(card.textContent).toContain("#2683 Reduce prod step overhead");
-    expect(slot.getByRole("tooltip").textContent).toContain(
-      "Open pull request #2683, checks failed: Reduce prod step overhead",
-    );
+    expect(slot.inspection.navigateCalls).toEqual([]);
   });
   it("drops the project name from rows under a project header", () => {
     updateState((state) => ({ ...state, listing: { ...state.listing, groupBy: "project" } }));
@@ -2177,28 +2088,20 @@ describe("activity sidebar", () => {
               name: "Local",
               branchName: "feature/activity",
               providerId: null,
-              workspaceDisplayKind: "managed-worktree",
+              path: null, isWorktree: true, workspaceDisplayKind: "managed-worktree",
             },
           }),
           thread({ id: "plain" }),
           thread({ id: "pinned", isPinned: true }),
         ],
       },
-      sidebarPullRequests: {
-        branch: {
-          number: 7,
-          title: "Seven",
-          url: "https://github.com/example/repo/pull/7",
-          state: "open",
-          attention: "none",
-        },
-      },
     });
     const meta = (id: string) =>
       slot.container.querySelector(
         `[data-sidebar-thread-id="${id}"] > span:nth-child(2) > span`,
       )!;
-    expect(meta("branch").textContent).toBe("#7·feature/activity");
+    expect(meta("branch").querySelector('[data-thread-row-metadata="branch"]')).toBeTruthy();
+    expect(meta("branch").textContent).toBe("feature/activity");
     expect(meta("plain").textContent).toBe("");
     // The Pinned section has no project header, so its rows keep the name.
     expect(meta("pinned").textContent).toBe("One");
@@ -2271,7 +2174,7 @@ describe("activity sidebar", () => {
               name: "Review workspace",
               branchName: branch,
               providerId: null,
-              workspaceDisplayKind: "managed-worktree",
+              path: null, isWorktree: true, workspaceDisplayKind: "managed-worktree",
             },
             host: { id: "host", name: "Review machine" },
           }),
@@ -2333,7 +2236,7 @@ describe("activity sidebar", () => {
       await slot.findByRole("menu", { name: "Actions for Blocked child" }),
     ).toBeTruthy();
     expect(slot.queryByRole("tooltip")).toBeNull();
-    expect(slot.inspection.sidebarActionCalls).toEqual([]);
+    expect(slot.inspection.navigateCalls).toEqual([]);
   });
   it("does not show hover information on touch", () => {
     const slot = mount();
@@ -2360,8 +2263,8 @@ describe("activity sidebar", () => {
     expect(slot.getByRole("tooltip")).toBeTruthy();
     fireEvent.click(row, { detail: 0 });
     expect(slot.queryByRole("tooltip")).toBeNull();
-    expect(slot.inspection.sidebarActionCalls).toEqual([
-      { method: "open", threadId: "done", options: { split: false } },
+    expect(slot.inspection.navigateCalls).toEqual([
+      { method: "toThread", threadId: "done", options: { split: false } },
     ]);
   });
   it("supports keyboard menus, status filters, and project grouping", async () => {
@@ -2485,12 +2388,11 @@ describe("activity sidebar", () => {
       expect(order()).toEqual(["pinned", "new-created", "new-updated"]);
       await chooseSort("Date updated");
       expect(order()).toEqual(["pinned", "new-updated", "new-created"]);
-      expect(slot.inspection.sidebarActionCalls).toEqual([]);
+      expect(slot.inspection.navigateCalls).toEqual([]);
     },
   );
   it("persists collapsed groups and responds to draft changes", () => {
-    const slot = mount();
-    act(() => recordDraft("thread:done", true));
+    let slot = mount(["done"]);
     expect(
       within(slot.getByRole("region", { name: "Draft" })).getByText(
         "Read reply",
@@ -2501,7 +2403,8 @@ describe("activity sidebar", () => {
     expect(localStorage.getItem("bb-plugin-sidebar:v1")).toContain(
       "status:draft",
     );
-    act(() => recordDraft("thread:done", false));
+    slot.lifecycle.unmount();
+    slot = mount();
     expect(
       within(slot.getByRole("region", { name: "Done" })).getByText(
         "Read reply",
@@ -2550,33 +2453,6 @@ describe("activity sidebar", () => {
 
 describe("composer draft observation", () => {
   const registration = app.composerCustomizations[0].banners![0];
-  it("tracks existing text, clearing, and new text without storing content", async () => {
-    const slot = renderSlot(
-      registration,
-      {},
-      {
-        composer: {
-          scope: { kind: "thread", threadId: "draft-thread" },
-          text: "Private draft content",
-        },
-      },
-    );
-    expect(localStorage.getItem("bb-plugin-sidebar:v1")).toContain(
-      "thread:draft-thread",
-    );
-    expect(localStorage.getItem("bb-plugin-sidebar:v1")).not.toContain(
-      "Private",
-    );
-    await slot.behavior.setComposerText("");
-    expect(localStorage.getItem("bb-plugin-sidebar:v1")).not.toContain(
-      "thread:draft-thread",
-    );
-    await slot.behavior.setComposerText("Another draft");
-    slot.unmount();
-    expect(localStorage.getItem("bb-plugin-sidebar:v1")).toContain(
-      "thread:draft-thread",
-    );
-  });
   it("tracks attachment-only new-thread drafts", () => {
     renderSlot(
       registration,
@@ -2585,7 +2461,7 @@ describe("composer draft observation", () => {
         composer: {
           scope: { kind: "new-thread", projectId: "project-1" },
           text: "",
-          attachmentCount: 1,
+          attachments: [{ type: "localFile", path: "/file", name: "file", mimeType: "text/plain", sizeBytes: 1 }],
         },
       },
     );

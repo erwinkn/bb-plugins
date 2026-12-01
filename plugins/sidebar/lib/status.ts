@@ -22,9 +22,9 @@ export const STATUS_HELP: Record<Status, string> = {
   attention:
     "A question or approval needs your answer, a run has an unread error, or a snooze ended and the thread has not been opened since.",
   unread: "A reply is ready and has not been read.",
-  working: "An agent, command, workflow, plan, or goal is running.",
+  working: "An agent, command, workflow, or plan is running.",
   draft:
-    "Unsent text or attachments. Saved drafts become visible after you open their composer once.",
+    "Unsent text or attachments in the composer.",
   done: "No current work, unread reply, pending input, or known draft. This does not confirm that the task is complete.",
 };
 const WORK_INDICATORS = new Set([
@@ -33,7 +33,6 @@ const WORK_INDICATORS = new Set([
   "background-command",
   "workflow",
   "plan-mode",
-  "goal",
   "working-draft",
 ]);
 

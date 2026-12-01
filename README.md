@@ -244,6 +244,10 @@ a guarantee.
 
 ## Desired upstream changes
 
+Custom thread lists need a public way to warm BB's thread detail and timeline
+cache on hover or focus. SDK 0.6.157 exposes thread navigation and row
+metadata. The fork's cancellable hover prefetch has no public equivalent.
+
 BB 0.50.1 should resolve each dependency’s `bb.pluginTailwindContent` from the plugin directory using normal Node package lookup. The builder currently checks only the plugin’s own `node_modules`. A hoisted UI package bundles successfully, but Tailwind omits its classes from the generated CSS.
 
 Record potential BB issues here for later review and filing. Never open

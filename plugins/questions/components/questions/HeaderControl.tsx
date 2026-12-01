@@ -2,16 +2,12 @@
 // many of its questions still need an answer and opens the Questions panel.
 // Submitting, cancelling, or stopping the prompt removes the entry. A new
 // round opens the panel once; a reload never does.
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useBbNavigate, useRealtime, useRealtimeConnectionState, useRpc } from "@get-bb/plugin-sdk/app";
-import type { PluginThreadHeaderActionProps } from "@get-bb/plugin-sdk/app";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { experimental_useAppPanel, useRealtime, useRealtimeConnectionState, useRpc } from "@get-bb/plugin-sdk/app";
+import type { ExperimentalThreadHeaderRowProps, PluginThreadActionRegistration } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "../../server";
-import { Icon } from "@/components/ui/icon";
-import { ATTENTION_TINT } from "./primitives";
 import { type ChangeSignal, type HeaderState, REALTIME_CHANNEL } from "@/lib/model";
-import { cn } from "@/lib/utils";
 import { requestRound, takeRequestedRound } from "@/lib/panel-navigation";
-import { QUESTIONS_ACTION_ID } from "./InlineRound";
 
 const OPENED_KEY = "bb-questions-opened";
 
@@ -45,9 +41,9 @@ function rememberOpened(threadId: string, roundId: string): boolean {
   }
 }
 
-export function HeaderControl({ threadId, isCompactViewport }: PluginThreadHeaderActionProps) {
+export function QuestionsHeaderState({ threadId }: ExperimentalThreadHeaderRowProps) {
   const rpc = useRpc<typeof rpcContract>();
-  const navigate = useBbNavigate();
+  const panel = experimental_useAppPanel();
   // The read effect follows the thread only: a renewed RPC client or
   // navigate callback must not read the header again.
   const rpcRef = useRef(rpc);
@@ -65,10 +61,10 @@ export function HeaderControl({ threadId, isCompactViewport }: PluginThreadHeade
   // through panel-navigation instead.
   const open = useCallback((roundId?: string) => {
     if (roundId) requestRound(threadId, roundId);
-    const opened = navigate.openThreadPanel({ actionId: QUESTIONS_ACTION_ID, title: "Questions" });
+    const opened = panel.openTab({ tab: QUESTIONS_TAB, title: "Questions" });
     if (!opened && roundId) takeRequestedRound(threadId);
     return opened;
-  }, [navigate, threadId]);
+  }, [panel, threadId]);
   const openRef = useRef(open);
   openRef.current = open;
   useEffect(() => {
@@ -140,21 +136,42 @@ export function HeaderControl({ threadId, isCompactViewport }: PluginThreadHeade
     seenConnection.current = connection;
   }, [connection, threadId]);
   const counts = header?.threadId === threadId ? header.round : null;
-  if (counts === null || counts.total === 0) return null;
-  return (
-    <button
-      type="button"
-      aria-label={`Questions, ${counts.open} open`}
-      title={`Questions: ${counts.open} open`}
-      className={cn(
-        "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border-0 bg-transparent px-2 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-[var(--state-hover)] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-        isCompactViewport && "px-1.5",
-      )}
-      onClick={() => open()}
-    >
-      <Icon name="MessageQuestion" className="size-3.5" style={{ color: ATTENTION_TINT }} aria-hidden />
-      {isCompactViewport ? null : <span>Questions</span>}
-      {counts.open > 0 ? <span className="tabular-nums text-[var(--subtle-foreground)]">{counts.open}{isCompactViewport ? "" : " open"}</span> : null}
-    </button>
-  );
+  const openCount = counts?.total ? counts.open : null;
+  useEffect(() => {
+    if (openCount !== null) return publish(threadId, openCount);
+  }, [threadId, openCount]);
+  return null;
 }
+
+export const QUESTIONS_TAB = { id: "questions", context: { kind: "thread" }, availability: "action" } as const;
+
+// A pane owns its live reads and auto-opens its own tab. The host evaluates
+// header actions together, so expose the latest item for each mounted pane.
+type HeaderItem = { threadId: string; value: number };
+let items: readonly HeaderItem[] = [];
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+function publish(threadId: string, value: HeaderItem["value"]) {
+  const item = { threadId, value };
+  items = [item, ...items];
+  listeners.forEach(listener => listener());
+  return () => {
+    items = items.filter(other => other !== item);
+    listeners.forEach(listener => listener());
+  };
+}
+
+export const headerAction: PluginThreadActionRegistration<readonly HeaderItem[]> = {
+  id: "questions", title: "Questions", icon: "MessageQuestion", group: "review", placement: "header",
+  useData: () => useSyncExternalStore(subscribe, () => items),
+  item: ({ thread, data, experimental_panel }) => {
+    const state = data.find(item => item.threadId === thread.id)?.value;
+    return state === undefined ? null : {
+      label: `Questions, ${state} open`, icon: "MessageQuestion",
+      run: () => { experimental_panel.openTab({ tab: QUESTIONS_TAB, title: "Questions" }); },
+    };
+  },
+};

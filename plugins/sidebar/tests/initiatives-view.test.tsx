@@ -47,9 +47,9 @@ const initiative = {
 };
 const tree = { version: 1 as const, projects: [initiative] };
 const projects = [
-  { id: "project-1", name: "Alpha", isPersonal: false },
-  { id: "project-2", name: "Beta", isPersonal: false },
-  { id: "personal", name: "No project", isPersonal: true },
+  { id: "project-1", name: "Alpha", isPersonal: false, href: "/compose", settingsHref: "/settings" },
+  { id: "project-2", name: "Beta", isPersonal: false, href: "/compose", settingsHref: "/settings" },
+  { id: "personal", name: "No project", isPersonal: true, href: "/compose", settingsHref: "/settings" },
 ];
 const threads = [
   thread({ id: "c", title: "Coordinator", updatedAt: minutes(5) }),
@@ -62,7 +62,6 @@ const baseRpc = {
   projectMode: async () => ({ available: true, tree, order: null, orderError: null }),
   initiativeThreads: async () => ({ available: true, threadIds: ["c", "w"], status: "ready" }),
   listArchived: async () => [],
-  branchPullRequestEligibility: async () => ({ eligible: {} }),
 };
 const slots: ReturnType<typeof renderSlot>[] = [];
 function mount(
@@ -115,7 +114,7 @@ function open(slot: ReturnType<typeof renderSlot>, activeThreadId: string | null
       isCompactViewport={false}
       searchQuery=""
       onNavigate={vi.fn()}
-      Original={() => null}
+
     />,
   );
 }

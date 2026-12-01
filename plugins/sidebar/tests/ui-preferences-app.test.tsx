@@ -23,8 +23,8 @@ const props = {
   Original: () => <p>BB fallback</p>,
 };
 const projects = [
-  { id: "project-1", name: "One", isPersonal: false },
-  { id: "project-2", name: "Two", isPersonal: false },
+  { id: "project-1", name: "One", isPersonal: false, href: "/compose", settingsHref: "/settings" },
+  { id: "project-2", name: "Two", isPersonal: false, href: "/compose", settingsHref: "/settings" },
 ];
 const threads = [
   thread({ id: "a", title: "A", projectId: "project-1", updatedAt: 300 }),
@@ -44,7 +44,6 @@ const initiativeRpc = {
     threadIds: [],
     status: "ready",
   }),
-  branchPullRequestEligibility: async () => ({ eligible: {} }),
   listArchived: async () => [],
 };
 const entry = <T,>(value: T, revision = 1) => ({ revision, value });

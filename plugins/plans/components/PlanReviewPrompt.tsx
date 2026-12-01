@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { useBbNavigate, type PluginPendingInteractionProps } from "@get-bb/plugin-sdk/app";
+import { experimental_useAppPanel, type PluginPendingInteractionProps } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { usePlanList } from "../hooks/usePlanList";
 import type { PlanStatus } from "../lib/plan-model";
 import { STATUS_TINT, StatusChip } from "./StatusBadge";
-import { REVIEW_ACTION_ID } from "./ThreadPlanHeaderButton";
+import { PLAN_TAB } from "./ThreadPlanHeaderButton";
 
 interface PromptPayload {
   planId: string;
@@ -33,7 +33,7 @@ function readPayload(payload: unknown): PromptPayload | null {
  * user release the agent without deciding.
  */
 export function PlanReviewPrompt({ interaction, cancel }: PluginPendingInteractionProps) {
-  const navigate = useBbNavigate();
+  const panel = experimental_useAppPanel();
   const [isReleasing, setReleasing] = useState(false);
   const payload = readPayload(interaction.payload);
   // The prompt outlives an approval made in the panel until the agent picks
@@ -43,8 +43,8 @@ export function PlanReviewPrompt({ interaction, cancel }: PluginPendingInteracti
 
   const open = () => {
     if (payload === null) return;
-    navigate.openThreadPanel({
-      actionId: REVIEW_ACTION_ID,
+    panel.openTab({
+      tab: PLAN_TAB,
       title: "Plan",
       params: { threadId: interaction.threadId, planId: payload.planId },
     });

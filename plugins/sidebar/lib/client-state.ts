@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from "react";
+import { useSidebarThreadDraftIds } from "@get-bb/plugin-sdk/app";
+import { useMemo, useSyncExternalStore } from "react";
 import {
   STATUSES,
   type Status,
@@ -150,6 +151,14 @@ export function useClientState() {
     () => state,
     () => DEFAULT,
   );
+}
+
+export function useDraftKeys(projectDrafts: string[]) {
+  const threadIds = useSidebarThreadDraftIds();
+  return useMemo(() => [
+    ...projectDrafts.filter(key => key.startsWith("new:")),
+    ...Array.from(threadIds, id => `thread:${id}`),
+  ], [projectDrafts, threadIds]);
 }
 export function updateState(change: (current: ClientState) => ClientState) {
   // Merge with the last stored state so another window's flags are preserved.

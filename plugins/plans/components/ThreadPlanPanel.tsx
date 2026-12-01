@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { type PluginThreadPanelProps } from "@get-bb/plugin-sdk/app";
+import { type ExperimentalThreadActionTabProps } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import type { Plan } from "../contract";
@@ -9,7 +9,7 @@ import { NewPlanForm } from "./NewPlanForm";
 import { PlanList } from "./PlanList";
 import { PlanReviewLoader } from "./PlanReviewLoader";
 
-function paramPlanId(params: PluginThreadPanelProps["params"]): string | null {
+function paramPlanId(params: ExperimentalThreadActionTabProps["params"]): string | null {
   if (typeof params !== "object" || params === null || Array.isArray(params)) return null;
   const value = (params as Record<string, unknown>).planId;
   return typeof value === "string" && value !== "" ? value : null;
@@ -19,11 +19,11 @@ function paramPlanId(params: PluginThreadPanelProps["params"]): string | null {
  * The thread side-panel tab. One plan opens straight into review; several
  * show a picker; none shows the create form bound to this thread.
  */
-export function ThreadPlanPanel(props: PluginThreadPanelProps) {
+export function ThreadPlanPanel(props: ExperimentalThreadActionTabProps) {
   return <ThreadPlanPanelContent key={props.threadId} {...props} />;
 }
 
-function ThreadPlanPanelContent({ threadId, params }: PluginThreadPanelProps) {
+function ThreadPlanPanelContent({ threadId, params }: ExperimentalThreadActionTabProps) {
   const list = usePlanList(threadId);
   const requested = paramPlanId(params);
   const [chosenId, setChosenId] = useState<string | null>(requested);

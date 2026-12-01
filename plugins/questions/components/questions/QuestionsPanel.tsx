@@ -2,7 +2,7 @@
 // Submit button for the selected complete round.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Markdown } from "@get-bb/plugin-sdk/app";
-import type { PluginThreadPanelProps } from "@get-bb/plugin-sdk/app";
+import type { ExperimentalThreadActionTabProps } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
@@ -177,7 +177,7 @@ export function reportOutcome(outcome: SubmitOutcome) {
   }
 }
 
-export function QuestionsPanel({ threadId, params }: PluginThreadPanelProps) {
+export function QuestionsPanel({ threadId, params }: ExperimentalThreadActionTabProps) {
   const controller = useQuestions(threadId);
   // `params.roundId` only comes from tabs persisted by an earlier version;
   // new opens carry the round through panel-navigation instead.

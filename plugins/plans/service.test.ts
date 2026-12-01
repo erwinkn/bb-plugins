@@ -6,7 +6,7 @@ import { addAnnotationSchema, planSchema, type Plan } from "./contract";
 import { MIGRATIONS } from "./server/store";
 
 const disposers: Array<() => Promise<void>> = [];
-const sent = () => ({ ok: true as const, delivery: "sent" as const });
+const sent = () => ({ ok: true as const, messageSequence: null, delivery: "sent" as const });
 const entry = (id = "queue-1") => makeQueueEntry({ id, threadId: "thread-1", updatedAt: 10 });
 type Send = BbPluginApi["sdk"]["threads"]["send"];
 async function setup(send = vi.fn<Send>(async () => sent()), options: Parameters<typeof plugin>[1] = {}) {

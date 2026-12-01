@@ -20,6 +20,7 @@ import { commentsForVersion } from "../lib/plan-model";
 import { MAX_QUOTE_LENGTH, type QuoteMatch } from "../lib/quote-anchor";
 
 vi.mock("@get-bb/plugin-sdk/app", () => ({
+  experimental_useSidebarThreads: () => ({ threads: [] }),
   Markdown: ({ content }: { content: string }) => <>{renderBlocks(content)}</>,
   experimental_Icon: ({ name, className }: { name: string; className?: string }) => <svg data-icon={name} className={className} />,
 }));

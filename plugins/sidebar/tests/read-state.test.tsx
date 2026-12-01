@@ -31,7 +31,7 @@ vi.mock("@get-bb/plugin-sdk/app", async (importOriginal) => {
     experimental_useSidebarThreads: () => ({
       status: "ready" as const,
       threads: useSyncExternalStore(host.subscribe, host.get),
-      projects: [{ id: "project-1", name: "One", isPersonal: false }],
+      projects: [{ id: "project-1", name: "One", isPersonal: false, href: "/compose", settingsHref: "/settings" }],
     }),
   };
 });

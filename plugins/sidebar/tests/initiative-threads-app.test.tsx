@@ -17,7 +17,7 @@ import {
 
 const app = await loadPluginApp(() => import("../app"));
 const { SAFETY_POLL_MS } = await import("../lib/queries");
-const projects = [{ id: "project-1", name: "One", isPersonal: false }];
+const projects = [{ id: "project-1", name: "One", isPersonal: false, href: "/compose", settingsHref: "/settings" }];
 const threads = [
   thread({ id: "plain", title: "Plain thread" }),
   thread({ id: "coordinator", title: "Coordinator" }),

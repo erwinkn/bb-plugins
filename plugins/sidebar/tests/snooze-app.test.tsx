@@ -17,7 +17,7 @@ const app = await loadPluginApp(() => import("../app"));
 const { QueryObserver } = await import("@tanstack/react-query");
 const { applyDoc, queryClient, queryKeys, snoozesQuery } = await import("../lib/queries");
 const HOUR = 3_600_000;
-const projects = [{ id: "project-1", name: "One", isPersonal: false }];
+const projects = [{ id: "project-1", name: "One", isPersonal: false, href: "/compose", settingsHref: "/settings" }];
 const threads = [
   thread({ id: "plain", title: "Plain thread", updatedAt: 500 }),
   thread({ id: "asleep", title: "Sleeping thread", updatedAt: 400 }),

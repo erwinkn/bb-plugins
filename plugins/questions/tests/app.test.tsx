@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
-import type { PluginMessageDirectiveProps, PluginPendingInteractionProps, PluginThreadHeaderActionProps, PluginThreadPanelProps } from "@get-bb/plugin-sdk/app";
+import type { PluginMessageDirectiveProps, PluginPendingInteractionProps, ExperimentalThreadActionTabProps } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "../server";
 import {
   type Answer,
@@ -31,7 +31,22 @@ vi.mock("sonner", () => {
   return { toast };
 });
 
+import { QuestionsPanel } from "../components/questions/QuestionsPanel";
+import { experimental_useAppPanel, useBbNavigate, useSdk, type ExperimentalThreadHeaderRowProps } from "@get-bb/plugin-sdk/app";
 const app = await loadPluginApp(() => import("../app"));
+// Exercise the pane observer and the host's data/item/run contract together.
+function Header(props: ExperimentalThreadHeaderRowProps) {
+  const Observer = app.threadHeaderRows[0]!.component;
+  const registration = app.threadActions[0]!;
+  const data = registration.useData!({ threadIds: [props.threadId] });
+  const action = registration.item({
+    data, experimental_panel: experimental_useAppPanel(), navigate: useBbNavigate(), sdk: useSdk(),
+    thread: { id: props.threadId, projectId: props.projectId, parentThreadId: null, archivedAt: null, pinnedAt: null,
+      parentNotifications: "auto", sectionId: null, isUnread: false, status: "idle", environment: null },
+  });
+  return <><Observer {...props} />{action && <button onClick={() => action.run({ requestRename() {} })}>{action.label}</button>}</>;
+}
+
 let THREAD = "thr_1";
 let threadSequence = 1;
 
@@ -151,10 +166,10 @@ function backend(initial: Partial<ThreadState> = {}) {
 
 const slots: ReturnType<typeof renderSlot>[] = [];
 function mountPanel(server: ReturnType<typeof backend>, params: Record<string, string> | null = null) {
-  const registration = app.threadPanelActions.find((item) => item.id === "questions")!;
-  const slot = renderSlot<PluginThreadPanelProps, typeof rpcContract>(
+  const registration = { component: QuestionsPanel };
+  const slot = renderSlot<ExperimentalThreadActionTabProps, typeof rpcContract>(
     registration,
-    { threadId: THREAD, params },
+    { environment: null, threadId: THREAD, params },
     { rpc: server.handlers, context: { projectId: "proj", threadId: THREAD } },
   );
   slots.push(slot);
@@ -174,9 +189,10 @@ afterEach(() => {
 
 describe("registrations", () => {
   it("registers the panel action, header control, and directive", () => {
-    expect(app.threadPanelActions.map((item) => item.id)).toEqual(["questions"]);
-    expect(app.threadPanelActions[0]?.layout).toBe("flush");
-    expect(app.threadHeaderActions.map((item) => item.id)).toEqual(["questions"]);
+    expect(app.tabs.map((item) => item.id)).toEqual(["questions"]);
+    expect(app.tabs[0]?.component).toBe(QuestionsPanel);
+    expect(app.tabs[0]?.layout).toBe("flush");
+    expect(app.threadActions.map((item) => item.id)).toEqual(["questions"]);
     expect(app.messageDirectives.map((item) => item.id)).toEqual(["questions"]);
   });
 });
@@ -656,7 +672,7 @@ describe("Message directive", () => {
         message: { id: "m1", threadId: THREAD, turnId: null, projectId: "proj" },
         openWorkspaceFile: null,
       },
-      { rpc: server.handlers, context: { projectId: "proj", threadId: THREAD }, openThreadPanel: () => true },
+      { rpc: server.handlers, context: { projectId: "proj", threadId: THREAD }, experimental_panel: { openTab: () => true } },
     );
     slots.push(slot);
     return slot;
@@ -695,7 +711,7 @@ describe("Message directive", () => {
     const counter = slot.getByText("0/6");
     expect(counter.getAttribute("data-tone")).toBe("pending");
     fireEvent.click(button);
-    expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "openThreadPanel" });
+    expect(slot.inspection.experimental_panelCalls.at(-1)).toMatchObject({ method: "openTab" });
   });
 
   it("uses singular wording and counts submitted answers rather than drafts", async () => {
@@ -716,7 +732,7 @@ describe("Message directive", () => {
     const server = backend({ rounds: [round("r1", 1, [question("q1")]), round("r2", 2, [question("q2")])] });
     const card = mountDirective(server, "r1");
     fireEvent.click(await card.findByRole("button", { name: "Open" }));
-    expect(card.inspection.navigateCalls.at(-1)).toEqual({ method: "openThreadPanel", options: { actionId: "questions", title: "Questions" } });
+    expect(card.inspection.experimental_panelCalls.at(-1)).toEqual({ method: "openTab", options: { tab: { id: "questions", context: { kind: "thread" }, availability: "action" }, title: "Questions" } });
     // The tab mounts after the click, as it does for a first open.
     const panel = mountPanel(server);
     await panel.findByText("q1 title?");
@@ -764,7 +780,7 @@ describe("Message directive", () => {
     const card = renderSlot<PluginMessageDirectiveProps, typeof rpcContract>(
       registration,
       { attributes: { round: "r1" }, source: "::questions{round=\"r1\"}", message: { id: "m1", threadId: THREAD, turnId: null, projectId: "proj" }, openWorkspaceFile: null },
-      { rpc: server.handlers, context: { projectId: "proj", threadId: THREAD }, openThreadPanel: () => false },
+      { rpc: server.handlers, context: { projectId: "proj", threadId: THREAD }, experimental_panel: { openTab: () => false } },
     );
     slots.push(card);
     fireEvent.click(await card.findByRole("button", { name: "Open" }));
@@ -835,7 +851,7 @@ describe("Header control", () => {
       calls.push(threadId);
       return calls.length === 1 ? first.promise : trailing.promise;
     };
-    const { slot, openThreadPanel } = mountHeader(server);
+    const { slot, openTab } = mountHeader(server);
     expect(calls).toEqual([THREAD]);
     for (let i = 0; i < 10; i++) await slot.behavior.emitRealtime("questions-changed", {
       threadId: THREAD, kind: i === 0 ? "round-created" : "answers", roundId: "r1",
@@ -844,10 +860,10 @@ describe("Header control", () => {
     await act(async () => first.resolve({ threadId: THREAD, round: { id: "r1", mode: "panel", open: 1, total: 1 } }));
     expect(calls).toHaveLength(2);
     expect(slot.container.querySelector("button")).toBeNull();
-    expect(openThreadPanel).not.toHaveBeenCalled();
+    expect(openTab).not.toHaveBeenCalled();
     await act(async () => trailing.resolve({ threadId: THREAD, round: { id: "r1", mode: "panel", open: 0, total: 1 } }));
     await slot.findByRole("button", { name: "Questions, 0 open" });
-    expect(openThreadPanel).toHaveBeenCalledTimes(1);
+    expect(openTab).toHaveBeenCalledTimes(1);
     expect(slot.inspection.rpcCalls.map((call) => call.method)).toEqual(["questions_header", "questions_header"]);
     expect(calls).toHaveLength(2);
   });
@@ -864,18 +880,18 @@ describe("Header control", () => {
 
   it("waits for prompt-opened when creation arrives before the native prompt, then opens only once across remount", async () => {
     const server = backend({ rounds: [round("r1", 1, [question("q1")])] });
-    const { slot, openThreadPanel } = mountHeader(server);
+    const { slot, openTab } = mountHeader(server);
     await waitFor(() => expect(server.calls).toHaveLength(1));
     await slot.behavior.emitRealtime("questions-changed", { threadId: THREAD, kind: "round-created", roundId: "r1" });
-    expect(openThreadPanel).not.toHaveBeenCalled();
+    expect(openTab).not.toHaveBeenCalled();
     server.state.openRoundId = "r1";
     await slot.behavior.emitRealtime("questions-changed", { threadId: THREAD, kind: "prompt-opened", roundId: "r1" });
-    await waitFor(() => expect(openThreadPanel).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(openTab).toHaveBeenCalledTimes(1));
     slot.lifecycle.unmount();
-    const remount = mountHeader(server, openThreadPanel).slot;
+    const remount = mountHeader(server, openTab).slot;
     await remount.findByRole("button", { name: "Questions, 1 open" });
     await remount.behavior.emitRealtime("questions-changed", { threadId: THREAD, kind: "round-created", roundId: "r1" });
-    expect(openThreadPanel).toHaveBeenCalledTimes(1);
+    expect(openTab).toHaveBeenCalledTimes(1);
   });
 
   it("never opens a created round that closes while its compact read is pending", async () => {
@@ -883,12 +899,12 @@ describe("Header control", () => {
     const read = deferred<HeaderState>();
     let calls = 0;
     server.handlers.questions_header = async () => ++calls === 1 ? read.promise : { threadId: THREAD, round: null };
-    const { slot, openThreadPanel } = mountHeader(server);
+    const { slot, openTab } = mountHeader(server);
     await slot.behavior.emitRealtime("questions-changed", { threadId: THREAD, kind: "round-created", roundId: "r1" });
     await slot.behavior.emitRealtime("questions-changed", { threadId: THREAD, kind: "prompt-closed", roundId: "r1" });
     await act(async () => read.resolve({ threadId: THREAD, round: { id: "r1", mode: "panel", open: 1, total: 1 } }));
     expect(calls).toBe(2);
-    expect(openThreadPanel).not.toHaveBeenCalled();
+    expect(openTab).not.toHaveBeenCalled();
     expect(slot.container.querySelector("button")).toBeNull();
   });
 
@@ -975,12 +991,12 @@ describe("Header control", () => {
       calls.push(threadId);
       return calls.length === 1 ? first.promise : calls.length === 2 ? other.promise : returned.promise;
     };
-    const { slot, openThreadPanel } = mountHeader(server);
+    const { slot, openTab } = mountHeader(server);
     await slot.behavior.emitRealtime("questions-changed", { threadId: oldThread, kind: "round-created", roundId: "stale" });
-    const Component = app.threadHeaderActions[0]!.component;
-    await act(async () => slot.lifecycle.rerender(createElement(Component, { threadId: "other", projectId: "proj", isCompactViewport: false })));
+    const Component = Header;
+    await act(async () => slot.lifecycle.rerender(createElement(Component, { threadId: "other", projectId: "proj", environment: null })));
     await slot.behavior.emitRealtime("questions-changed", { threadId: oldThread, kind: "answers" });
-    await act(async () => slot.lifecycle.rerender(createElement(Component, { threadId: oldThread, projectId: "proj", isCompactViewport: false })));
+    await act(async () => slot.lifecycle.rerender(createElement(Component, { threadId: oldThread, projectId: "proj", environment: null })));
     await act(async () => returned.resolve({ threadId: oldThread, round: { id: "current", mode: "panel", open: 2, total: 2 } }));
     await slot.findByRole("button", { name: "Questions, 2 open" });
     await act(async () => {
@@ -989,40 +1005,40 @@ describe("Header control", () => {
     });
     expect(slot.getByRole("button", { name: "Questions, 2 open" })).toBeTruthy();
     expect(calls).toEqual([oldThread, "other", oldThread]);
-    expect(openThreadPanel).not.toHaveBeenCalled();
+    expect(openTab).not.toHaveBeenCalled();
   });
 
   it("drops pending reads and their trailing refresh when unmounted", async () => {
     const server = backend();
     const pending = deferred<HeaderState>();
     server.handlers.questions_header = async () => pending.promise;
-    const { slot, openThreadPanel } = mountHeader(server);
+    const { slot, openTab } = mountHeader(server);
     await slot.behavior.emitRealtime("questions-changed", { threadId: THREAD, kind: "round-created", roundId: "r1" });
     slot.lifecycle.unmount();
     await act(async () => pending.resolve({ threadId: THREAD, round: { id: "r1", mode: "panel", open: 1, total: 1 } }));
     expect(slot.inspection.rpcCalls).toHaveLength(1);
-    expect(openThreadPanel).not.toHaveBeenCalled();
+    expect(openTab).not.toHaveBeenCalled();
   });
 
-  function mountHeader(server: ReturnType<typeof backend>, openThreadPanel = vi.fn(() => true)) {
-    const registration = app.threadHeaderActions[0]!;
-    const slot = renderSlot<PluginThreadHeaderActionProps, typeof rpcContract>(
+  function mountHeader(server: ReturnType<typeof backend>, openTab = vi.fn(() => true)) {
+    const registration = { component: Header };
+    const slot = renderSlot<ExperimentalThreadHeaderRowProps, typeof rpcContract>(
       registration,
-      { threadId: THREAD, projectId: "proj", isCompactViewport: false },
-      { rpc: server.handlers, context: { projectId: "proj", threadId: THREAD }, openThreadPanel },
+      { threadId: THREAD, projectId: "proj", environment: null },
+      { rpc: server.handlers, context: { projectId: "proj", threadId: THREAD }, experimental_panel: { openTab } },
     );
     slots.push(slot);
-    return { slot, openThreadPanel };
+    return { slot, openTab };
   }
 
   it("T119 header controls mounting together for a thread share one read, and a re-render does not read again", async () => {
     const server = backend({ rounds: [round("r1", 1, [question("q1")])], openRoundId: "r1" });
     const { slot } = mountHeader(server);
     mountHeader(server);
-    await slot.findByRole("button", { name: /Questions, 1 open/ });
+    await within(slot.container).findByRole("button", { name: /Questions, 1 open/ });
     expect(server.calls.filter((call) => call.method === "questions_header")).toHaveLength(1);
-    const Component = app.threadHeaderActions[0]!.component;
-    await act(async () => slot.lifecycle.rerender(createElement(Component, { threadId: THREAD, projectId: "proj", isCompactViewport: true })));
+    const Component = Header;
+    await act(async () => slot.lifecycle.rerender(createElement(Component, { threadId: THREAD, projectId: "proj", environment: null })));
     expect(server.calls.filter((call) => call.method === "questions_header")).toHaveLength(1);
   });
 
@@ -1031,43 +1047,43 @@ describe("Header control", () => {
     const original = server.handlers.questions_header;
     let fail = false;
     server.handlers.questions_header = async (input) => { if (fail) throw new Error("offline"); return original(input); };
-    const { slot, openThreadPanel } = mountHeader(server);
+    const { slot, openTab } = mountHeader(server);
     await slot.findByRole("button", { name: "Questions, 1 open" });
     fail = true;
     await slot.behavior.emitRealtime("questions-changed", { threadId: THREAD, kind: "answers" });
     fireEvent.click(slot.getByRole("button", { name: "Questions, 1 open" }));
-    expect(openThreadPanel).toHaveBeenCalledTimes(1);
+    expect(openTab).toHaveBeenCalledTimes(1);
   });
   it("shows the open count, opens the panel on click, and auto-opens once per new round", async () => {
     const server = backend({ rounds: [round("r1", 1, [question("q1"), question("q2")])], openRoundId: "r1" });
-    const { slot, openThreadPanel } = mountHeader(server);
+    const { slot, openTab } = mountHeader(server);
     const button = await slot.findByRole("button", { name: "Questions, 2 open" });
     fireEvent.click(button);
-    expect(openThreadPanel).toHaveBeenCalledTimes(1);
+    expect(openTab).toHaveBeenCalledTimes(1);
     // Only the round whose prompt is open counts; round 1 is no longer waiting.
     server.state.rounds.push(round("r2", 2, [question("q3")]));
     server.state.openRoundId = "r2";
     await slot.behavior.emitRealtime("questions-changed", { threadId: THREAD, kind: "round-created", roundId: "r2" });
     await slot.findByRole("button", { name: "Questions, 1 open" });
-    await waitFor(() => expect(openThreadPanel).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(openTab).toHaveBeenCalledTimes(2));
     // No params: the host keys tabs by action + params, and a second params
     // value would open a second Questions tab.
-    expect(openThreadPanel).toHaveBeenLastCalledWith({ actionId: "questions", title: "Questions" });
+    expect(openTab).toHaveBeenLastCalledWith({ tab: { id: "questions", context: { kind: "thread" }, availability: "action" }, title: "Questions" });
     await slot.behavior.emitRealtime("questions-changed", { threadId: THREAD, kind: "round-created", roundId: "r2" });
     await slot.behavior.emitRealtime("questions-changed", { threadId: "other", kind: "round-created", roundId: "r3" });
     await waitFor(() => expect(server.calls.filter((call) => call.method === "questions_header").length).toBeGreaterThanOrEqual(3));
-    expect(openThreadPanel).toHaveBeenCalledTimes(2);
+    expect(openTab).toHaveBeenCalledTimes(2);
   });
 
   it("does not open the panel for an inline round", async () => {
     const server = backend({ rounds: [round("r1", 1, [question("q1")])], openRoundId: "r1" });
-    const { slot, openThreadPanel } = mountHeader(server);
+    const { slot, openTab } = mountHeader(server);
     await slot.findByRole("button", { name: "Questions, 1 open" });
     server.state.rounds.push(round("r2", 2, [question("q2"), question("q3")], "inline"));
     server.state.openRoundId = "r2";
     await slot.behavior.emitRealtime("questions-changed", { threadId: THREAD, kind: "round-created", roundId: "r2" });
     await slot.findByRole("button", { name: "Questions, 2 open" });
-    expect(openThreadPanel).not.toHaveBeenCalled();
+    expect(openTab).not.toHaveBeenCalled();
   });
 
   it("disappears as soon as the prompt is cancelled, even with answers missing", async () => {

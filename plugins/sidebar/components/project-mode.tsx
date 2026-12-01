@@ -1,3 +1,4 @@
+import { useVisibleSidebarThreads } from "../lib/use-visible-sidebar-threads";
 import {
   useCallback,
   useEffect,
@@ -21,13 +22,12 @@ import {
   UrlLink,
   useRpc,
   useRealtime,
-  experimental_useSidebarThreads,
 } from "@get-bb/plugin-sdk/app";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { projectModeContract } from "../lib/project-mode-contract";
 import { INITIATIVES_PANEL } from "../lib/project-mode-names";
 import type { ProjectTree } from "../lib/project-tree-schema";
-import { OTHER_THREADS, updateState, useClientState } from "../lib/client-state";
+import { OTHER_THREADS, updateState, useClientState, useDraftKeys } from "../lib/client-state";
 import { STATUS_LABEL, type Status } from "../lib/status";
 import {
   lastActivity,
@@ -114,7 +114,7 @@ export function AdventuresSection(props: {
 }) {
   const navigate = useBbNavigate();
   const api = useRpc<typeof projectModeContract>();
-  const native = experimental_useSidebarThreads();
+  const native = useVisibleSidebarThreads();
   const client = useQueryClient();
   // The tree draws from the restored cache at once; reads refresh it.
   const read = useQuery(treeQuery(api));
@@ -127,6 +127,7 @@ export function AdventuresSection(props: {
   useEffect(() => setReported(null), [read.dataUpdatedAt]);
   const error = read.isError ? read.error.message : reported;
   const clientState = useClientState();
+  const drafts = useDraftKeys(clientState.drafts);
   const order = useProjectOrder(api);
   const { applySnapshot, commit } = order;
   // Every read made since this page loaded feeds the order; a restored one
@@ -427,7 +428,7 @@ export function AdventuresSection(props: {
             onKeyDown={dnd.onEscape}
           >
             {rows.map(({ p, threads }) => {
-              const status = projectStatus(p, threads, clientState.drafts);
+              const status = projectStatus(p, threads, drafts);
               const coordinator = p.nodes.find(
                 (n) => n.role === "coordinator",
               );

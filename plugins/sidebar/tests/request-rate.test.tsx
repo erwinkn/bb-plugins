@@ -10,8 +10,7 @@ import { thread } from "./fixtures";
 // record; the bounds keep later changes from quietly fetching more. Before
 // TanStack Query (15 s polls, every signal re-reading the tree, the facts and
 // the thread ids): idle 8.2, busy 32.1, hidden 0.2. The branch-PR safety poll
-// (once the server answered it from memory) added 2 a minute: idle 3 → 5,
-// busy 14 → 16, hidden 0.
+// on SDK 0.4.87 added two reads per minute (idle 5, busy 16, hidden 0).
 
 const app = await loadPluginApp(() => import("../app"));
 const MINUTES = 10;
@@ -54,7 +53,6 @@ const rpc = {
   getSnoozes: async () => ({ revision: 1, entries: [] }),
   getSnoozePresets: async () => ({ revision: 1, presets: [] }),
   listArchived: async () => [],
-  branchPullRequestEligibility: async () => ({ eligible: {} }),
 };
 const threads = [
   thread({ id: "c", title: "Coordinator" }),
@@ -89,9 +87,8 @@ async function measure(during: (slot: ReturnType<typeof renderSlot>, minute: num
       isCompactViewport: false,
       searchQuery: "",
       onNavigate: () => {},
-      Original: () => null,
     },
-    { rpc, sidebarThreads: { threads, projects: [{ id: "project-1", name: "One", isPersonal: false }] } },
+    { rpc, sidebarThreads: { threads, projects: [{ id: "project-1", name: "One", isPersonal: false, href: "/compose", settingsHref: "/settings" }] } },
   );
   slots.push(slot);
   // The mount's own reads settle first; the rate counts the steady state.
@@ -113,14 +110,11 @@ describe("request rate of an open sidebar", () => {
   it("idle, visible", async () => {
     const rate = await measure(() => advance(60_000));
     console.log("idle", JSON.stringify(rate));
-    // The safety poll: one tree, one thread-id and one facts read a minute,
-    // and one branch-PR read for each shown id set (the thread list and the
-    // picked Adventure's workers), which the server answers from memory.
+    // The safety poll: one tree, one thread-id and one facts read a minute.
     expect(rate.byMethod).toEqual({
       projectMode: 1,
       initiativeThreads: 1,
       adventureWorkers: 1,
-      branchPullRequestEligibility: 2,
     });
   });
 
@@ -132,13 +126,12 @@ describe("request rate of an open sidebar", () => {
       }
     });
     console.log("busy", JSON.stringify(rate));
-    // One conditional tree read per signal; the thread ids, facts and branch
-    // PRs have their own signals and keep to the safety poll.
+    // One conditional tree read per signal; the thread ids and worker facts
+    // have their own signals and keep to the safety poll.
     expect(rate.byMethod).toEqual({
       projectMode: 12,
       initiativeThreads: 1,
       adventureWorkers: 1,
-      branchPullRequestEligibility: 2,
     });
   });
 
@@ -167,11 +160,10 @@ describe("request rate of an open sidebar", () => {
       isCompactViewport: false,
       searchQuery: "",
       onNavigate: () => {},
-      Original: () => null,
     };
     const options = {
       rpc: counted,
-      sidebarThreads: { threads, projects: [{ id: "project-1", name: "One", isPersonal: false }] },
+      sidebarThreads: { threads, projects: [{ id: "project-1", name: "One", isPersonal: false, href: "/compose", settingsHref: "/settings" }] },
     };
     slots.push(renderSlot(app.threadLists[0], props, options));
     slots.push(renderSlot(app.threadLists[0], { ...props, isCompactViewport: true }, options));
