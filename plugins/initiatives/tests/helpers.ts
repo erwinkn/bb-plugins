@@ -31,6 +31,7 @@ export function harness(changed = vi.fn()) {
     threads,
     plugins: { callRpc: rpc },
     hosts: { list: vi.fn(async () => []) },
+    projects: { get: vi.fn(async () => ({ id: "repo", sources: [{ hostId: "host_1", isDefault: true, path: "/repo" }] })) },
   } as unknown as BbPluginApi["sdk"];
   const defaults = {
     ready: Promise.resolve(),

@@ -23,6 +23,7 @@ export class Lifecycle {
     readonly warn: (error: unknown) => void = console.warn,
   ) {}
   readonly outages = new Map<string, number>();
+  readonly pendingCoordinators = new Set<string>();
   reviewer(profiles: ReturnType<typeof this.defaults.profiles>) {
     const p = profiles.reviewer;
     return (this.outages.get(p.providerId + "/" + p.model) ?? 0) > Date.now() ? profiles.reviewFallback : p;
@@ -54,6 +55,8 @@ export class Lifecycle {
     title: string,
     profile: Profile,
     environment: Parameters<Sdk["threads"]["spawn"]>[0]["environment"],
+    prompt: string,
+    pluginMetadata: Record<string, string>,
     parentThreadId?: string,
     permissionMode?: "auto" | "full" | "accept-edits",
   ) {
@@ -63,8 +66,9 @@ export class Lifecycle {
       ...profile,
       environment,
       parentThreadId,
-      permissionMode,
-      input: [],
+      permissionMode: permissionMode ?? "full",
+      prompt: prompt.trim() || title,
+      pluginMetadata,
       parentNotifications: "off",
     });
   }
@@ -90,10 +94,24 @@ export class Lifecycle {
         ? coord.environment
         : { type: "project-default" as const };
     if (coord.kind === "adopt" && this.member(coord.threadId)) throw Error("Coordinator thread already claimed");
-    const thread =
-      coord.kind === "adopt"
-        ? await this.sdk.threads.get({ threadId: coord.threadId })
-        : await this.newThread(projectId, c.name + " · coordinator", profile, environment);
+    let thread;
+    if (coord.kind === "adopt") {
+      thread = await this.sdk.threads.get({ threadId: coord.threadId });
+    } else {
+      this.pendingCoordinators.add(id);
+      try {
+        thread = await this.newThread(
+          projectId,
+          c.name + " · coordinator",
+          profile,
+          environment,
+          c.objective,
+          { role: "coordinator", projectId: id },
+        );
+      } finally {
+        this.pendingCoordinators.delete(id);
+      }
+    }
     try {
       const winner = this.q("select coordinator_thread_id from projects where id=?").pluck().get(id);
       if (typeof winner === "string") {
@@ -114,7 +132,6 @@ export class Lifecycle {
       throw error;
     }
     await this.attach(thread.id, id);
-    if (coord.kind === "new") await this.send(thread.id, c.objective);
     return { project: { id, coordinatorThreadId: thread.id } };
   }
   private installCoordinator(id: string, thread: string, old: string | null) {
@@ -187,7 +204,17 @@ export class Lifecycle {
       if (!source?.path) throw Error("No default checkout on " + host.name);
       env = { type: "host", hostId: host.id, workspace: { type: "unmanaged", path: source.path } };
     }
-    const thread = await this.newThread(project, c.label, profile, env, lead, c.permissionMode);
+    const op = randomUUID();
+    const thread = await this.newThread(
+      project,
+      c.label,
+      profile,
+      env,
+      brief + "\n\n[initiatives:" + op + "]",
+      { role: "worker", projectId: id },
+      lead,
+      c.permissionMode,
+    );
     let assigned;
     try {
       assigned = this.store.atomic(true, () => {
@@ -217,7 +244,7 @@ export class Lifecycle {
         this.q(
           "insert into generations(project_id,worker_num,generation,thread_id,started_at) values(?,?,1,?,?)",
         ).run(id, w, thread.id, now);
-        return { w, n: this.assignment(id, w, thread.id, project, profile, tasks, brief, "fresh", lead) };
+        return { w, n: this.assignment(id, w, thread.id, project, profile, tasks, brief, "fresh", lead, op, true) };
       });
     } catch (error) {
       await this.sdk.threads.archive({ threadId: thread.id }).catch(this.warn);
@@ -225,7 +252,6 @@ export class Lifecycle {
     }
     const { w, n } = assigned;
     if (profile.providerId === "claude-code") await this.attach(thread.id, id + ":worker:" + w);
-    await this.deliver(id, n, thread.id, brief, lead);
     return { worker: "W" + w, assignment: "A" + n, threadId: thread.id };
   }
   private tasks(id: string, refs: string[] = []) {
@@ -246,12 +272,14 @@ export class Lifecycle {
     brief: string,
     route: string,
     lead: string,
+    opId: string = randomUUID(),
+    delivered = false,
   ) {
     const n = this.store.next(id, "assignments"),
       now = Date.now();
     this.q(
-      `insert into assignments(project_id,num,worker_num,task_nums,route,role,thread_id,generation,bb_project_id,profile,state,op_id,op_state,brief_text,reply_to,created_at,updated_at)
-      select ?,?,?,?, ?,role,?,generation,?,?,'dispatching',?,'pending',?,?,?,? from workers where project_id=? and num=?`,
+      `insert into assignments(project_id,num,worker_num,task_nums,route,role,thread_id,generation,bb_project_id,profile,state,op_id,op_state,brief_text,brief_delivered,reply_to,created_at,updated_at)
+      select ?,?,?,?, ?,role,?,generation,?, ?,?,?,?,?,?,?,?,? from workers where project_id=? and num=?`,
     ).run(
       id,
       n,
@@ -261,8 +289,11 @@ export class Lifecycle {
       thread,
       project,
       JSON.stringify(profile),
-      randomUUID(),
+      delivered ? "running" : "dispatching",
+      opId,
+      delivered ? "done" : "pending",
       brief,
+      delivered ? 1 : 0,
       lead,
       now,
       now,
@@ -677,12 +708,20 @@ export class Lifecycle {
     if (c.action === "handover") {
       await this.defaults.ready;
       const members: string[] = JSON.parse(p.member_project_ids);
-      const thread = await this.newThread(
-        members[0],
-        p.name + " · coordinator",
-        c.profile ?? this.defaults.profiles(p.policy).coordinator,
-        { type: "project-default" },
-      );
+      this.pendingCoordinators.add(id);
+      let thread;
+      try {
+        thread = await this.newThread(
+          members[0],
+          p.name + " · coordinator",
+          c.profile ?? this.defaults.profiles(p.policy).coordinator,
+          { type: "project-default" },
+          [p.objective, c.reason, c.note].filter(Boolean).join("\n\n"),
+          { role: "coordinator", projectId: id },
+        );
+      } finally {
+        this.pendingCoordinators.delete(id);
+      }
       await this.attach(thread.id, id);
       try {
         this.installCoordinator(id, thread.id, p.coordinator_thread_id);
@@ -690,7 +729,6 @@ export class Lifecycle {
         await this.sdk.threads.archive({ threadId: thread.id }).catch(this.warn);
         throw error;
       }
-      await this.send(thread.id, [p.objective, c.reason, c.note].filter(Boolean).join("\n\n"));
       return { threadId: thread.id };
     }
     if (c.action === "stop-work") {

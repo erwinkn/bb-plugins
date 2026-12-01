@@ -8,11 +8,17 @@ test("spawn, steer, file a report, continue, retire and replace", async () => {
     const t = h.life.task(id, { action: "create", title: "Implement" });
     const w = await h.life.spawn(
       id,
-      { label: "Worker", text: "A brief", purpose: "Test", kind: "ui", tasks: [t.task] },
+      { label: "Worker", text: "A brief", purpose: "Test", kind: "ui", tasks: [t.task], worktree: true },
       "lead",
     );
     expect(h.threads.spawn).toHaveBeenCalledWith(
-      expect.objectContaining({ parentNotifications: "off", model: "claude-opus-5-5" }),
+      expect.objectContaining({
+        parentNotifications: "off",
+        model: "claude-opus-5-5",
+        permissionMode: "full",
+        prompt: expect.stringContaining("A brief"),
+        environment: expect.objectContaining({ type: "host", hostId: "host_1" }),
+      }),
     );
     expect(h.rpc).toHaveBeenCalledWith(
       expect.objectContaining({ input: { threadId: w.threadId, key: id + ":worker:1" } }),
@@ -61,11 +67,11 @@ test("failure before create leaves its key reusable, optional memory and brief e
     } = await create();
     const [a, b] = await Promise.all([create(), create()]);
     expect(a).toEqual(b);
+    const w = await h.life.spawn(id, { label: "Build", purpose: "Test", text: "Ship" }, "lead");
+    await h.life.report(id, { outcome: "done", summary: "Done", report: "Details" }, w.threadId);
     h.threads.send.mockRejectedValueOnce(Error("brief refused"));
-    await expect(h.life.spawn(id, { label: "Build", purpose: "Test", text: "Ship" }, "lead")).rejects.toThrow(
-      "brief refused",
-    );
-    expect(h.db.prepare("select state from assignments").pluck().get()).toBe("cancelled");
+    await expect(h.life.message(id, { to: "W1", text: "More", work: true }, "lead")).rejects.toThrow("brief refused");
+    expect(h.db.prepare("select state from assignments where num=2").pluck().get()).toBe("cancelled");
     await h.life.message(id, { to: "W1", text: "Continue", work: true }, "lead");
     expect(h.reads.tree().projects[0].inFlight).toBe(1);
     h.life.retire(id, 1, "thr_1", "deleted");

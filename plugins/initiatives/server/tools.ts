@@ -367,7 +367,23 @@ export function registerTools(bb: BbPluginApi, actions: Actions, drives: Drives)
     parameters: z.toJSONSchema(schema, { unrepresentable: "any" }),
   }));
   bb.agents.configure((ctx) => {
-    const member = actions.life.member(ctx.thread.id);
+    let member = actions.life.member(ctx.thread.id);
+    if (!member) {
+      const pid = typeof ctx.pluginMetadata?.projectId === "string" ? ctx.pluginMetadata.projectId : null;
+      const role = ctx.pluginMetadata?.role;
+      if (pid && (role === "worker" || role === "coordinator")) {
+        try {
+          const proj = actions.life.reads.project(pid);
+          if (proj.archived_at === null) {
+            if (role === "worker" && ctx.thread.parentThreadId && proj.coordinator_thread_id === ctx.thread.parentThreadId) {
+              member = { projectId: pid, worker: "Worker" };
+            } else if (role === "coordinator" && actions.life.pendingCoordinators.has(pid)) {
+              member = { projectId: pid, worker: null };
+            }
+          }
+        } catch {}
+      }
+    }
     if (!member) return { tools: [], skills: [] };
     const p = actions.life.reads.project(member.projectId),
       defaults = actions.life.defaults.current();
