@@ -29,7 +29,7 @@ export const providerUsageRpcContract = defineRpcContract({
 const DIRTY_CACHE_MAX_AGE_MS = 2 * 60_000;
 
 // The Account Pooler routes Claude and Codex traffic across several accounts. Its status.get is
-// read on every request (it is local and cheap); without the plugin, or when it is slow or fails,
+// shared briefly across requests. Without the plugin, or when it is slow or fails,
 // every provider shows its machine's own usage.
 const POOLER_PLUGIN_ID = "account-pool-local";
 const POOLER_TIMEOUT_MS = 2_000;
@@ -91,9 +91,32 @@ interface MachineCacheEntry {
   machine: LoadedMachine;
 }
 
-interface PendingMachineUsage {
-  force: boolean;
-  promise: Promise<LoadedMachine>;
+const READ_TIMEOUT_MS = 5_000;
+const DIRECTORY_TTL_MS = 30_000;
+
+async function withDeadline<T>(promise: Promise<T>, ms = READ_TIMEOUT_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Provider usage read timed out")), ms);
+  });
+  try { return await Promise.race([promise, timeout]); }
+  finally { clearTimeout(timer!); }
+}
+
+function cachedRead<T>(load: () => Promise<T>, ttl: number) {
+  let pending: Promise<T> | undefined;
+  let cached: { value: T; at: number } | undefined;
+  return (force: boolean) => {
+    if (!force && cached && Date.now() - cached.at < ttl) return Promise.resolve(cached.value);
+    pending ??= withDeadline(load()).then(value => {
+      cached = { value, at: Date.now() };
+      return value;
+    }).catch(error => {
+      if (cached) return cached.value;
+      throw error;
+    }).finally(() => { pending = undefined; });
+    return pending;
+  };
 }
 
 function normalizedTint(
@@ -226,10 +249,10 @@ async function loadMachineUsage(
   bb: BbPluginApi,
   host: Host,
 ): Promise<LoadedMachine> {
-  const providersPromise = bb.sdk.providers.list({
+  const providersPromise = withDeadline(bb.sdk.providers.list({
     hostId: host.id,
     capability: "usage",
-  });
+  }));
   if (host.status === "disconnected") {
     try {
       const providers = await providersPromise;
@@ -254,7 +277,7 @@ async function loadMachineUsage(
   }
   const [providersResult, usageResult] = await Promise.allSettled([
     providersPromise,
-    bb.sdk.system.usageLimits({ hostId: host.id }),
+    withDeadline(bb.sdk.system.usageLimits({ hostId: host.id })),
   ]);
   if (providersResult.status === "rejected") {
     return {
@@ -340,19 +363,13 @@ async function loadDetailsHref(bb: BbPluginApi): Promise<string | null> {
 }
 
 async function loadPools(bb: BbPluginApi): Promise<ProviderPool[]> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const status = await Promise.race([
-      bb.sdk.plugins.callRpc({
-        pluginId: POOLER_PLUGIN_ID,
-        method: "status.get",
-        input: null,
-        outputSchema: poolerStatusSchema,
-      }),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("timeout")), POOLER_TIMEOUT_MS);
-      }),
-    ]);
+    const status = await withDeadline(bb.sdk.plugins.callRpc({
+      pluginId: POOLER_PLUGIN_ID,
+      method: "status.get",
+      input: null,
+      outputSchema: poolerStatusSchema,
+    }), POOLER_TIMEOUT_MS);
     const parsed = poolerStatusSchema.parse(status);
     return (["claude", "codex"] as const).flatMap((provider) => {
       const accounts = parsed.accounts.filter((account) => account.provider === provider);
@@ -377,14 +394,16 @@ async function loadPools(bb: BbPluginApi): Promise<ProviderPool[]> {
     });
   } catch {
     return [];
-  } finally {
-    clearTimeout(timer);
   }
 }
 
 export default function providerUsagePlugin(bb: BbPluginApi): void {
   const cache = new Map<string, MachineCacheEntry>();
-  const pendingByMachine = new Map<string, PendingMachineUsage>();
+  const pendingByMachine = new Map<string, Promise<LoadedMachine>>();
+  const hostsList = cachedRead(() => bb.sdk.hosts.list(), DIRECTORY_TTL_MS);
+  const artwork = cachedRead(() => loadMachineProviderArtwork(bb), DIRECTORY_TTL_MS);
+  const poolStatus = cachedRead(() => loadPools(bb), 5_000);
+  const details = cachedRead(() => loadDetailsHref(bb), DIRECTORY_TTL_MS);
   const environmentHosts = new Map<string, string | null>();
 
   const readMachine = async (
@@ -415,34 +434,33 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
       };
       return cached.machine;
     }
-    const pending = pendingByMachine.get(host.id);
-    if (pending !== undefined) {
-      if (!request.force || pending.force) return pending.promise;
-      await pending.promise;
-      return readMachine(host, request, targeted);
-    }
-    const next = loadMachineUsage(bb, host)
-      .then((machine) => {
-        cache.set(host.id, {
-          dirty: false,
-          loadedAt: Date.now(),
-          machine,
-        });
+    const background = cached !== undefined && !request.force && !hostChanged;
+    let pending = pendingByMachine.get(host.id);
+    if (!pending) {
+      pending = loadMachineUsage(bb, host).then(machine => {
+        if (cached && !hostChanged && machine.error) {
+          const previous = cached.machine.providers;
+          const providers = machine.providers.length ? machine.providers.map(provider => ({
+            ...provider, usage: provider.usage ?? previous.find(p => p.id === provider.id)?.usage ?? null,
+          })) : previous;
+          machine = { ...machine, providers };
+        }
+        cache.set(host.id, { dirty: machine.error !== null, loadedAt: Date.now(), machine });
+        if (cached) bb.realtime.publish("usage-refreshed", { machineId: host.id });
         return machine;
-      })
-      .finally(() => {
-        pendingByMachine.delete(host.id);
-      });
-    pendingByMachine.set(host.id, { force: request.force, promise: next });
-    return next;
+      }).finally(() => { pendingByMachine.delete(host.id); });
+      pendingByMachine.set(host.id, pending);
+    }
+    if (background) {
+      void pending.catch(error => bb.log.warn(`Usage refresh failed for ${host.id}: ${String(error)}`));
+      return cached.machine;
+    }
+    return pending;
   };
 
   const readUsage = async (request: UsageRequest): Promise<UsageSnapshot> => {
     const [hosts, machineProviderArtwork, pools, detailsHref] = await Promise.all([
-      bb.sdk.hosts.list(),
-      loadMachineProviderArtwork(bb),
-      loadPools(bb),
-      loadDetailsHref(bb),
+      hostsList(request.force), artwork(request.force), poolStatus(request.force), details(request.force),
     ]);
     const hostIds = new Set(hosts.map((host) => host.id));
     for (const machineId of cache.keys()) {
@@ -450,28 +468,10 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
     }
     const targetedIds =
       request.machineIds === null ? null : new Set(request.machineIds);
-    await Promise.all(
-      hosts.map((host) =>
-        readMachine(
-          host,
-          request,
-          targetedIds === null ||
-            targetedIds.has(host.id) ||
-            !cache.has(host.id),
-        ),
-      ),
-    );
-    const machines: UsageMachine[] = [];
-    for (const host of hosts) {
-      const entry = cache.get(host.id);
-      if (entry === undefined) {
-        throw new Error("Provider usage cache is missing " + host.name + ".");
-      }
-      machines.push({
-        ...entry.machine,
-        machineProvider: resolveMachineProvider(host, machineProviderArtwork),
-      });
-    }
+    const machines = await Promise.all(hosts.map(async host => ({
+      ...await readMachine(host, request, targetedIds === null || targetedIds.has(host.id) || !cache.has(host.id)),
+      machineProvider: resolveMachineProvider(host, machineProviderArtwork),
+    })));
     return { machines, pools, detailsHref };
   };
 

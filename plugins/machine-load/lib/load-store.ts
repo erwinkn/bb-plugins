@@ -4,7 +4,7 @@
  * panel only read. The panel asks for process lists while it is open.
  */
 import type { HistoryPoint, LoadResult } from "./contract.js";
-import { HISTORY_MS } from "./load-service.js";
+import { FOOTER_REFRESH_MS, HISTORY_MS } from "./load-service.js";
 
 export interface LoadSnapshot {
   result: LoadResult | null;
@@ -102,8 +102,12 @@ export function createLoadStore(fetchImpl: typeof fetch = (...args) => fetch(...
   /** Poll now, then every refresh interval, until the signal aborts. */
   async function run(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
+      const machine = snapshot.selectedMachineId;
+      const detailed = detailViewers > 0;
       await poll(signal);
-      const delay = snapshot.result?.settings.refreshMs ?? DEFAULT_REFRESH_MS;
+      if (signal.aborted) return;
+      if (machine !== snapshot.selectedMachineId || (!detailed && detailViewers > 0)) continue;
+      const delay = detailViewers > 0 ? snapshot.result?.settings.refreshMs ?? DEFAULT_REFRESH_MS : FOOTER_REFRESH_MS;
       await new Promise<void>((resolve) => {
         const timer = setTimeout(done, delay);
         function done() {

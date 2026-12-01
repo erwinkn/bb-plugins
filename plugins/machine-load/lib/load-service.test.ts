@@ -47,7 +47,7 @@ describe("createLoadService", () => {
     advance(1000);
     await service.load({ machineId: "local", since: 0, processes: false });
     expect(sampleMachine).toHaveBeenCalledTimes(1);
-    advance(2000);
+    advance(59_000);
     await service.load({ machineId: "local", since: 0, processes: false });
     expect(sampleMachine).toHaveBeenCalledTimes(2);
   });
@@ -73,12 +73,12 @@ describe("createLoadService", () => {
     const { service, advance } = setup();
     const first = await service.load({ machineId: "local", since: 0, processes: false });
     const firstAt = first.sample!.takenAt;
-    advance(5000);
+    advance(60_000);
     const second = await service.load({ machineId: "local", since: firstAt, processes: false });
-    expect(second.history.map((point) => point.t)).toEqual([firstAt + 5000]);
+    expect(second.history.map((point) => point.t)).toEqual([firstAt + 60_000]);
     advance(HISTORY_MS + 1);
     const later = await service.load({ machineId: "local", since: 0, processes: false });
-    expect(later.history.map((point) => point.t)).toEqual([firstAt + 5001 + HISTORY_MS]);
+    expect(later.history.map((point) => point.t)).toEqual([firstAt + 60_001 + HISTORY_MS]);
   });
 
   it("does not call offline machines and keeps the last error", async () => {
@@ -89,7 +89,7 @@ describe("createLoadService", () => {
 
     await service.load({ machineId: "remote", since: 0, processes: false });
     sampleMachine.mockRejectedValueOnce(new Error("worker timed out"));
-    advance(5000);
+    advance(60_000);
     const failed = await service.load({ machineId: "remote", since: 0, processes: false });
     expect(failed.error).toBe("Could not read Remote: worker timed out");
     expect(failed.sample).not.toBeNull();
@@ -143,12 +143,21 @@ describe("createLoadService", () => {
     expect(sampleMachine).toHaveBeenCalledTimes(1);
     // Every later interval reads again.
     for (let step = 1; step <= 10; step += 1) {
-      now += 3000;
+      now += 60_000;
       await service.load({ machineId: "local", since: 0, processes: false });
     }
     expect(sampleMachine).toHaveBeenCalledTimes(11);
     const cursor = first.history.at(-1)!.t;
     const next = await service.load({ machineId: "local", since: cursor, processes: false });
-    expect(next.history.map((point) => point.t - cursor)).toEqual(Array.from({ length: 10 }, (_, index) => (index + 1) * 3000));
+    expect(next.history.map((point) => point.t - cursor)).toEqual(Array.from({ length: 10 }, (_, index) => (index + 1) * 60_000));
   });
+});
+
+it("shares a failed plain sample with detail waiters", async () => {
+  const { service, sampleMachine } = setup();
+  sampleMachine.mockRejectedValueOnce(new Error("host timed out"));
+  const results = await Promise.all([false, true, true].map(processes =>
+    service.load({ machineId: "remote", since: 0, processes })));
+  expect(sampleMachine).toHaveBeenCalledTimes(1);
+  expect(results.every(result => result.error?.includes("host timed out"))).toBe(true);
 });

@@ -88,7 +88,7 @@ async function fixture() {
   let runtime = makeRuntime();
   const start = () => runtime.callStartContext({ nonce, conversationId: "conversation", view: { threadId: "build", projectId: "app" } });
   await start();
-  await runtime.watches.serial(async () => {});
+  await runtime.watches.serial("recovery", async () => {});
   const input = (tool: Any, args: Any, overrides: Any = {}) => ({ nonce, conversationId: "conversation", utterance: { id: "u1", version: 1, text: "Please check the build", startedAt: at - 100 }, responseOrigin: "user", tool, args, occurrence: 0, ...overrides });
   const run = (tool: Any, args: Any, overrides: Any = {}): Promise<Any> => runtime.runTool(input(tool, args, overrides));
   const idle = async (threadId = "build", text = "Done", queued = 0) => {
@@ -107,10 +107,10 @@ async function fixture() {
     get runtime() { return runtime; }, tick: (ms = 10) => at += ms, now: () => at,
     switch: async () => { nonce = "new-call"; await start(); },
     // Let call-start's background recovery finish before tests mutate the SDK world.
-    restart: async () => { runtime = makeRuntime(); await runtime.initialize(); await start(); await runtime.watches.serial(async () => {}); },
+    restart: async () => { runtime = makeRuntime(); await runtime.initialize(); await start(); await runtime.watches.serial("recovery", async () => {}); },
     // A plugin reload while the call stays live: the process restarts, the client never fetches call-start context again.
     reload: async () => { runtime = makeRuntime(); await runtime.initialize(); },
-    close: async () => { await runtime.watches.serial(async () => {}); await harness.lifecycle.dispose(); } };
+    close: async () => { await runtime.watches.serial("recovery", async () => {}); await harness.lifecycle.dispose(); } };
 }
 const message = { thread_id: "build", body: "Check the build", mode: "normal" };
 const worker = { profile: "investigate", title: "Build investigation", task: "Find the cause. Do not implement.", project_id: "app" };
@@ -870,12 +870,12 @@ test("archive preview rejects every unreturned ID before reading its scope", asy
   assert.ok((await h.run("prepare_archive", { thread_ids: ["build", "unreturned"] })).previewId);
 });
 
-test("dispatch uses arrival time even when recovery holds the serial queue", async t => {
+test("dispatch uses arrival time even while an earlier operation holds the same thread queue", async t => {
   const h = await fixture(); t.after(h.close);
   h.world.send = async () => ({ delivery: "queued", queuedMessage: { id: "delayed" } });
   const operation = await h.run("message_thread", message);
   let release!: () => void;
-  const barrier = h.runtime.watches.serial(() => new Promise<void>(resolve => { release = resolve; }));
+  const barrier = h.runtime.watches.serial("build", () => new Promise<void>(resolve => { release = resolve; }));
   await new Promise(resolve => setImmediate(resolve));
   const dispatchAt = h.tick();
   const dispatched = h.runtime.watches.event("message.dispatched", { entry: { id: "delayed", threadId: "build" } as Any });
@@ -941,8 +941,8 @@ test("call context returns saved state while watched-thread recovery is blocked"
     assert.equal(context.type, "call_start_context");
     assert.equal(context.tasks.find((task: Any) => task.op_id === "pending-worker").status, "unknown");
     assert.ok(reads > 0);
-    release(); await nextRuntime.watches.serial(async () => {});
-  } finally { release(); await h.runtime.watches.serial(async () => {}); }
+    release(); await nextRuntime.watches.serial("recovery", async () => {});
+  } finally { release(); await h.runtime.watches.serial("recovery", async () => {}); }
 });
 
 test("startup imports legacy watches and workers once without replay or coordinator subscriptions",async t=>{
@@ -1382,6 +1382,7 @@ test("unarchiving a watched thread drops stale archived news and restores the ta
   await h.runtime.watches.event("thread.archived", { thread });
   const archived = h.runtime.store.inbox("conversation").find(item => item.thread_id === workerId && item.kind === "archived")!;
   assert.equal(archived.status, "queued");
+  assert.equal(h.runtime.store.watches().find(w => w.thread_id === workerId)?.state, "disabled");
   assert.equal(h.runtime.store.tasks().find(task => task.thread_id === workerId)!.status, "stopped");
   h.tick(); thread.archivedAt = null; thread.status = "idle"; thread.updatedAt = h.now(); h.world.outputs.set(workerId, "Finished");
   await h.runtime.watches.event("thread.unarchived", { thread });
@@ -1421,4 +1422,37 @@ test("delivery reconciliation reads the latest 200 events in pages BB accepts", 
   h.world.events.set("build", events);
   await h.runtime.watches.reconcileUnknown("build");
   assert.equal(h.runtime.operations.get(sent.operationId)!.status, "running", "the match in a later page is found");
+});
+
+test("unrelated lifecycle and message events skip storage, SDK reads and queued work", async t => {
+  const h = await fixture(); t.after(h.close); await h.watch();
+  let release!: () => void;
+  const barrier = h.runtime.watches.serial("build", () => new Promise<void>(resolve => { release = resolve; }));
+  await new Promise(resolve => setImmediate(resolve));
+  const prepare = t.mock.method(h.db, "prepare");
+  h.world.get = async () => { throw new Error("unrelated SDK read"); };
+  const thread = makeThreadResponse({ id: "elsewhere", parentThreadId: "unrelated" });
+  try {
+    await h.runtime.watches.event("thread.archived", { thread });
+    await h.runtime.watches.event("message.cancelled", { entry: { threadId: thread.id } as Any });
+    assert.equal(prepare.mock.callCount(), 0);
+  } finally { release(); await barrier; }
+});
+
+test("follows grandchildren present at subscription and descendants announced concurrently", async t => {
+  const h = await fixture(); t.after(h.close);
+  const child = (id: string, parentThreadId: string) => {
+    const thread = makeThreadResponse({ id, parentThreadId, status: "active", projectId: "app" });
+    h.world.threads.set(id, thread);
+    return thread;
+  };
+  child("middle", "build"); child("leaf", "middle");
+  await h.watch();
+  await h.idle("leaf", "Existing grandchild");
+  const parent = child("new-middle", "build"); child("new-leaf", parent.id);
+  await Promise.all([
+    h.runtime.watches.event("thread.created", { thread: parent }),
+    h.idle("new-leaf", "Concurrent grandchild"),
+  ]);
+  assert.deepEqual(h.runtime.store.inbox("conversation").map(item => item.thread_id).sort(), ["leaf", "new-leaf"]);
 });

@@ -11,6 +11,7 @@ import {
   toneFor,
   type Tone,
 } from "../lib/format.js";
+import { FOOTER_REFRESH_MS } from "../lib/load-service.js";
 import type { LoadStore } from "../lib/load-store.js";
 import { cn } from "../lib/utils.js";
 import { Icon } from "./host-icon";
@@ -203,7 +204,7 @@ function SparkMetric({
       <Sparkline
         label={`${label} over the last ${historySpan(history)}`}
         points={history.map((point) => ({ t: point.t, value: pick(point) }))}
-        intervalMs={settings.refreshMs}
+        intervalMs={Math.max(settings.refreshMs, FOOTER_REFRESH_MS)}
         className={cn("block w-full", TEXT_CLASS[tone])}
       />
       {children}

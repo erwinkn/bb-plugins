@@ -16,6 +16,7 @@ import {
   type ExperimentalSidebarFooterDisclosureProps,
   UrlLink,
   useBbContext,
+  useRealtime,
 } from "@get-bb/plugin-sdk/app";
 import { Icon } from "./components/host-icon";
 import { isHostIconName } from "./lib/host-icon-names";
@@ -524,6 +525,9 @@ function ProviderUsageStatus({ dismiss }: ExperimentalSidebarFooterDisclosurePro
   const panelId = useId();
   const activeMachineId = activeMachine?.id ?? null;
 
+  useRealtime("usage-refreshed", () => {
+    void refreshUsage({ force: false, machineIds: [], maxAgeMs: CARD_MAX_AGE_MS });
+  });
   useEffect(() => {
     const controller = new AbortController();
     void refreshUsage({
@@ -746,7 +750,7 @@ function ProviderUsageStatus({ dismiss }: ExperimentalSidebarFooterDisclosurePro
                   {activeMachine.displayName} is offline. Usage will refresh
                   when it reconnects.
                 </p>
-              ) : activeMachine.error === null ? (
+              ) : activeMachine.error === null || activeProvider.usage !== null ? (
                 <ProviderUsageBody provider={activeProvider} />
               ) : (
                 <p className="text-xs text-muted-foreground">
@@ -754,6 +758,11 @@ function ProviderUsageStatus({ dismiss }: ExperimentalSidebarFooterDisclosurePro
                 </p>
               )}
             </div>
+            {activeMachine.error && activeProvider.usage && (
+              <p role="status" className="mt-2 text-xs text-warning-text">
+                Showing the last update. {activeMachine.error}
+              </p>
+            )}
             {snapshot.error === null ? null : (
               <p role="status" className="mt-2 text-xs text-warning-text">
                 Showing the last update. {snapshot.error}

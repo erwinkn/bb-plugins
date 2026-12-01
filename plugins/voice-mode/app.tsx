@@ -1,4 +1,3 @@
-import { AGENT_DOT_CLASS } from "./agent-accent";
 import { WorkerSettings } from "./worker-settings.tsx";
 // bb-plugin-voice-mode — frontend registration.
 //
@@ -16,41 +15,26 @@ import { voiceAgent } from "./voice-agent";
 import { VoiceComposerBinding, VoiceController } from "./voice-realtime";
 import { SessionsPanel } from "./sessions-panel";
 import { AudioSettings, BehaviorSettings, ModelsSettings, ShortcutsSettings } from "./settings-sections";
-import { cn } from "@/lib/utils";
 import { AUDIO_DEVICE_STORAGE_KEY } from "./audio-devices";
 import { useCallElapsed } from "./voice-chrome";
 import { matchShortcut } from "./shortcuts";
 import { MAC, SHORTCUT_STORAGE_KEY, shortcutStore } from "./shortcut-store";
 import "./app.css";
 
-/** Trailing accessory on the Ada sidebar row: a live indicator with duration. */
-function SidebarLiveIndicator() {
+function useVoiceBadge() {
   const state = useSyncExternalStore(voiceAgent.subscribe, voiceAgent.getState);
   const elapsed = useCallElapsed();
   if (state === "idle") return null;
-  const muted = state === "muted";
-  const connecting = state === "connecting" || state === "reconnecting";
-  return (
-    <span
-      className="flex items-center gap-1.5 text-xs tabular-nums text-muted-foreground"
-      title={muted ? "Muted" : state === "reconnecting" ? "Reconnecting" : connecting ? "Connecting" : "Live"}
-    >
-      {/* The timer stays one neutral color (it's just call duration, not an
-          error). The dot carries the state: pulsing = connecting (in progress),
-          solid = live (established), solid red = muted. */}
-      <span
-        className={cn(
-          "size-2 rounded-full",
-          connecting
-            ? `${AGENT_DOT_CLASS} animate-pulse`
-            : muted
-              ? "bg-destructive"
-              : AGENT_DOT_CLASS,
-        )}
-      />
-      {connecting ? "\u2026" : elapsed ?? ""}
-    </span>
-  );
+  const status = { live: "Live", connecting: "Connecting", reconnecting: "Reconnecting", muted: "Muted" }[state];
+  const text = state === "connecting" || state === "reconnecting" ? "…" : elapsed ?? status;
+  const tone = state === "muted" ? "critical" as const : "neutral" as const;
+  return { text, tone, label: elapsed ? `${status}, ${elapsed}` : status };
+}
+
+// BB 0.45 reads the accessory. BB 0.50 reads the badge hook.
+function SidebarLiveIndicator() {
+  const badge = useVoiceBadge();
+  return badge && <span className={badge.tone === "critical" ? "text-xs tabular-nums text-destructive" : "text-xs tabular-nums"} title={badge.label}>{badge.text}</span>;
 }
 
 export default definePluginApp((app) => {
@@ -65,9 +49,6 @@ export default definePluginApp((app) => {
       style.textContent = `
         [data-sidebar-navigation-item="voice-mode/sessions"] > .bb-sidebar-hover-actions {
           display: none !important;
-        }
-        [data-sidebar-navigation-item="voice-mode/sessions"] > [data-plugin-nav-sidebar-accessory] {
-          opacity: 1 !important;
         }
       `;
       document.head.append(style);
@@ -105,7 +86,11 @@ export default definePluginApp((app) => {
     icon: "AudioLines",
     path: "sessions",
     component: SessionsPanel,
-    experimental_sidebarAccessory: SidebarLiveIndicator,
+    // The tab slot is present in the badge-capable BB releases (0.47+).
+    // Older collectors reject an unknown experimental key during registration.
+    ...("experimental_tab" in app.slots
+      ? { experimental_useBadge: useVoiceBadge }
+      : { experimental_sidebarAccessory: SidebarLiveIndicator }),
 
   });
   app.slots.commandPaletteAction({

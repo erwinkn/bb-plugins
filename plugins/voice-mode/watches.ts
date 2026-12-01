@@ -17,11 +17,34 @@ export function interactionData(interaction: Interaction) {
 const EVENT_PAGE = 100;
 const UNKNOWN_DELIVERY_WINDOW = 200;
 export class Watches {
-  private chain: Promise<unknown> = Promise.resolve();
-  constructor(readonly bb: BbPluginApi, readonly store: LiveStore, readonly operations: Operations) {}
-  // Serialize event routing and recovery. Inbox writes and cursor advances commit together.
-  serial<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.chain.then(work, work); this.chain = next.catch(() => undefined); return next;
+  private readonly chains = new Map<string, Promise<unknown>>();
+  private readonly watchedIds = new Set<string>();
+  private readonly activeRoots = new Set<string>();
+  private readonly subtree = new Map<string, string>();
+  private readonly archivedIds = new Set<string>();
+  constructor(readonly bb: BbPluginApi, readonly store: LiveStore, readonly operations: Operations) {
+    this.reloadWatchedIds();
+  }
+  reloadWatchedIds() {
+    this.watchedIds.clear();
+    this.archivedIds.clear();
+    this.activeRoots.clear();
+    for (const w of this.store.watches()) {
+      if (w.state === "active") {
+        this.watchedIds.add(w.thread_id);
+        this.activeRoots.add(w.root_thread_id);
+        this.subtree.set(w.thread_id, w.root_thread_id);
+      } else if (w.last_status === "archived") this.archivedIds.add(w.thread_id);
+    }
+    for (const [id, root] of this.subtree) if (!this.activeRoots.has(root)) this.subtree.delete(id);
+  }
+  // Serialize cursor and delivery writes only against other work on the same thread.
+  serial<T>(id: string, work: () => Promise<T>): Promise<T> {
+    const next = (this.chains.get(id) ?? Promise.resolve()).then(work, work);
+    this.chains.set(id, next);
+    return next.finally(() => {
+      if (this.chains.get(id) === next) this.chains.delete(id);
+    });
   }
   async root(thread: Thread): Promise<string> {
     const seen = new Set<string>();
@@ -37,24 +60,38 @@ export class Watches {
   async watch(conversationId: string, threadId: string, explicit = false) {
     const thread = await this.bb.sdk.threads.get({ threadId });
     const root = await this.root(thread);
+    const newTree = !this.activeRoots.has(root);
     const previous = this.store.watches(conversationId).find(w => w.thread_id === threadId);
     // Preserve pending evidence before the next send boundary.
-    if (previous?.state === "active") await this.serial(() => this.reconcileThread(thread));
+    if (previous?.state === "active") await this.serial(threadId, () => this.reconcileThread(thread));
     const [event] = await this.bb.sdk.threads.events.list({ threadId, order: "desc", limit: "1" });
     const at = this.store.now();
-    const disabled = this.store.watches(conversationId).some(w => w.root_thread_id === root && w.state === "disabled");
+    const disabled = this.store.watches(conversationId).some(w => w.root_thread_id === root && w.state === "disabled" && w.last_status !== "archived");
     this.store.db.prepare(`INSERT INTO voice_watches (conversation_id, thread_id, root_thread_id, state, cursor_seq, last_status, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(conversation_id, thread_id) DO UPDATE SET updated_at = excluded.updated_at`).run(conversationId, threadId, root, disabled ? "disabled" : "active", event?.seq ?? 0, thread.status, at, at);
-    if (explicit) this.store.db.prepare("UPDATE voice_watches SET state = 'active', updated_at = ? WHERE conversation_id = ? AND root_thread_id = ?").run(at, conversationId, root);
+    if (thread.archivedAt !== null || thread.deletedAt !== null) {
+      this.archive(threadId);
+    } else if (previous?.last_status === "archived") {
+      this.store.db.prepare("UPDATE voice_watches SET state = ?, last_status = ? WHERE conversation_id = ? AND thread_id = ?")
+        .run(disabled ? "disabled" : "active", thread.status, conversationId, threadId);
+    }
+    if (explicit) this.store.db.prepare("UPDATE voice_watches SET state = 'active', updated_at = ? WHERE conversation_id = ? AND root_thread_id = ? AND last_status IS NOT 'archived'").run(at, conversationId, root);
     if (previous?.state === "disabled" && !explicit) this.store.db.prepare("UPDATE voice_watches SET cursor_seq = ? WHERE conversation_id = ? AND thread_id = ?").run(event?.seq ?? 0, conversationId, threadId);
+    this.reloadWatchedIds();
+    if (newTree && this.activeRoots.has(root)) {
+      for (const child of await this.descendants(root)) {
+        if (this.activeRoots.has(root) && child.archivedAt === null && child.deletedAt === null) this.subtree.set(child.id, root);
+      }
+    }
     return { ...this.store.watches(conversationId).find(w => w.thread_id === threadId)!, title: threadName(thread) };
   }
   async unsubscribe(conversationId: string, threadId: string) {
     const watch = await this.watch(conversationId, threadId);
     this.store.db.transaction(() => {
-      this.store.db.prepare("UPDATE voice_watches SET state = 'disabled', updated_at = ? WHERE conversation_id = ? AND root_thread_id = ?").run(this.store.now(), conversationId, watch.root_thread_id);
+      this.store.db.prepare("UPDATE voice_watches SET state = 'disabled', last_status = NULL, updated_at = ? WHERE conversation_id = ? AND root_thread_id = ?").run(this.store.now(), conversationId, watch.root_thread_id);
       this.store.db.prepare("DELETE FROM voice_inbox WHERE conversation_id = ? AND root_thread_id = ? AND status IN ('queued','deferred')").run(conversationId, watch.root_thread_id);
     })();
+    this.reloadWatchedIds();
   }
   reserveTask(opId: string, conversationId: string, kind: "worker" | "thread", title: string, profile: string | null) {
     const at = this.store.now();
@@ -68,9 +105,10 @@ export class Watches {
       this.store.db.prepare("UPDATE voice_tasks SET thread_id = ?, status = 'running', updated_at = ? WHERE op_id = ?").run(thread.id, this.store.now(), opId);
       this.store.db.prepare("UPDATE voice_watches SET thread_id = ?, root_thread_id = ? WHERE thread_id = ?").run(thread.id, thread.id, `spawn:${opId}`);
     })();
+    this.reloadWatchedIds();
     // The spawn response is launch evidence. This one fresh read closes the fast finish race.
     const fresh = await this.bb.sdk.threads.get({ threadId: thread.id });
-    await this.serial(() => this.reconcileThread(fresh));
+    await this.serial(thread.id, () => this.reconcileThread(fresh));
   }
   private add(watch: WatchRow, thread: Thread, kind: InboxKind, detail: unknown, key: string, interactionId: string | null = null) {
     const at = this.store.now();
@@ -83,10 +121,15 @@ export class Watches {
     this.trigger(watch.conversation_id, "event", watch.root_thread_id, id);
     if (kind === "result") this.store.db.prepare("UPDATE voice_inbox SET status = 'resolved', eligible = 0, updated_at = ? WHERE conversation_id = ? AND root_thread_id = ? AND kind = 'failed' AND id != ?").run(at, watch.conversation_id, watch.root_thread_id, id);
   }
+  private canDeliver(watches: WatchRow[], item: InboxRow) {
+    return watches.some(w => w.root_thread_id === item.root_thread_id && (w.state === "active" ||
+      (w.thread_id === item.thread_id && item.kind === "archived" && w.last_status === "archived")));
+  }
   trigger(conversationId: string, reason: "event" | "exchange" | "resume" | "ask", root?: string, except?: string) {
+    const watches = this.store.watches(conversationId);
     for (const item of this.store.inbox(conversationId)) {
       if (item.id === except || item.status === "resolved" || item.status === "spoken" || (root && item.root_thread_id !== root)) continue;
-      const active = this.store.watches(conversationId).some(w => w.root_thread_id === item.root_thread_id && w.state === "active");
+      const active = this.canDeliver(watches, item);
       if (!active && reason !== "ask") continue;
       if (reason === "exchange" && item.status !== "deferred") continue;
       if (reason === "resume" && item.status === "dismissed") continue;
@@ -94,11 +137,23 @@ export class Watches {
     }
   }
   async event<E extends keyof PluginThreadEventPayloads>(name: E, payload: PluginThreadEventPayloads[E]) {
+    const thread = "thread" in payload ? payload.thread : null;
+    const id = thread?.id ?? ("entry" in payload ? payload.entry.threadId : null);
+    if (!id) return;
+    const parent = thread?.parentThreadId;
+    const root = this.subtree.get(id) ?? (this.activeRoots.has(id) ? id : undefined)
+      ?? (parent ? this.subtree.get(parent) ?? (this.activeRoots.has(parent) ? parent : undefined) : undefined);
+    const relevant = () => this.watchedIds.has(id) || (this.archivedIds.has(id)
+      ? name === "thread.unarchived"
+      : root !== undefined && this.activeRoots.has(root));
+    if (!relevant()) return;
+    // A child's own child can be announced before its cursor has been saved.
+    if (thread && root && !this.archivedIds.has(id)) this.subtree.set(id, root);
     const receivedAt = this.store.now();
-    return this.serial(async () => {
+    return this.serial(id, async () => {
+      if (!relevant()) return;
       if (name === "message.dispatched") {
         const { entry } = payload as PluginThreadEventPayloads["message.dispatched"];
-        if (!this.store.watches().some(w => w.state === "active" && w.thread_id === entry.threadId)) return;
         for (const row of this.store.db.prepare("SELECT * FROM voice_operations WHERE queued_message_id = ? AND target_thread_id = ? AND completed_at IS NULL").all(entry.id, entry.threadId) as OperationRow[]) {
           this.store.db.prepare("UPDATE voice_operations SET dispatched_at = ? WHERE id = ?").run(receivedAt, row.id);
           this.operations.finish(row.id, "running", { delivery: "dispatched" });
@@ -112,7 +167,7 @@ export class Watches {
       }
       if (!("thread" in payload)) return;
       const thread = payload.thread;
-      if (!this.store.watches().some(w => w.state === "active")) return;
+      if (name === "thread.created") { await this.match(thread); return; }
       if (name === "interaction.pending") {
         const { interaction } = payload as PluginThreadEventPayloads["interaction.pending"];
         const spec = interaction.status === "pending" ? await describeInteraction(this.bb, interaction) : undefined;
@@ -125,7 +180,7 @@ export class Watches {
         // ordinary lifecycle handling no longer lists every interaction. Startup,
         // reconnect, and explicit refreshes still read the full list.
         await this.reconcileThread(thread, name === "thread.idle" ? (payload as PluginThreadEventPayloads["thread.idle"]).lastAssistantText : undefined,
-          name === "thread.failed" ? (payload as PluginThreadEventPayloads["thread.failed"]).error : undefined, false, false);
+            name === "thread.failed" ? (payload as PluginThreadEventPayloads["thread.failed"]).error : undefined, false, false);
       }
     });
   }
@@ -149,8 +204,15 @@ export class Watches {
           operationIds: rows.filter(row => row.conversation_id === watch.conversation_id).map(row => row.id), asOf: at, source: "message.cancelled" }, `cancelled:${entry.id}`);
     })();
   }
+  private archive(threadId: string) {
+    this.store.db.prepare("UPDATE voice_watches SET state = 'disabled', last_status = 'archived' WHERE thread_id = ? AND state = 'active'").run(threadId);
+    this.reloadWatchedIds();
+  }
   /** Archived news is stale once the thread is back; the task returns to its live status. */
   private async unarchived(thread: Thread) {
+    if (thread.deletedAt !== null) return;
+    this.store.db.prepare("UPDATE voice_watches SET state = 'active', last_status = ? WHERE thread_id = ? AND last_status = 'archived'").run(thread.status, thread.id);
+    this.reloadWatchedIds();
     const watches = await this.match(thread);
     if (!watches.length) return;
     const at = this.store.now();
@@ -163,18 +225,25 @@ export class Watches {
     await this.reconcileThread(thread, undefined, undefined, false, false);
   }
   private async match(thread: Thread) {
-    const root = await this.root(thread);
-    const matched = new Map<string, WatchRow>();
-    for (const w of this.store.watches()) if (w.state === "active" && w.root_thread_id === root) {
-      if (!this.store.watches(w.conversation_id).some(row => row.thread_id === thread.id)) {
-        // Begin at subscription time. The lifecycle branch reports the current state.
-        const [latest] = await this.bb.sdk.threads.events.list({ threadId: thread.id, order: "desc", limit: "1" });
-        this.store.db.prepare(`INSERT OR IGNORE INTO voice_watches (conversation_id, thread_id, root_thread_id, state, cursor_seq, created_at, updated_at)
-          VALUES (?, ?, ?, 'active', ?, ?, ?)`).run(w.conversation_id, thread.id, root, latest?.seq ?? 0, this.store.now(), this.store.now());
-      }
-      matched.set(w.conversation_id, this.store.watches(w.conversation_id).find(v => v.thread_id === thread.id)!);
+    const db = this.store.db;
+    const knownRoot = db.prepare("SELECT root_thread_id FROM voice_watches WHERE thread_id = ? LIMIT 1").get(thread.id) as Pick<WatchRow, "root_thread_id"> | undefined;
+    const root = knownRoot?.root_thread_id ?? this.subtree.get(thread.id) ?? await this.root(thread);
+    // Each conversation following this tree gets one cursor for the new child.
+    const missing = db.prepare(`SELECT DISTINCT w.conversation_id FROM voice_watches w
+      WHERE w.root_thread_id = ? AND w.state = 'active' AND NOT EXISTS (
+        SELECT 1 FROM voice_watches child WHERE child.conversation_id = w.conversation_id AND child.thread_id = ?
+      )`).all(root, thread.id);
+    if (missing.length) {
+      const [latest] = await this.bb.sdk.threads.events.list({ threadId: thread.id, order: "desc", limit: "1" });
+      const at = this.store.now();
+      db.prepare(`INSERT OR IGNORE INTO voice_watches
+        (conversation_id, thread_id, root_thread_id, state, cursor_seq, created_at, updated_at)
+        SELECT DISTINCT conversation_id, ?, ?, 'active', ?, ?, ? FROM voice_watches
+        WHERE root_thread_id = ? AND state = 'active'`).run(thread.id, root, latest?.seq ?? 0, at, at, root);
     }
-    return [...matched.values()];
+    const matches = db.prepare("SELECT * FROM voice_watches WHERE root_thread_id = ? AND state = 'active' AND thread_id = ?").all(root, thread.id) as WatchRow[];
+    if (matches.length) this.watchedIds.add(thread.id);
+    return matches;
   }
   private pending(watch: WatchRow, thread: Thread, interaction: Interaction, spec?: InteractionSpec) {
     if (interaction.status !== "pending" || !spec) return;
@@ -276,6 +345,7 @@ export class Watches {
         this.store.db.prepare("UPDATE voice_watches SET cursor_seq = ?, last_status = ?, last_text = ?, updated_at = ? WHERE conversation_id = ? AND thread_id = ?").run(events.at(-1)?.seq ?? watch.cursor_seq, thread.status, output, this.store.now(), watch.conversation_id, thread.id);
       })();
     }
+    if (thread.archivedAt !== null) this.archive(thread.id);
   }
   /** The inbox's open prompts on a thread that BB no longer reports as pending. */
   private async settledInteractions(threadId: string) {
@@ -319,18 +389,22 @@ export class Watches {
     return this.reconcileRecovery(conversationId);
   }
   async reconcileRecovery(conversationId?: string) {
-    return this.serial(async () => {
-      await this.reconcileUnknown();
+    return this.serial("recovery", async () => {
+      const deliveries = this.store.db.prepare("SELECT DISTINCT target_thread_id AS id FROM voice_operations WHERE tool = 'message_thread' AND status IN ('unknown','queued') AND target_thread_id IS NOT NULL").all() as { id: string }[];
+      for (const { id } of deliveries) await this.serial(id, () => this.reconcileUnknown(id));
       const active = this.store.watches(conversationId).filter(w => w.state === "active" && !w.thread_id.startsWith("spawn:"));
       const ids = new Set(active.map(w => w.thread_id));
       // Discover children created while the plugin was down, including hidden children.
-      for (const id of [...ids]) {
+      for (const id of new Set(active.map(w => w.root_thread_id))) {
         // An archived child that was never tracked is finished history, not an update.
-        try { for (const child of await this.descendants(id)) if (!child.archivedAt || ids.has(child.id)) ids.add(child.id); }
+        try { for (const child of await this.descendants(id)) if (!child.archivedAt || ids.has(child.id)) {
+          if (this.activeRoots.has(id)) this.subtree.set(child.id, id);
+          ids.add(child.id);
+        } }
         catch (error) { this.bb.log.warn(`Live runtime child recovery failed for ${id}: ${String(error)}`); }
       }
       for (const id of ids) {
-        try { await this.reconcileThread(await this.bb.sdk.threads.get({ threadId: id }), undefined, undefined, true); }
+        try { await this.serial(id, async () => this.reconcileThread(await this.bb.sdk.threads.get({ threadId: id }), undefined, undefined, true)); }
         catch (error) { this.bb.log.warn(`Live runtime recovery failed for ${id}; cursor retained: ${String(error)}`); }
       }
     });
@@ -342,7 +416,7 @@ export class Watches {
     }
   }
   async refreshThread(threadId: string) {
-    return this.serial(async () => this.reconcileThread(await this.bb.sdk.threads.get({ threadId })));
+    return this.serial(threadId, async () => this.reconcileThread(await this.bb.sdk.threads.get({ threadId })));
   }
   async descendants(threadId: string): Promise<Thread[]> {
     const result: Thread[] = [], pending = [threadId], seen = new Set(pending);
@@ -360,8 +434,9 @@ export class Watches {
     return this.store.db.transaction(() => {
       if (this.store.db.prepare("SELECT 1 FROM voice_offers WHERE conversation_id = ? AND outcome = 'pending'").get(conversationId)) return null;
       const roots = new Set<string>(), items: InboxRow[] = [];
+      const watches = this.store.watches(conversationId);
       const candidates = this.store.inbox(conversationId).filter(i => i.eligible && ["queued", "offered"].includes(i.status)
-        && this.store.watches(conversationId).some(w => w.root_thread_id === i.root_thread_id && w.state === "active"));
+        && this.canDeliver(watches, i));
       candidates.sort((a, b) => Number(critical(b.kind)) - Number(critical(a.kind)) || a.created_at - b.created_at);
       for (const item of candidates) {
         if (roots.has(item.root_thread_id)) continue;

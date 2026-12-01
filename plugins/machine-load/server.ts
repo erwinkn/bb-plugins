@@ -11,7 +11,7 @@ export default async function machineLoadPlugin(bb: BbPluginApi): Promise<void> 
     refreshSeconds: {
       type: "number",
       label: "Refresh interval (seconds)",
-      description: "How often an open BB window reads the machine's load.",
+      description: "How often the open detail panel reads the machine's load. The footer refreshes once per minute.",
       experimental_schema: z.number().int().min(1).max(60),
       default: 3,
     },

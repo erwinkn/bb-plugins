@@ -195,7 +195,7 @@ describe("provider usage backend", () => {
       machineIds: null,
       maxAgeMs: 30 * 60_000,
     });
-    expect(host.harness.sdk.callsTo("hosts.list")).toHaveLength(2);
+    expect(host.harness.sdk.callsTo("hosts.list")).toHaveLength(1);
     expect(host.harness.sdk.callsTo("providers.list")).toHaveLength(2);
     expect(host.harness.sdk.callsTo("system.usageLimits")).toHaveLength(1);
 
@@ -204,7 +204,7 @@ describe("provider usage backend", () => {
       machineIds: null,
       maxAgeMs: 0,
     });
-    expect(host.harness.sdk.callsTo("hosts.list")).toHaveLength(3);
+    expect(host.harness.sdk.callsTo("hosts.list")).toHaveLength(2);
     expect(host.harness.sdk.callsTo("providers.list")).toHaveLength(4);
     expect(host.harness.sdk.callsTo("system.usageLimits")).toHaveLength(2);
 
@@ -531,3 +531,30 @@ const emptyProvider = {
   expiredHint: "Sign in again.",
   usage: null,
 };
+
+it("serves stale usage during a shared refresh and bounds a stuck provider read", async () => {
+  vi.useFakeTimers();
+  const usageLimits = vi.fn<() => Promise<{}>>()
+    .mockResolvedValueOnce({})
+    .mockImplementation(() => new Promise(() => {}));
+  const host = createFakePluginHost({ pluginId: "usage", sdk: {
+    hosts: { list: async () => [{ id: "box", name: "Box", status: "connected" }] },
+    providers: { list: async () => [] },
+    system: { usageLimits },
+  } });
+  plugin(host.bb);
+  const read = (force: boolean) => host.harness.behavior.callRpc("getUsage", {
+    force, machineIds: null, maxAgeMs: 0,
+  });
+  const first = await read(false);
+  await expect(read(false)).resolves.toEqual(first);
+  await expect(read(false)).resolves.toEqual(first);
+  const forced = read(true);
+  await vi.advanceTimersByTimeAsync(5000);
+  await expect(forced).resolves.toMatchObject({ machines: [{ error: "Usage could not be loaded for this machine." }] });
+  expect(usageLimits).toHaveBeenCalledTimes(2);
+  for (const method of ["hosts.list", "hosts.experimental_listProviders", "plugins.list", "plugins.callRpc"] as const) {
+    expect(host.harness.sdk.callsTo(method)).toHaveLength(2);
+  }
+  await host.harness.lifecycle.dispose();
+});

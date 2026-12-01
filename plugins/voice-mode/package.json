@@ -5,6 +5,7 @@
   "scripts": {
     "test": "node --import tsx --test *.test.ts *.test.tsx",
     "typecheck": "tsc --noEmit",
+    "build": "bb plugin build",
     "build:check": "node scripts/check-build.mjs"
   },
   "engines": {

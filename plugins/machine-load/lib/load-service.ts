@@ -1,14 +1,13 @@
 /**
  * The server's view of every machine's load. Samples are taken only when a
- * client asks, and a sample younger than most of the refresh interval is
+ * client asks, and a sample younger than the refresh interval is
  * shared, so two open windows cost one read per machine per interval. The
  * history behind the sparklines lives here, in memory, for 30 minutes.
  */
 import type { HistoryPoint, LoadResult, LoadSettings, Machine, Sample } from "./contract.js";
 
 export const HISTORY_MS = 30 * 60_000;
-/** Share a sample with a second client when it is this fraction of an interval old. */
-const REUSE_FRACTION = 0.75;
+export const FOOTER_REFRESH_MS = 60_000;
 
 interface MachineState {
   latest: Sample | null;
@@ -76,19 +75,23 @@ export function createLoadService(deps: LoadServiceDeps) {
     // Waiters re-check after each pending read, so several detail requests
     // queued behind a plain read share one upgrade instead of each starting one.
     for (;;) {
-      const maxAgeMs = deps.settings().refreshMs * REUSE_FRACTION;
+      const maxAgeMs = processes ? deps.settings().refreshMs : FOOTER_REFRESH_MS;
       const latest = state.latest;
       if (
         latest !== null &&
-        deps.now() - latest.takenAt < maxAgeMs &&
+        deps.now() - latest.takenAt < maxAgeMs - 100 &&
         (!processes || latest.processes !== null)
       ) {
         return;
       }
       const pending = state.pending;
       if (pending === null) break;
-      await pending.promise.catch(() => undefined);
-      if (state.error !== null && (!processes || pending.processes)) return;
+      try {
+        await pending.promise;
+      } catch {
+        return; // All waiters share this attempt's error.
+      }
+      if (!processes || pending.processes) return;
     }
     const promise = deps.sampleMachine(machine.id, processes);
     state.pending = { processes, promise };

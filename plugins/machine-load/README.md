@@ -28,7 +28,7 @@ does not change Provider usage.
 
 ```
 browser content script ──poll every N s──▶ server RPC `load`
-                                             │  shares a sample younger than ¾ N
+                                             │  shares a sample younger than N
                                              │  keeps 30 min of history per machine
                                              ▼
                                 host entry `sample` on the chosen machine
@@ -52,7 +52,7 @@ browser content script ──poll every N s──▶ server RPC `load`
   waiting behind a read re-check before sampling, so they share one
   process scan.
 - **Frontend (`app.tsx`, `lib/load-store.ts`)**. A content script polls while
-  the window is visible. Each poll asks only for history newer than the last
+  the window is visible, once per minute with the panel closed and at the configured interval with it open. Each poll asks only for history newer than the last
   point it has. The gauge and the panel read the same module store. When the
   latest poll failed, timed out (15 s), or the server could not read the host,
   the gauge shows empty tracks rather than old bars. The panel keeps the last

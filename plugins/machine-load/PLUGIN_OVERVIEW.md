@@ -17,7 +17,7 @@ choice in this browser.
 
 ## Settings
 
-- **Refresh interval**: seconds between readings, 3 by default.
+- **Refresh interval**: seconds between detail readings, 3 by default. The closed gauge refreshes once per minute.
 - **Warning at** and **Critical at**: percentages for the amber and red tones,
   80 and 95 by default. Load counts as a percentage of the core count.
 

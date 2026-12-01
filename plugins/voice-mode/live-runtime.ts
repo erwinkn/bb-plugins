@@ -284,7 +284,7 @@ export class LiveRuntime {
         const body = `${args.body}\nSpoken request: ${text}`;
         this.store.db.prepare("UPDATE voice_operations SET target_thread_id = ?, body = ? WHERE id = ?").run(args.thread_id, body, row.id);
         // Native callbacks can arrive before send resolves. Queue them behind the receipt write.
-        return this.watches.serial(async () => {
+        return this.watches.serial(args.thread_id, async () => {
         const result = await this.sdkEffect(input, () => this.bb.sdk.threads.send({ threadId: args.thread_id, input: [{ type: "text", text: body, mentions: [] }], mode: args.mode === "steer" ? "steer-if-active" : "queue-if-active" }));
         const queued = result.delivery === "queued";
         this.store.db.prepare("UPDATE voice_operations SET queued_message_id = ?, dispatched_at = ? WHERE id = ?").run(queued ? result.queuedMessage.id : null, queued ? null : this.now(), row.id);

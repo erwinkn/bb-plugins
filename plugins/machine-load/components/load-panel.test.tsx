@@ -36,7 +36,7 @@ function result(): LoadResult {
     },
     history: [
       { t: 0, cpu: 10, memory: 15, diskRead: 0, diskWrite: 0, netReceive: 0, netSend: 0 },
-      { t: 3_000, cpu: 30, memory: 16, diskRead: 0, diskWrite: 0, netReceive: 0, netSend: 0 },
+      { t: 60_000, cpu: 30, memory: 16, diskRead: 0, diskWrite: 0, netReceive: 0, netSend: 0 },
       { t: 120_000, cpu: 23, memory: 16, diskRead: 0, diskWrite: 0, netReceive: 0, netSend: 0 },
     ],
     error: null,
@@ -65,7 +65,8 @@ describe("MachineLoadPanel", () => {
     expect(screen.getByText("↑ 2.00 MiB/s")).toBeTruthy();
     expect(screen.getByText("↓ 122 KiB/s")).toBeTruthy();
     expect(screen.getByText("↑ –")).toBeTruthy();
-    expect(screen.getByLabelText("CPU over the last 2 min")).toBeTruthy();
+    const history = screen.getByLabelText("CPU over the last 2 min");
+    expect(history.querySelector('path[stroke]')?.getAttribute("d")?.match(/L/g)).toHaveLength(2);
     expect(document.querySelector("[data-core-grid]")?.children).toHaveLength(4);
     expect(screen.getByText("340%")).toBeTruthy();
 

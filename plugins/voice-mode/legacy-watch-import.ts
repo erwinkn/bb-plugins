@@ -60,6 +60,7 @@ export async function importLegacyWatches(bb: BbPluginApi, watches: Watches) {
       insertWatch.run(row.conversation_id, row.thread_id, data.root, data.cursor, data.thread.status, data.text, at, at);
     }
   })();
+  watches.reloadWatchedIds();
   // If this write fails, INSERT OR IGNORE makes the next startup safe to retry.
   await bb.storage.kv.set(LEGACY_WATCH_IMPORT_KEY, true);
 }

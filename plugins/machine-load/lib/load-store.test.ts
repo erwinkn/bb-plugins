@@ -64,3 +64,24 @@ describe("createLoadStore", () => {
     expect(store.getSnapshot().result?.machineId).toBe("local");
   });
 });
+
+it("reads the closed footer at most once a minute and immediately upgrades on open", async () => {
+  vi.useFakeTimers();
+  const controller = new AbortController();
+  const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ result: answer("local", []) })));
+  const store = createLoadStore(fetchImpl);
+  const loop = store.run(controller.signal);
+  try {
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const close = store.openDetail();
+    await vi.advanceTimersByTimeAsync(3_001);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    close();
+  } finally {
+    controller.abort();
+    await vi.runAllTimersAsync();
+    await loop;
+    vi.useRealTimers();
+  }
+});
