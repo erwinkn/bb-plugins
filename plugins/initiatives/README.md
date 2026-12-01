@@ -405,10 +405,13 @@ records that upstream candidate; no issue was filed.
 
 | Work                                      | Default model          |
 | ----------------------------------------- | ---------------------- |
-| Coordination, worker (everything else)    | Opus 5.5 High          |
+| Coordinator                               | Gemini 4 Neon High     |
+| Worker (general implementation)           | GPT-6.2 Astra High     |
+| UI worker (frontend design/components)    | Opus 5.5 High          |
+| Philosopher (planning and architecture)   | Gemini 4 Neon High     |
 | Fast worker (small, well-specified)       | Sonnet 5.5 High        |
 | Very fast worker (mechanical)             | Haiku 5.5 High         |
-| Reviewer (any worker model)               | GPT-6.2 Sol High       |
+| Reviewer (any worker model)               | Gemini 4 Neon High     |
 | Fallback reviewer                         | Opus 5.5 High          |
 
 Review substantial milestones. A reviewer remains a reviewer across messages and
@@ -937,20 +940,17 @@ overlong or invalid edits are rejected before saving. BB applies instructions
 when it constructs a session; saving never restarts or wakes an agent, and
 briefs never repeat them.
 
-Profiles are stored under their original JSON keys but named by role in
-Settings: `coordinator` (coordinator), `implementation` (worker),
-`straightforward` (fast worker), `mechanical` (very fast worker),
-`reviewer` (the reviewer, one for every worker model; default GPT-6.2 Sol high, so a
-Claude worker is reviewed by another family; pick a complementary one per Initiative in
-its Models section) and `reviewFallback` (the fallback reviewer, for any reviewer; default Claude Opus 5.5
-high). The old `experiment` and `investigation` keys are ignored wherever they still
+All eight profiles default to high reasoning. `coordinator`, `philosopher`
+(planning and analysis), and `reviewer` use Gemini 4 Neon. `implementation`
+(the general worker) uses GPT-6.2 Astra. `ui` (the UI worker) and
+`reviewFallback` use Opus 5.5. `straightforward` (fast worker) uses Sonnet
+5.5 and `mechanical` (very fast worker) uses Haiku 5.5. The old `experiment` and `investigation` keys are ignored wherever they still
 appear (Settings, per-Initiative policies). The old `reviewOfClaude` and `reviewOfGpt`
 keys read as `reviewer` (`reviewOfClaude` wins when both are set and `reviewer` is not)
 and are dropped; stored per-Initiative policies are rewritten without them on their next
 edit, and old review assignment rows keep their `review_key` as stored. A coordinator picks a role on spawn with `kind`: `worker`
-(default, `implementation`, Opus 5.5 high: everything else, including investigations,
-read-only exploration and prototypes; the brief says that a job is read-only or a
-prototype), `fast` (`straightforward`, Sonnet 5.5 high: small, well-specified changes) or
+(default, `implementation`, GPT-6.2 Astra High), `ui` (frontend design and components),
+`philosopher` (planning, architecture and analysis), `fast` (`straightforward`, Sonnet 5.5 high: small, well-specified changes) or
 `very-fast` (`mechanical`, Haiku 5.5 high: lookups, scans, renames and simple scripted
 checks). The old kinds `explorer`, `experimenter`, `analyst` and `investigator` are
 refused with an error naming the valid kinds; a worker stored with one shows as worker. Swapping a model is a settings change only. The kind is
@@ -963,7 +963,7 @@ override the same keys. Settings never rewrite stored Initiative policies.
 ## Execution choices and native details
 
 Read recorded Initiative policy and explicit user/task choices before selecting
-settings. The current bb-plugins policy remains GPT workers. Good means a
+settings. Good means a
 deliberate choice of `claude-code / claude-opus-5-5 / high / default`.
 Fast (the service tier, not the `fast` worker kind) means `codex / gpt-6.1-sol / high / fast`. These are documented choices
 through editable profiles; they do not create presets or change other

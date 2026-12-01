@@ -9,9 +9,9 @@ lead: workers report back to it. This skill only sums up the tools.
 
 - `initiative_spawn` starts a worker: label, purpose and a complete brief (the task, the
   context it needs, explicit user instructions that matter, how to verify). Tasks are
-  optional. Pick `kind`: `worker` (default;
-  everything else, including investigations, read-only exploration and prototypes: say so in
-  the brief), `fast` (small, well-specified changes) or `very-fast` (mechanical: lookups,
+  optional. Pick `kind`: `worker` (default for general implementation and other work),
+  `ui` (UI and frontend design/components), `philosopher` (planning, architecture, deep
+  thinking and analysis), `fast` (small, well-specified changes) or `very-fast` (mechanical: lookups,
   scans, renames, simple scripted checks). Settings map each kind to a
   model, and an explicit `profile` overrides it. Don't start reviewers: each worker runs its
   own review loop (one fresh reviewer per round, on the configured reviewer profile, for as long as the

@@ -970,6 +970,7 @@ export function modelName(profile: string | null) {
   if (!profile) return null;
   const parts = profile.split(" / ");
   const model = parts[1] ?? parts[0]!;
+  if (model === "gemini-4-neon") return "Gemini 4 Neon";
   const claude = /^(?:claude-)?(opus|sonnet|haiku|fable)-(\d+)(?:-(\d+))?/i.exec(model);
   if (claude) return `${capital(claude[1]!)} ${claude[2]}${claude[3] ? `.${claude[3]}` : ""}`;
   const gpt = /^gpt-(\d+(?:\.\d+)?)-(sol|luna|astra)$/i.exec(model);

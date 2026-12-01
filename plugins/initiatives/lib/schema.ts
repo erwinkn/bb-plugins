@@ -28,7 +28,7 @@ export const profileSchema = z
 export type Profile = z.infer<typeof profileSchema>;
 
 /** What a work assignment is for; selects its default profile. */
-export const WORK_KINDS = ["implementation", "straightforward", "mechanical"] as const;
+export const WORK_KINDS = ["implementation", "ui", "philosopher", "straightforward", "mechanical"] as const;
 export type WorkKind = (typeof WORK_KINDS)[number];
 /** Profile keys and stored work kinds retired by R9 (W538): read as implementation, never errors. */
 export const LEGACY_WORK_KINDS = ["experiment", "investigation"] as const;
@@ -39,7 +39,7 @@ export const canonicalWorkKind = (kind: string): WorkKind =>
  * What a coordinator asks for when it spawns work: a role, not a model. Settings map
  * each kind to a profile key, so swapping models is a settings change only.
  */
-export const WORKER_KINDS = ["worker", "fast", "very-fast"] as const;
+export const WORKER_KINDS = ["worker", "ui", "philosopher", "fast", "very-fast"] as const;
 export type WorkerKind = (typeof WORKER_KINDS)[number];
 /** A stored kind from before R9 (explorer, experimenter, investigator, analyst) is history, not input: it reads back as worker, with no migration. */
 export const canonicalWorkerKind = (kind: string): WorkerKind =>
@@ -68,6 +68,8 @@ export const LEGACY_REVIEWER_KEYS = ["reviewOfClaude", "reviewOfGpt"] as const;
 /** The stored profile key behind each worker kind (the JSON keys predate the roles). */
 export const WORKER_KIND_PROFILE: Record<WorkerKind, WorkKind> = {
   worker: "implementation",
+  ui: "ui",
+  philosopher: "philosopher",
   fast: "straightforward",
   "very-fast": "mechanical",
 };
@@ -76,6 +78,8 @@ export const WORKER_KIND_PROFILE: Record<WorkerKind, WorkKind> = {
 export const PROFILE_ROLE_LABELS: Record<ProfileKey, string> = {
   coordinator: "Coordinator",
   implementation: "Worker",
+  ui: "UI worker",
+  philosopher: "Philosopher",
   straightforward: "Fast worker",
   mechanical: "Very fast worker",
   reviewer: "Reviewer",
@@ -84,14 +88,23 @@ export const PROFILE_ROLE_LABELS: Record<ProfileKey, string> = {
 
 export const DEFAULT_PROFILES: Record<ProfileKey, Profile> = {
   coordinator: {
+    providerId: "acp-antigravity",
+    model: "gemini-4-neon",
+    reasoningLevel: "high",
+  },
+  implementation: {
+    providerId: "codex",
+    model: "gpt-6.2-astra",
+    reasoningLevel: "high",
+  },
+  ui: {
     providerId: "claude-code",
     model: "claude-opus-5-5",
     reasoningLevel: "high",
   },
-  // Worker: Opus for everything else, investigations, exploration and experiments included (R9).
-  implementation: {
-    providerId: "claude-code",
-    model: "claude-opus-5-5",
+  philosopher: {
+    providerId: "acp-antigravity",
+    model: "gemini-4-neon",
     reasoningLevel: "high",
   },
   // Fast: Sonnet for small, well-specified changes.
@@ -108,8 +121,8 @@ export const DEFAULT_PROFILES: Record<ProfileKey, Profile> = {
   },
   // One reviewer for every worker model; pair a complementary one per Initiative in its Models section.
   reviewer: {
-    providerId: "codex",
-    model: "gpt-6.2-sol",
+    providerId: "acp-antigravity",
+    model: "gemini-4-neon",
     reasoningLevel: "high",
   },
   // Opus, not Fable: an ordinary review round is general work (Erwin, 2026-11-13). Runs a round the reviewer above can't (usage limit, model unavailable, W537).

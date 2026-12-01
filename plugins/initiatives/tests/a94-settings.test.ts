@@ -174,7 +174,7 @@ describe("A94 editable native Settings consumers", () => {
     await f.harness.callRpc("resetSetting", { field: "executionProfiles" });
     const task = f.task(project.id);
     await f.service.delegate(project.id, workerInput(task.ref));
-    expect(f.spawn.mock.calls[0][0]).toMatchObject({ providerId: "claude-code", model: "claude-opus-5-5", reasoningLevel: "high" });
+    expect(f.spawn.mock.calls[0][0]).toMatchObject({ providerId: "codex", model: "gpt-6.2-astra", reasoningLevel: "high" });
     expect(f.store.project(project.id)!.policy.profiles.coordinator).toEqual(fast);
   });
 

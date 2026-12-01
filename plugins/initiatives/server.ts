@@ -1226,7 +1226,7 @@ export default function plugin(bb: BbPluginApi) {
   registerTool({
     name: "initiative_create",
     description:
-      "Start a durable initiative across BB repositories. Create an Opus coordinator or adopt this thread. Existing native tools remain available.",
+      "Start a durable initiative across BB repositories. Create a coordinator or adopt this thread. Existing native tools remain available.",
     parameters: createSchema,
     execute: async (input, { threadId }) =>
       JSON.stringify(await perform(undefined, input, "user", threadId ?? null)),

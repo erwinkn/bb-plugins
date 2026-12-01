@@ -33,9 +33,9 @@ const row = (slot: ReturnType<typeof renderSlot>, role: string) => slot.getByTex
 describe("W632 Models section", () => {
   it("lists every role with its effective model, Default or Custom", async () => {
     const { slot } = await open({ implementation: sonnet }, { reviewer: sol });
-    for (const role of ["Coordinator", "Worker", "Fast worker", "Very fast worker", "Reviewer", "Fallback reviewer"])
+    for (const role of ["Coordinator", "Worker", "UI worker", "Philosopher", "Fast worker", "Very fast worker", "Reviewer", "Fallback reviewer"])
       expect(row(slot, role)).toBeTruthy();
-    expect(Array.from(slot.getByRole("region", { name: "Models" }).querySelectorAll(".cr-repository strong")).map((el) => el.textContent)).toEqual(["Coordinator", "Worker", "Fast worker", "Very fast worker", "Reviewer", "Fallback reviewer"]);
+    expect(Array.from(slot.getByRole("region", { name: "Models" }).querySelectorAll(".cr-repository strong")).map((el) => el.textContent)).toEqual(["Coordinator", "Worker", "UI worker", "Philosopher", "Fast worker", "Very fast worker", "Reviewer", "Fallback reviewer"]);
     expect(slot.queryByText("Reviewer (of Claude work)")).toBeNull();
     expect(slot.queryByText("Reviewer (of GPT work)")).toBeNull();
     // An override of this Initiative.
@@ -45,7 +45,7 @@ describe("W632 Models section", () => {
     expect(within(row(slot, "Reviewer")).getByText("Default")).toBeTruthy();
     expect(within(row(slot, "Reviewer")).getByText("Sol 6.1 · xhigh")).toBeTruthy();
     expect(within(row(slot, "Coordinator")).getByText("Default")).toBeTruthy();
-    expect(within(row(slot, "Coordinator")).getByText("Opus 5.5 · high")).toBeTruthy();
+    expect(within(row(slot, "Coordinator")).getByText("Gemini 4 Neon · high")).toBeTruthy();
     expect(slot.getByText(/running threads keep their model/)).toBeTruthy();
   });
 
@@ -88,6 +88,10 @@ describe("W632 Models section", () => {
 
   it("offers no reset when nothing is overridden", async () => {
     const { slot } = await open({});
+    for (const [role, model] of Object.entries({
+      Coordinator: "Gemini 4 Neon", Worker: "Astra 6.2", "UI worker": "Opus 5.5", Philosopher: "Gemini 4 Neon",
+      "Fast worker": "Sonnet 5.5", "Very fast worker": "Haiku 5.5", Reviewer: "Gemini 4 Neon", "Fallback reviewer": "Opus 5.5",
+    })) expect(within(row(slot, role)).getByText(model + " · high")).toBeTruthy();
     expect(slot.queryByRole("button", { name: "Reset all to defaults" })).toBeNull();
   });
 

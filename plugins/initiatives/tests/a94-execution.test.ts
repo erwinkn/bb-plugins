@@ -27,7 +27,7 @@ describe("A94 native execution and complete startup", () => {
     const old = { ...fast }; delete old.serviceTier;
     expect(profileSchema.parse(old)).toEqual(old);
     expect(storedPolicySchema.parse({ profiles: { implementation: old } }).profiles.implementation).toEqual(old);
-    expect(DEFAULT_PROFILES.implementation).toEqual({ providerId: "claude-code", model: "claude-opus-5-5", reasoningLevel: "high" });
+    expect(DEFAULT_PROFILES.implementation).toEqual({ providerId: "codex", model: "gpt-6.2-astra", reasoningLevel: "high" });
     expect(DEFAULT_PROFILES.straightforward).not.toHaveProperty("serviceTier");
   });
 
@@ -181,7 +181,7 @@ describe("A94 native execution and complete startup", () => {
   it("rejects unavailable explicit Fast without creating a worker or silently lowering the tier", async () => {
     const { f, project } = await projectFixture();
     const task = f.task(project.id);
-    await expect(f.service.delegate(project.id, fresh(task.ref, { ...DEFAULT_PROFILES.implementation, serviceTier: "fast" }))).rejects.toThrow(/No fallback tier/);
+    await expect(f.service.delegate(project.id, fresh(task.ref, { ...DEFAULT_PROFILES.ui, serviceTier: "fast" }))).rejects.toThrow(/No fallback tier/);
     expect(f.spawn).not.toHaveBeenCalled();
     expect(f.store.workers(project.id)).toHaveLength(0);
   });

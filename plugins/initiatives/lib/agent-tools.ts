@@ -15,7 +15,7 @@ import { headTail } from "./handover-packet";
 const text = (max = 2000) => z.string().trim().min(1).max(max);
 const ref = text(80);
 
-const KIND_DESCRIPTION = "Work only: worker (default; everything else, investigations, read-only exploration and prototypes included: say so in the brief), fast (small, well-specified changes) or very-fast (mechanical: lookups, scans, renames, simple scripted checks). Settings map each to a model.";
+const KIND_DESCRIPTION = "Work only: worker (default; general implementation and other work), ui (UI and frontend design/components), philosopher (planning, architecture, deep thinking and analysis), fast (small, well-specified changes) or very-fast (mechanical: lookups, scans, renames, simple scripted checks). Settings map each to a model.";
 
 export const spawnToolSchema = z.object({
   label: text(200).describe("Short name, shown in the W# title."),

@@ -22,7 +22,7 @@ function finish(f: Fx, text: string) {
 /** A worker that finished its first turn with a report and is idle (v9: only a report ends work). */
 async function idleWorker(settings?: Record<string, number>) {
   const { f, project } = await projectFixture(settings);
-  const [w] = await tool(f, "initiative_spawn", { label: "Search", purpose: "search", text: "Do it." });
+  const [w] = await tool(f, "initiative_spawn", { kind: "ui", label: "Search", purpose: "search", text: "Do it." });
   finish(f, "Done.");
   await tool(f, "initiative_report", { outcome: "done", summary: "Done.", report: "Done." }, w.threadId);
   await f.runtime.onThreadIdle(f.idle(w.threadId));

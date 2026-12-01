@@ -16,10 +16,10 @@ describe("W581 Fable 5.2 reviewer", () => {
     ["coordinator", "coordinatorInstructions", DEFAULT_COORDINATOR_INSTRUCTIONS],
     ["worker", "workerInstructions", DEFAULT_WORKER_INSTRUCTIONS],
   ] as const)("the %s default from before is kept as a legacy text and upgrades to the current one", async (field, key, current) => {
-    const previous = PREVIOUS_DEFAULTS[field][1]!;
+    const previous = PREVIOUS_DEFAULTS[field].find(text => text.includes("Fable 5.1"))!;
     expect(previous).toContain("Fable 5.1");
     expect(previous).not.toContain("Fable 5.2");
-    expect(previous.replaceAll("Fable 5.1", "Fable 5.2")).toBe(PREVIOUS_DEFAULTS[field][0]);
+    expect(PREVIOUS_DEFAULTS[field]).toContain(previous.replaceAll("Fable 5.1", "Fable 5.2"));
     const f = fixture({ [key]: previous });
     f.store.setFlag(GUIDANCE_RESET_FLAG);
     await f.preferences.ready;

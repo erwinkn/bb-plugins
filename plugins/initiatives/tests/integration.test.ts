@@ -513,7 +513,7 @@ describe("overview", () => {
 });
 
 describe("review independence", () => {
-  it("reviews Claude-implemented work with the GPT reviewer by default, and honors a same-family override", async () => {
+  it("reviews GPT-implemented work with the Gemini reviewer by default, and honors a same-family override", async () => {
     const { f, project } = await projectFixture();
     const t1 = f.task(project.id);
     const [d] = await f.service.delegate(project.id, {
@@ -528,7 +528,6 @@ describe("review independence", () => {
     });
     expect(r.state).toBe("running");
     const spawned = f.spawn.mock.calls.at(-1)![0];
-    // Claude did the work (implementation default), so the reviewer is GPT.
     expect(spawned.model).toBe(DEFAULT_PROFILES.reviewer.model);
     // A different family is a recommendation; an explicit same-family
     // reviewer still starts as a fresh read-only review.
@@ -536,14 +535,10 @@ describe("review independence", () => {
       route: "fresh",
       role: "review",
       reviewOf: [t1.ref],
-      profile: {
-        providerId: "claude-code",
-        model: "claude-opus-5-5",
-        reasoningLevel: "high",
-      },
+      profile: DEFAULT_PROFILES.implementation,
     });
     expect(same.state).toBe("running");
-    expect(f.spawn.mock.calls.at(-1)![0].model).toBe("claude-opus-5-5");
+    expect(f.spawn.mock.calls.at(-1)![0].model).toBe(DEFAULT_PROFILES.implementation.model);
     expect(f.store.assignments(project.id).at(-1)).toMatchObject({
       role: "review",
       route: "fresh",

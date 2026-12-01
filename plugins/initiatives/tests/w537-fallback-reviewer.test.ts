@@ -84,7 +84,7 @@ describe("W537 fallback reviewer", () => {
     const readme = flat(readFileSync("README.md", "utf8"));
     expect(readme).toContain("deletes the retries queued on it");
     expect(readme).toContain("a review that gave a verdict or findings is never redone on the fallback.");
-    expect(readme).toContain("`reviewFallback` (the fallback reviewer, for any reviewer; default Claude Opus 5.5 high)");
+    expect(readme).toContain("`reviewFallback` use Opus 5.5");
   });
 
   it("the worker default from before the fallback is kept as a legacy text and upgrades to the current one", async () => {

@@ -78,8 +78,8 @@ const facts = (patch: Partial<DelegationFacts> = {}): DelegationFacts => ({
 describe("profiles", () => {
   it("uses the confirmed defaults", () => {
     expect(DEFAULT_PROFILES.coordinator).toEqual({
-      providerId: "claude-code",
-      model: "claude-opus-5-5",
+      providerId: "acp-antigravity",
+      model: "gemini-4-neon",
       reasoningLevel: "high",
     });
     expect(DEFAULT_PROFILES).not.toHaveProperty("investigation");
@@ -89,8 +89,8 @@ describe("profiles", () => {
       reasoningLevel: "high",
     });
     expect(DEFAULT_PROFILES.reviewer).toEqual({
-      providerId: "codex",
-      model: "gpt-6.2-sol",
+      providerId: "acp-antigravity",
+      model: "gemini-4-neon",
       reasoningLevel: "high",
     });
     expect(DEFAULT_PROFILES).not.toHaveProperty("reviewOfClaude");

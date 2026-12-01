@@ -198,19 +198,25 @@ describe("project dashboard", () => {
     } else expect(within(row).queryByRole("button", { name: "Retry coordinator notification" })).toBeNull();
   });
 
-  it("W634 Settings lists six roles, and a saved legacy reviewOfClaude shows as the Reviewer", () => {
+  it.each([
+    [{}, "gemini-4-neon"],
+    [{ reviewOfClaude: { providerId: "codex", model: "gpt-6.1-sol", reasoningLevel: "high" } }, "gpt-6.1-sol"],
+  ])("Settings lists eight roles with %j, showing %s for Reviewer", (profiles, reviewer) => {
     const section = app.settingsSections.find((section) => section.id === "initiatives-guidance")!;
     const slot = renderSlot(section, {}, {
-      settings: { executionProfiles: JSON.stringify({ reviewOfClaude: { providerId: "codex", model: "gpt-6.1-sol", reasoningLevel: "high" } }) },
+      settings: { executionProfiles: JSON.stringify(profiles) },
       rpc: { resetSetting: vi.fn() },
     });
     mounted.push(slot);
     const table = slot.getByRole("table", { name: "Global default profiles" });
     expect(Array.from(table.querySelectorAll("th")).map((th) => th.textContent)).toEqual([
-      "Coordinator coordinator", "Worker implementation", "Fast worker straightforward", "Very fast worker mechanical", "Reviewer reviewer", "Fallback reviewer reviewFallback",
+      "Coordinator coordinator", "Worker implementation", "UI worker ui", "Philosopher philosopher", "Fast worker straightforward", "Very fast worker mechanical", "Reviewer reviewer", "Fallback reviewer reviewFallback",
+    ]);
+    expect(Array.from(table.querySelectorAll("td"), cell => cell.textContent?.split(" / ").slice(1, 3).join(" "))).toEqual([
+      "gemini-4-neon high", "gpt-6.2-astra high", "claude-opus-5-5 high", "gemini-4-neon high",
+      "claude-sonnet-5-5 high", "claude-haiku-5-5 high", reviewer + " high", "claude-opus-5-5 high",
     ]);
     expect(table.textContent).not.toContain("Reviewer (of");
-    expect(within(table.querySelectorAll("tr")[4] as HTMLElement).getByText(/gpt-6\.1-sol/)).toBeTruthy();
   });
 
   it("A94 Settings section shows saved fallback profiles and resets the chosen field", async () => {
@@ -296,8 +302,8 @@ describe("project dashboard", () => {
         action: "replace-coordinator",
         handover: "Keep the accepted index; finish the privacy decision.",
         profile: {
-          providerId: "claude-code",
-          model: "claude-opus-5-5",
+          providerId: "acp-antigravity",
+          model: "gemini-4-neon",
           reasoningLevel: "high",
         },
       },

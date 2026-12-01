@@ -4623,7 +4623,7 @@ export class ProjectsService {
         route: input.route,
         role: worker.role,
         access,
-        workKind: input.role === "work" ? "implementation" : null,
+        workKind: worker.role === "work" ? WORKER_KIND_PROFILE[worker.kind ?? DEFAULT_WORKER_KIND] : null,
         threadId: input.route === "continue" ? worker.threadId : null,
         generation: input.route === "continue" ? worker.generation : 1,
         profile,

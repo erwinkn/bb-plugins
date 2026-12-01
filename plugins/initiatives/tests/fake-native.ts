@@ -344,7 +344,7 @@ export function fixture(settings?: Record<string, string | number | boolean>, op
       providers: {
         models: async () => ({
           providers: [
-            ...["claude-code", "codex"].map((id) => ({
+            ...["claude-code", "codex", "acp-antigravity"].map((id) => ({
               id,
               available: true,
               capabilities: { supportsFork: true, supportsServiceTier: id === "codex" },
@@ -358,7 +358,7 @@ export function fixture(settings?: Record<string, string | number | boolean>, op
                   .filter(Boolean),
               ),
             ]
-              .filter((id) => !["claude-code", "codex"].includes(id!))
+              .filter((id) => !["claude-code", "codex", "acp-antigravity"].includes(id!))
               .map((id) => ({
                 id: id!,
                 available: true,

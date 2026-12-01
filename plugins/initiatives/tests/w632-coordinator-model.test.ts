@@ -58,7 +58,7 @@ describe("W632 coordinator model at creation: service", () => {
   it("without a picked model, uses the default and stores no coordinator profile", async () => {
     const f = fixture();
     const { project } = await f.service.createProject({ ...base, coordinator: { kind: "new" } });
-    expect(f.spawn.mock.calls[0][0]).toMatchObject({ providerId: "claude-code", model: "claude-opus-5-5", reasoningLevel: "high" });
+    expect(f.spawn.mock.calls[0][0]).toMatchObject({ providerId: "acp-antigravity", model: "gemini-4-neon", reasoningLevel: "high" });
     expect(f.store.project(project.id)!.policy.profiles.coordinator).toBeUndefined();
   });
 });
