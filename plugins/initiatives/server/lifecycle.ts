@@ -162,13 +162,20 @@ export class Lifecycle {
     ].join("\n\n");
     const host = c.host && (await this.sdk.hosts.list()).find((h) => h.id === c.host || h.name === c.host);
     if (c.host && !host) throw Error("Unknown host " + c.host);
+    const wantsWorktree = Boolean(c.worktree || c.environment?.type === "worktree");
+    const worktreeHostId = wantsWorktree
+      ? (host ? host.id : undefined) ??
+        (await this.sdk.projects
+          .get({ projectId: project })
+          .then((p) => (p.sources.find((s) => s.isDefault) ?? p.sources[0])?.hostId))
+      : undefined;
     let env: Parameters<Sdk["threads"]["spawn"]>[0]["environment"] =
       c.environment?.type === "reuse"
         ? c.environment
-        : c.worktree || c.environment?.type === "worktree"
+        : wantsWorktree
           ? {
               type: "host",
-              hostId: host ? host.id : undefined,
+              hostId: worktreeHostId,
               workspace: { type: "managed-worktree", baseBranch: { kind: "default" } },
             }
           : { type: "project-default" };
