@@ -189,6 +189,8 @@ const quotaFieldsShape = {
   limitWindows: z.array(limitWindowSchema),
   observedAt: z.number().int().nullable(),
   heldUntil: z.number().int().nullable(),
+  // Only a generic 429 pacing hold permits metadata calls on held gateways.
+  pacingHold: z.literal(true).optional(),
   // A quota rejection (a 429) that none of the windows above explained, such as one from a window
   // the Pooler does not track: the account serves no family until the reset that response named,
   // or until a usage reading taken after rejectedAt shows room under rejectedLimit (the limit the

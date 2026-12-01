@@ -928,22 +928,10 @@ describe("usage ledger records (T102)", () => {
 // made those walks quadratic and froze the BB server for seconds; requests now link to it with
 // listeners they remove.
 describe("hub lifetime signal", () => {
-  const keepAliveRequest = (confirm: string | null = null) => ({
-    sessionId: "s",
-    accountId: "A",
-    family: "sonnet" as const,
-    url: "https://u.invalid/a/v1/messages",
-    body: new TextEncoder().encode(claudeBody),
-    headers: new Headers({ "anthropic-version": "2023-06-01" }),
-    reserve: 0,
-    timeoutMs: 60_000,
-    confirm: async () => confirm,
-  });
-
   it("is left with no dependants or listeners after thousands of requests", async () => {
     const env = makeHub({
       script: [
-        ...Array<Reply>(1_500).fill(200),
+        ...Array<Reply>(1_000).fill(200),
         ...Array<Reply>(300).fill(503),
         ...Array<Reply>(100).fill("hang"),
       ],
@@ -958,8 +946,6 @@ describe("hub lifetime signal", () => {
         statuses.set(key, (statuses.get(key) ?? 0) + 1);
       for (let i = 0; i < 500; i++) count((await native(env)).status);
       for (let i = 0; i < 500; i++) count((await advise(env)).status);
-      for (let i = 0; i < 500; i++)
-        count((await env.hub.keepAlive(keepAliveRequest(), new AbortController().signal)).kind);
       for (let i = 0; i < 300; i++) count((await advise(env)).status);
       for (let i = 0; i < 100; i++) {
         const client = new AbortController();
@@ -968,9 +954,7 @@ describe("hub lifetime signal", () => {
         client.abort();
         count((await pending).status);
       }
-      for (let i = 0; i < 100; i++)
-        count((await env.hub.keepAlive(keepAliveRequest("refused"), new AbortController().signal)).kind);
-      expect(Object.fromEntries(statuses)).toEqual({ 200: 1_000, response: 500, 503: 300, 499: 100, skipped: 100 });
+      expect(Object.fromEntries(statuses)).toEqual({ 200: 1_000, 503: 300, 499: 100 });
       expect(any.mock.calls.filter(([signals]) => [...signals].includes(lifetime)).length).toBe(0);
       expect(getEventListeners(lifetime, "abort")).toEqual([]);
       expect(dependantsOf(lifetime)).toBe(0);
@@ -1046,27 +1030,6 @@ describe("quota rejections the reported windows do not hold (W556)", () => {
   it("an advisor 429 takes the account out of rotation; the next advisor request goes elsewhere", async () => {
     const env = pair([fiveHourRejection(START + HOUR), 200]);
     expect((await advise(env)).status).toBe(429);
-    expect(env.quotas.get("A")?.rejectedUntil).toBe(START + HOUR);
-    expect((await advise(env)).log).toEqual(["adv-post:200:tok-b"]);
-  });
-
-  it("a keep-alive 429 takes the account out of rotation", async () => {
-    const env = pair([fiveHourRejection(START + HOUR), 200]);
-    const result = await env.hub.keepAlive(
-      {
-        sessionId: "s",
-        accountId: "A",
-        family: "sonnet",
-        url: "https://u.invalid/a/v1/messages",
-        body: new TextEncoder().encode(claudeBody),
-        headers: new Headers({ "anthropic-version": "2023-06-01" }),
-        reserve: 0.98,
-        timeoutMs: 60_000,
-        confirm: async () => null,
-      },
-      new AbortController().signal,
-    );
-    expect(result).toMatchObject({ kind: "response", status: 429 });
     expect(env.quotas.get("A")?.rejectedUntil).toBe(START + HOUR);
     expect((await advise(env)).log).toEqual(["adv-post:200:tok-b"]);
   });

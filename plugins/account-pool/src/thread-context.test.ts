@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   createInitiativesContextReader,
-  warmingRole,
   type ThreadContext,
 } from "./thread-context.js";
-import { warmingConfigSchema } from "./warming-config.js";
 
 // Initiatives context contract v1.1, thread route (unchanged from v1; plugins/initiatives/README.md,
 // "Read-only context for other plugins").
@@ -220,82 +218,5 @@ describe("T120 the Initiatives plugin under one ID", () => {
       reason: "Initiatives context read returned HTTP 503 without a v1 body",
     });
     expect(calls).toEqual([`${ROUTE}?threadId=thr_x`]);
-  });
-});
-
-describe("warming roles (contract v1)", () => {
-  const config = warmingConfigSchema.parse({});
-  const ctx = (overrides: Partial<Extract<ThreadContext, { kind: "member" }>> = {}): ThreadContext => ({
-    kind: "member",
-    memberKind: "worker",
-    role: "work",
-    state: "active",
-    archived: false,
-    paused: false,
-    worker: "W1",
-    assignment: { ref: "A1", phase: "active" },
-    next: null,
-    reportedAt: null,
-    review: null,
-    ...overrides,
-  });
-
-  it.each([
-    ["active coordinator", ctx({ memberKind: "coordinator", role: "coordinator", assignment: null }), "coordinator", "coordinator"],
-    ["worker mid-assignment", ctx(), "worker", "worker, A1 active"],
-    ["reported worker", ctx({ assignment: { ref: "A1", phase: "reported" } }), "worker", "worker, A1 reported"],
-    ["accepted worker", ctx({ assignment: { ref: "A1", phase: "accepted" } }), "worker", "worker, A1 accepted"],
-    ["rejected assignment", ctx({ assignment: { ref: "A1", phase: "rejected" } }), "worker", "worker, A1 rejected"],
-    ["worker between assignments", ctx({ assignment: null }), "worker", "worker between assignments"],
-    ["delivered assignment still pending", ctx({ assignment: { ref: "A2", phase: "pending" } }), "worker", "worker, A2 pending"],
-    ["reported worker with an undelivered next assignment", ctx({ assignment: { ref: "A1", phase: "reported" }, next: { ref: "A2", phase: "pending" } }), "worker", "worker, A2 pending"],
-    ["reviewer mid-assignment", ctx({ role: "review" }), "reviewer", "reviewer, A1 active"],
-    ["accepted reviewer", ctx({ role: "review", assignment: { ref: "A1", phase: "accepted" } }), "reviewer", "reviewer, A1 accepted"],
-    ["adhoc thread", ctx({ memberKind: "adhoc", role: "adhoc", assignment: null }), "standalone", "adhoc Initiative thread"],
-    ["thread outside any Initiative", { kind: "none" } as ThreadContext, "standalone", "no Initiative"],
-  ])("a %s is warmed as %s", (_name, context, role, label) => {
-    expect(warmingRole(context, config)).toEqual({ ok: true, role, label, reviewHold: null, reportedGrace: null });
-  });
-
-  it("gives only a reported work worker with no next assignment a reported grace", () => {
-    const at = 1791189116000;
-    expect(warmingRole(ctx({ assignment: { ref: "A1", phase: "reported" }, reportedAt: at }), config)).toMatchObject({
-      reportedGrace: { reportedAt: at, until: at + 5 * 60_000, why: "W1 reported A1" },
-    });
-    for (const context of [
-      ctx({ assignment: { ref: "A1", phase: "reported" }, reportedAt: at, next: { ref: "A2", phase: "pending" } }),
-      ctx({ role: "review", assignment: { ref: "A1", phase: "reported" }, reportedAt: at }),
-      ctx({ memberKind: "coordinator", role: "coordinator", worker: null, assignment: null, reportedAt: at }),
-      ctx({ assignment: { ref: "A1", phase: "reported" }, reportedAt: null }),
-    ])
-      expect(warmingRole(context, config)).toMatchObject({ ok: true, reportedGrace: null });
-  });
-
-  it.each([
-    ["retired reviewer", ctx({ role: "review", state: "retired" }), "reviewer retired"],
-    ["retired worker", ctx({ state: "retired" }), "worker retired"],
-    ["stopped worker", ctx({ state: "stopped" }), "worker stopped"],
-    ["former (replaced) coordinator", ctx({ memberKind: "coordinator", role: "coordinator", state: "former" }), "coordinator former"],
-    ["paused Initiative coordinator", ctx({ memberKind: "coordinator", role: "coordinator", paused: true }), "paused Initiative"],
-    ["paused Initiative worker", ctx({ paused: true }), "paused Initiative"],
-    ["archived Initiative coordinator", ctx({ memberKind: "coordinator", role: "coordinator", archived: true }), "archived Initiative"],
-  ])("a %s is not warmed", (_name, context, reason) => {
-    expect(warmingRole(context, config)).toEqual({ ok: false, reason, kind: "end" });
-  });
-
-  it("pauseStopsWarming off keeps warming through a pause, not through an archive", () => {
-    const keep = warmingConfigSchema.parse({ pauseStopsWarming: false });
-    expect(warmingRole(ctx({ paused: true }), keep)).toMatchObject({ ok: true, role: "worker" });
-    expect(warmingRole(ctx({ paused: true, archived: true }), keep)).toMatchObject({ ok: false, reason: "archived Initiative" });
-  });
-
-  it("a role left out of the settings is not warmed; unknown context is skipped with its reason", () => {
-    const some = warmingConfigSchema.parse({ roles: ["coordinator"] });
-    expect(warmingRole(ctx(), some)).toEqual({
-      ok: false,
-      reason: "role worker is not enabled for warming (worker, A1 active)",
-      kind: "end",
-    });
-    expect(warmingRole({ kind: "unknown", reason: "x" }, config)).toEqual({ ok: false, reason: "skipped: x", kind: "skip" });
   });
 });

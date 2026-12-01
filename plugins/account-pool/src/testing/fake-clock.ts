@@ -1,6 +1,6 @@
-import type { WarmingTimers } from "../warming.js";
+import type { SessionTimers } from "../session-resolver.js";
 
-// A manual clock for warming tests: timers fire only when a test advances time, in due order,
+// A manual clock for session lookup tests: timers fire only when a test advances time, in due order,
 // with pending promise work flushed after each one.
 export async function flush(): Promise<void> {
   for (let index = 0; index < 20; index += 1)
@@ -11,7 +11,7 @@ export function fakeClock(start: number) {
   let now = start;
   let nextId = 1;
   const pending = new Map<number, { at: number; callback: () => void }>();
-  const timers: WarmingTimers = {
+  const timers: SessionTimers = {
     setTimeout(callback, milliseconds) {
       const id = nextId++;
       pending.set(id, { at: now + milliseconds, callback });

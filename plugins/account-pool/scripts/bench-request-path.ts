@@ -20,10 +20,8 @@ import {
 import { parseArgs } from "node:util";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import {
-  bodyHash,
   createUsageTap,
   describeClaudeRequest,
-  keepAliveBody,
 } from "../src/cache-usage.js";
 import { StringCheck } from "../src/json-scan.js";
 import { parseRequestBody } from "../src/request-body.js";
@@ -167,10 +165,6 @@ async function main() {
     anthropicUpstreamBaseUrl: UPSTREAM,
     codexUpstreamBaseUrl: UPSTREAM,
   });
-  await host.bb.storage.kv.set("warming-config", {
-    mode: "warm",
-    maxLeaseBodyKiB: 16_384,
-  });
   await createAccountPoolPlugin({
     fetch: upstreamFetch,
     usageUrl: "data:application/json,{}",
@@ -213,12 +207,6 @@ async function main() {
     if (JSON.parse(status.stdout).accepting === true) break;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  // Every thread is linked to its session, so completions are admitted as warming leases.
-  for (let index = 0; index < COUNT; index += 1)
-    await host.harness.behavior.emitThreadEvent("thread.idle", {
-      thread: { id: `thr_${index}`, providerId: "claude-code" } as never,
-      lastAssistantText: null,
-    });
 
   const bodies = Array.from({ length: COUNT }, (_, index) =>
     claudeCodeBody({
@@ -365,15 +353,9 @@ function stages() {
           () => parseRequestBody(arrived()),
           (parsed) => parsed.forAccount(uuid),
         ),
-        // At the end of the response. Includes the hash.
         describeMs: timed(
           () => parseRequestBody(arrived()).forAccount(uuid),
           (upstream) => describeClaudeRequest(upstream),
-        ),
-        hashMs: timed(unchecked, (input) => bodyHash(input)),
-        keepAliveBodyMs: timed(
-          () => parseRequestBody(arrived()).forAccount(uuid),
-          (upstream) => keepAliveBody(upstream),
         ),
         // A body nobody checked on arrival pays the string check in its first walk.
         parseUncheckedMs: timed(unchecked, (input) => parseRequestBody(input)),

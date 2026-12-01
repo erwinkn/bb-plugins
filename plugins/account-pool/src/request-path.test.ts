@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { describeClaudeRequest, keepAliveBody } from "./cache-usage.js";
+import { describeClaudeRequest } from "./cache-usage.js";
 import { parseCodexRequestBody, parseRequestBody } from "./request-body.js";
 import { claudeCodeRequest } from "./testing/claude-body.js";
 
@@ -54,14 +54,12 @@ describe("the request path on a multi-MB Claude Code body", () => {
   it("reads it without parsing, re-serializing or decoding it whole", () => {
     let rewritten: Uint8Array = new Uint8Array();
     let shape: ReturnType<typeof describeClaudeRequest> | null = null;
-    let resent: Uint8Array = new Uint8Array();
     const largest = largestWholeBodyWork(() => {
       const parsed = parseRequestBody(body);
       expect(parsed.family).toBe("opus");
       expect(parsed.affinityId).toBe(`session:${SESSION}`);
       rewritten = parsed.forAccount(POOL_UUID);
       shape = describeClaudeRequest(rewritten);
-      resent = keepAliveBody(rewritten);
     });
     expect(body.byteLength).toBeGreaterThan(4e6);
     expect(largest).toBeLessThan(LARGE);
@@ -81,10 +79,7 @@ describe("the request path on a multi-MB Claude Code body", () => {
       family: "opus",
       tailTtl: "1h",
       breakpoints: 2,
-      keepAliveBlocker: null,
     });
-    const { stream: _stream, ...rest } = JSON.parse(decode(rewritten));
-    expect(JSON.parse(decode(resent))).toEqual({ ...rest, max_tokens: 0 });
   });
 
   it("reads only what it compares in large caller objects such as an output schema", () => {
@@ -105,7 +100,6 @@ describe("the request path on a multi-MB Claude Code body", () => {
     expect(largest).toBeLessThan(LARGE);
     expect(shape).toMatchObject({
       tailTtl: "1h",
-      keepAliveBlocker: "output_config.format cannot be sent with max_tokens 0",
     });
   });
 
@@ -145,9 +139,7 @@ describe("bodies that are not JSON", () => {
     expect(describeClaudeRequest(body)).toMatchObject({
       model: null,
       family: "other",
-      keepAliveBlocker: "request body is not a JSON object",
     });
-    expect(() => keepAliveBody(body)).toThrow();
   });
 });
 
@@ -155,7 +147,7 @@ describe("numbers JSON.stringify would write differently", () => {
   const user = (account: string) =>
     JSON.stringify({ account_uuid: account, session_id: SESSION });
 
-  it("are written as before by the account rewrite and the warming re-send", () => {
+  it("are written as before by the account rewrite", () => {
     const text = `{"model":"claude-opus-5-5","max_tokens":1.0,"stream":true,"n":[1e400,-0,1E2],"metadata":{"user_id":${JSON.stringify(user("22222222-2222-4222-8222-222222222222"))}}}`;
     const rewritten = decode(parseRequestBody(new TextEncoder().encode(text)).forAccount(POOL_UUID));
     expect(JSON.parse(rewritten)).toEqual({
@@ -166,9 +158,6 @@ describe("numbers JSON.stringify would write differently", () => {
       metadata: { user_id: user(POOL_UUID) },
     });
     expect(rewritten).not.toContain("1e400");
-    const resent = decode(keepAliveBody(new TextEncoder().encode(text)));
-    expect(JSON.parse(resent)).toMatchObject({ max_tokens: 0, n: [null, 0, 100] });
-    expect(resent).not.toContain("stream");
   });
 });
 
@@ -213,13 +202,4 @@ describe("byte-level request edits", () => {
     });
   });
 
-  it("re-sends a body with max_tokens 0 and no stream, other bytes unchanged", () => {
-    const text = '{"model":"m","stream":true,"system":"caf\\u00e9","max_tokens":32000,"x":[1, 2]}';
-    expect(decode(keepAliveBody(new TextEncoder().encode(text)))).toBe(
-      '{"model":"m","system":"caf\\u00e9","max_tokens":0,"x":[1, 2]}',
-    );
-    expect(decode(keepAliveBody(encode({ model: "m" })))).toBe('{"model":"m","max_tokens":0}');
-    expect(decode(keepAliveBody(encode({ stream: true })))).toBe('{"max_tokens":0}');
-    expect(() => keepAliveBody(new TextEncoder().encode("[1]"))).toThrow(SyntaxError);
-  });
 });

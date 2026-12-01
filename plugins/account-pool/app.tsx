@@ -59,7 +59,7 @@ import { Input } from "./ui/components/ui/input";
 import { cn } from "./ui/lib/utils";
 import { Switch } from "./ui/components/ui/switch";
 import { ConfigFieldRow, SettingsSection } from "./ui/settings-layout";
-import { AdvisorRoutesSection, CacheWarmingSection } from "./feature-settings";
+import { AdvisorRoutesSection } from "./feature-settings";
 import type {
   AccountSummary,
   AccountPoolConfig,
@@ -1280,7 +1280,6 @@ function AccountPoolSettings() {
           </SettingsSection>
         );
       })}
-      <CacheWarmingSection />
       <AdvisorRoutesSection />
       <Collapsible className="rounded-lg border border-border px-4">
         <CollapsibleTrigger className="flex w-full items-center gap-2 py-2.5 text-sm font-medium text-foreground">

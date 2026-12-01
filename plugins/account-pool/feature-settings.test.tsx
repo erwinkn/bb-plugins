@@ -8,12 +8,6 @@ import {
   type AdvisorConfigView,
 } from "./src/advisor-config.js";
 import type { PoolStatus } from "./src/contracts.js";
-import type { WarmingStatus } from "./src/warming.js";
-import {
-  warmingConfigSchema,
-  type WarmingConfig,
-  type WarmingConfigView,
-} from "./src/warming-config.js";
 
 const app = await loadPluginApp(() => import("./app"));
 afterEach(() => {
@@ -29,41 +23,6 @@ function poolStatus(): PoolStatus {
     hosts: [],
     accounts: [],
     routing: { claude: true, codex: true },
-  };
-}
-
-function warmingView(
-  overrides: Partial<WarmingConfig> = {},
-  error: string | null = null,
-): WarmingConfigView {
-  return {
-    config: warmingConfigSchema.parse(overrides),
-    effectiveQuotaReserve: Math.min(overrides.quotaReserve ?? 0.9, 0.98),
-    error,
-  };
-}
-
-function warmingStatus(overrides: Partial<WarmingStatus> = {}): WarmingStatus {
-  return {
-    mode: "off",
-    leases: [],
-    admissions: [],
-    totals: {
-      nativeObserved: 0,
-      leasesStarted: 0,
-      refreshesPlanned: 0,
-      refreshesSent: 0,
-      refreshesConfirmed: 0,
-      cacheMisses: 0,
-      refreshCacheReadTokens: 0,
-      refreshCacheWriteTokens: 0,
-      refreshInputTokens: 0,
-      refreshOutputTokens: 0,
-    },
-    retainedBodyBytes: 0,
-    since: 0,
-    events: [],
-    ...overrides,
   };
 }
 
@@ -93,8 +52,6 @@ function render(
           claudeMainCacheTtl: "1h",
           sessionAffinityIdleMinutes: 60,
         }),
-        "warming.get": () => warmingView(),
-        "warming.status": () => warmingStatus(),
         "advisor.get": () => advisorView(),
         ...rpc,
       },
@@ -108,170 +65,6 @@ async function input(slot: ReturnType<typeof render>, label: string) {
   if (!(element instanceof HTMLInputElement)) throw new Error(`${label} is not an input`);
   return element;
 }
-
-describe("Cache warming settings", () => {
-  it("shows the off default, every role enabled and the pause switch", async () => {
-    const slot = render();
-    const mode = (await slot.findByLabelText("Cache warming mode")) as HTMLButtonElement;
-    await waitFor(() => expect(mode.textContent).toContain("Off"));
-    for (const role of ["coordinators", "workers", "reviewers", "other threads"])
-      await waitFor(() =>
-        expect(slot.getByRole("switch", { name: `Warm ${role}` }).getAttribute("aria-checked")).toBe("true"),
-      );
-    expect(slot.getByRole("switch", { name: "Pause stops warming" }).getAttribute("aria-checked")).toBe("true");
-    expect(slot.getByRole("switch", { name: "Warm opus" }).getAttribute("aria-checked")).toBe("true");
-    expect(slot.getByRole("switch", { name: "Warm sonnet" }).getAttribute("aria-checked")).toBe("false");
-    expect(slot.queryByText(/matched to threads/u)).toBeNull();
-    expect(slot.queryByText(/window \(minutes\)/u)).toBeNull();
-  });
-
-  it("toggles roles as a full list and saves the pause switch", async () => {
-    const slot = render({
-      "warming.set": (update: Partial<WarmingConfig>) => warmingView(update),
-    });
-    const reviewers = await slot.findByRole("switch", { name: "Warm reviewers" });
-    await waitFor(() => expect((reviewers as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(reviewers);
-    await waitFor(() =>
-      expect(slot.rpcCalls).toContainEqual({
-        method: "warming.set",
-        input: { roles: ["coordinator", "worker", "standalone"] },
-      }),
-    );
-    fireEvent.click(slot.getByRole("switch", { name: "Pause stops warming" }));
-    await waitFor(() =>
-      expect(slot.rpcCalls).toContainEqual({ method: "warming.set", input: { pauseStopsWarming: false } }),
-    );
-  });
-
-  it("validates the longest wait with the shared schema before saving it", async () => {
-    const slot = render({
-      "warming.set": () => warmingView({ maxWaitMinutes: 25 }),
-    });
-    fireEvent.click(await slot.findByRole("button", { name: "Limits" }));
-    const wait = await input(slot, "Longest wait (minutes)");
-    await waitFor(() => expect(wait.value).toBe("60"));
-    fireEvent.change(wait, { target: { value: "241" } });
-    fireEvent.blur(wait);
-    expect(await slot.findByText("Must be at most 240.")).toBeTruthy();
-    fireEvent.change(wait, { target: { value: "2.5" } });
-    fireEvent.blur(wait);
-    expect(await slot.findByText("Use a whole number.")).toBeTruthy();
-    expect(slot.rpcCalls.some((call) => call.method === "warming.set")).toBe(false);
-    fireEvent.change(wait, { target: { value: "25" } });
-    fireEvent.blur(wait);
-    await waitFor(() =>
-      expect(slot.rpcCalls).toContainEqual({ method: "warming.set", input: { maxWaitMinutes: 25 } }),
-    );
-    await waitFor(() => expect(wait.value).toBe("25"));
-  });
-
-  it("switches mode, explains session matching without env changes and shows activity without dollar figures", async () => {
-    let mode: WarmingConfig["mode"] = "off";
-    const slot = render({
-      "warming.get": () => warmingView({ mode }),
-      "warming.set": (update: { mode?: WarmingConfig["mode"] }) => {
-        mode = update.mode ?? mode;
-        return warmingView({ mode });
-      },
-      "warming.status": () =>
-        warmingStatus({
-          mode,
-          totals: { ...warmingStatus().totals, nativeObserved: 3, refreshesSent: 2, refreshesConfirmed: 2 },
-          leases: [
-            {
-              sessionId: "6f1d3c1e-1111-4111-8111-111111111111",
-              threadId: "thr_coord",
-              accountId: "11111111-1111-4111-8111-111111111111",
-              model: "claude-opus-5-5",
-              ttl: "5m",
-              bodyHash: "abcdefabcdef",
-              prefixTokens: 100_000,
-              nativeStartedAt: 0,
-              nativeCompletedAt: 1,
-              coveredUntil: 2,
-              role: "coordinator",
-              label: "coordinator",
-              waitingOn: "background",
-              resumeChance: 0.82,
-              expectedSaving: 48_000,
-              refreshes: 2,
-              nextRefreshAt: 4,
-              state: "waiting",
-              dryRun: false,
-            },
-          ],
-          admissions: [{ sessionId: "s-2", threadId: null, state: "linking", since: 1 }],
-          events: [
-            { at: 1, kind: "lease", threadId: "thr_coord", accountId: null, model: null, ttl: "5m", message: "lease on 100000 cached tokens" },
-          ],
-        }),
-    });
-    const trigger = (await slot.findByLabelText("Cache warming mode")) as HTMLButtonElement;
-    await waitFor(() => expect(trigger.disabled).toBe(false));
-    fireEvent.keyDown(trigger, { key: "ArrowDown" });
-    const options = await slot.findAllByRole("menuitemradio");
-    expect(options.map((option) => option.textContent)).toEqual(["Off", "Observe", "Warm"]);
-    fireEvent.click(slot.getByRole("menuitemradio", { name: "Warm" }));
-    await waitFor(() =>
-      expect(slot.rpcCalls).toContainEqual({ method: "warming.set", input: { mode: "warm" } }),
-    );
-    expect(await slot.findByText(/No environment variable is added/u)).toBeTruthy();
-    // Once in the lease list, once in the recent decisions.
-    expect(await slot.findAllByText("thr_coord")).toHaveLength(2);
-    expect(slot.getByText("covered until", { exact: false })).toBeTruthy();
-    expect(slot.getByText(/waiting on a background task, resume odds\s+82%/u)).toBeTruthy();
-    expect(slot.getByText(/no dollar estimate is made/u)).toBeTruthy();
-    expect(slot.getByText(/lease on 100000 cached tokens/u)).toBeTruthy();
-    expect(slot.getByText(/waiting for a thread link or\s+role check/u)).toBeTruthy();
-  });
-
-  it("toggles model families as a full list", async () => {
-    const slot = render({
-      "warming.set": () => warmingView({ families: ["sonnet", "opus"] }),
-    });
-    const sonnet = await slot.findByRole("switch", { name: "Warm sonnet" });
-    await waitFor(() => expect((sonnet as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(sonnet);
-    await waitFor(() =>
-      expect(slot.rpcCalls).toContainEqual({ method: "warming.set", input: { families: ["sonnet", "opus"] } }),
-    );
-  });
-
-  it("saves limits, including an empty reserve as null, and rejects out-of-range values", async () => {
-    const slot = render({
-      "warming.set": (update: Partial<WarmingConfig>) => warmingView(update),
-    });
-    fireEvent.click(await slot.findByRole("button", { name: "Limits" }));
-    const cap = await input(slot, "Refreshes per hour");
-    await waitFor(() => expect(cap.value).toBe("100"));
-    fireEvent.change(cap, { target: { value: "1001" } });
-    fireEvent.blur(cap);
-    expect(await slot.findByText("Must be at most 1000.")).toBeTruthy();
-    fireEvent.change(cap, { target: { value: "120" } });
-    fireEvent.blur(cap);
-    await waitFor(() =>
-      expect(slot.rpcCalls).toContainEqual({ method: "warming.set", input: { maxRefreshesPerHour: 120 } }),
-    );
-    const reserve = await input(slot, "Warming quota reserve");
-    expect(reserve.value).toBe("0.9");
-    fireEvent.change(reserve, { target: { value: "" } });
-    fireEvent.blur(reserve);
-    await waitFor(() =>
-      expect(slot.rpcCalls).toContainEqual({ method: "warming.set", input: { quotaReserve: null } }),
-    );
-  });
-
-  it("shows an invalid stored record's error", async () => {
-    const slot = render({
-      "warming.get": () =>
-        warmingView({}, "Stored warming-config is invalid, so cache warming is off: mode: Invalid option"),
-    });
-    expect(
-      await slot.findByText("Stored warming-config is invalid, so cache warming is off: mode: Invalid option"),
-    ).toBeTruthy();
-  });
-});
 
 describe("Advisor route settings", () => {
   it("turns one route on and validates the reserve", async () => {

@@ -29,7 +29,6 @@ import {
   USAGE_LEDGER_KEY,
   UsageLedger,
   openLedgerDatabase,
-  readResumeSamples,
   usageLedgerConfigSchema,
   type LedgerSettings,
 } from "./ledger.js";
@@ -62,25 +61,8 @@ import {
   INITIATIVES_PLUGIN_ID,
   threadRoleLabel,
 } from "./thread-context.js";
-import { SessionResolver } from "./session-resolver.js";
-import {
-  CacheWarmer,
-  realWarmingTimers,
-  type WarmingTimers,
-} from "./warming.js";
-import {
-  PRIOR_SAMPLES,
-  ResumeHistory,
-  waitStateOf,
-} from "./warming-economics.js";
-import {
-  effectiveWarmingConfig,
-  loadWarmingConfig,
-  mergeWarmingConfig,
-  WARMING_CONFIG_KEY,
-  warmingConfigView,
-  type WarmingConfigController,
-} from "./warming-config.js";
+import { registerUsageSource } from "./usage-source.js";
+import { SessionResolver, realSessionTimers, type SessionTimers } from "./session-resolver.js";
 import { buildUsageReport } from "./usage-report.js";
 import { applyRelink, planRelink } from "./usage-relink.js";
 import { queryUsageQuota, runUsageRollup, UsageRollup } from "./usage-rollup.js";
@@ -107,7 +89,7 @@ export interface AccountPoolPluginOptions {
   codexAuthBaseUrl?: string;
   // Loopback fetch for the Initiatives context read; tests stub it.
   projectsFetch?: typeof fetch;
-  warmingTimers?: WarmingTimers;
+  sessionTimers?: SessionTimers;
 }
 
 const DISPOSE_INSPECTION_TIMEOUT_MS = 2_000;
@@ -118,11 +100,6 @@ const MAX_LABEL_READS = 256;
 const MAX_THREAD_SCOPES = 256;
 // The most events BB's thread events route returns in a page.
 const IDENTITY_PAGE = 100;
-// Waits economic warming calibrates from, and how often that history is read again. The read is
-// synchronous, so it is bounded in age and rows.
-const RESUME_HISTORY_DAYS = 7;
-const RESUME_HISTORY_ROWS = 20_000;
-const RESUME_HISTORY_REFRESH_MS = 10 * 60_000;
 const DISPOSE_INSPECTION_TIMEOUT = Symbol("dispose-inspection-timeout");
 // The usage rollup runs in the background (runUsageRollup) while the hub service is active: once a
 // minute when caught up, and after a held lock, a second later, backing off to a minute. Stats
@@ -157,8 +134,6 @@ export function createAccountPoolPlugin(
         return next;
       },
     };
-    // Advisor and cache-warming settings are separate records. A stored record that fails
-    // validation turns its feature off and reports why; native startup never depends on them.
     let advisorState = loadAdvisorConfig(
       await bb.storage.kv.get(ADVISOR_CONFIG_KEY),
     );
@@ -178,16 +153,6 @@ export function createAccountPoolPlugin(
         return advisorConfigView(advisorState, currentSettings.switchThreshold);
       },
     };
-    let warmingState = loadWarmingConfig(
-      await bb.storage.kv.get(WARMING_CONFIG_KEY),
-    );
-    if (!warmingState.ok) bb.log.warn(warmingState.error);
-    else if (warmingState.migrated) {
-      await bb.storage.kv.set(WARMING_CONFIG_KEY, warmingState.config);
-      bb.log.info(
-        `Account Pooler migrated ${WARMING_CONFIG_KEY} to economic warming (maxRefreshesPerHour ${warmingState.config.maxRefreshesPerHour}).`,
-      );
-    }
     const secretDir = path.join(
       bb.server.experimental_dataDir,
       "plugins",
@@ -218,7 +183,7 @@ export function createAccountPoolPlugin(
     let retentionDays = storedLedgerConfig.success
       ? storedLedgerConfig.data.retentionDays
       : DEFAULT_RETENTION_DAYS;
-    // Assigned below, once the warmer and the Initiatives reader exist.
+    // Assigned below, once the session resolver and Initiatives reader exist.
     let threadLabel: (sessionKey: string) => {
       threadId: string;
       role: string | null;
@@ -263,30 +228,15 @@ export function createAccountPoolPlugin(
         ? event.data.providerThreadId
         : null;
     };
-    // When BB last started a turn on a thread: its latest turn/started event, not the later
-    // client/turn/requested of a message queued behind a running turn. 0 when it has none.
-    const turnStartedAt = async (threadId: string, signal: AbortSignal): Promise<number | null> => {
-      const [event] = await bb.sdk.threads.events.list({
-        threadId,
-        types: ["turn/started"],
-        order: "desc",
-        limit: "1",
-        signal,
-      });
-      if (event === undefined) return 0;
-      const at = typeof event.createdAt === "number" ? event.createdAt : Date.parse(String(event.createdAt));
-      return Number.isFinite(at) ? at : null;
-    };
     // A request on a session no thread is linked to (a thread's first turn, or any turn after a
     // reload) asks, in the background, which running thread reports that session. Linking also reads
     // the thread's Initiative context, so the ledger labels its requests from the start.
-    const warmingTimers = options.warmingTimers ?? realWarmingTimers;
     const resolver = new SessionResolver({
       now,
-      timers: warmingTimers,
+      timers: options.sessionTimers ?? realSessionTimers,
       listRunning: (signal) => bb.sdk.threads.listRunning({ signal }),
       identity: threadIdentity,
-      link: (threadId, session) => linkSession(threadId, session),
+      link: (threadId) => readLabel(threadId),
       log: (message) => bb.log.debug(message),
     });
     bb.onDispose(() => resolver.dispose());
@@ -304,19 +254,12 @@ export function createAccountPoolPlugin(
         .read(threadId, AbortSignal.timeout(LINK_READ_TIMEOUT_MS))
         .catch(() => undefined);
     };
-    const linkSession = (threadId: string, session: string) => {
-      warmer.linkSession(threadId, session);
-      readLabel(threadId);
-    };
-    // What a thread waits on comes from BB's thread list, the one read that carries background
-    // activity and pending questions; the list is narrowed to the thread's environment (its
-    // project without one) and to active threads: an archived thread waits on nothing.
-    const threadScopes = new Map<string, { environmentId: string | null; projectId: string }>();
+    const threadScopes = new Map<string, string>();
     const threadScope = async (threadId: string, signal: AbortSignal) => {
       let scope = threadScopes.get(threadId);
       if (scope === undefined) {
         const thread = await bb.sdk.threads.get({ threadId, signal });
-        scope = { environmentId: thread.environmentId, projectId: thread.projectId };
+        scope = thread.projectId;
         threadScopes.set(threadId, scope);
         while (threadScopes.size > MAX_THREAD_SCOPES) {
           const oldest = threadScopes.keys().next();
@@ -330,10 +273,10 @@ export function createAccountPoolPlugin(
     // time per thread, and none for LABEL_RETRY_MS after a failed one) for the next request.
     const scopeReads = new Map<string, number>();
     const sessionProject = (session: string): string | null => {
-      const threadId = warmer.threadOf(session);
+      const threadId = resolver.threadOf(session);
       if (threadId === null) return null;
       const cached = threadScopes.get(threadId);
-      if (cached !== undefined) return cached.projectId;
+      if (cached !== undefined) return cached;
       const lastRead = scopeReads.get(threadId);
       if (lastRead === undefined || now() - lastRead >= LABEL_RETRY_MS) {
         scopeReads.delete(threadId);
@@ -349,65 +292,9 @@ export function createAccountPoolPlugin(
       }
       return null;
     };
-    const waitState = async (threadId: string, signal: AbortSignal) => {
-      const scope = await threadScope(threadId, signal);
-      const rows = await bb.sdk.threads.list({
-        ...(scope.environmentId === null
-          ? { projectId: scope.projectId }
-          : { environmentId: scope.environmentId }),
-        archived: false,
-        includeHidden: true,
-        signal,
-      });
-      const row = rows.find((thread) => thread.id === threadId);
-      return row === undefined ? null : waitStateOf(row);
-    };
-    let resumeHistory: { at: number; history: ResumeHistory } | null = null;
-    const currentResumeHistory = () => {
-      const at = now();
-      if (resumeHistory === null || at - resumeHistory.at >= RESUME_HISTORY_REFRESH_MS) {
-        let samples = PRIOR_SAMPLES;
-        try {
-          samples = [
-            ...PRIOR_SAMPLES,
-            ...readResumeSamples(
-              ledgerDb,
-              at - RESUME_HISTORY_DAYS * 24 * 60 * 60_000,
-              at,
-              RESUME_HISTORY_ROWS,
-            ),
-          ];
-        } catch (error) {
-          bb.log.warn(
-            `Account Pooler could not read its warming history; using the built-in one: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        }
-        resumeHistory = { at, history: new ResumeHistory(samples) };
-      }
-      return resumeHistory.history;
-    };
-    const warmer = new CacheWarmer({
-      now,
-      timers: warmingTimers,
-      config: () => effectiveWarmingConfig(warmingState),
-      switchThreshold: () => currentSettings.switchThreshold,
-      readContext: (threadId, signal, readOptions) =>
-        projectsContext.read(threadId, signal, readOptions),
-      threadSession: (threadId, signal) => threadIdentity(threadId, signal),
-      resolveSession: (session) => resolver.resolve(session),
-      turnStartedAt,
-      waitState,
-      resumeHistory: currentResumeHistory,
-      recordOutcome: (outcome) => ledger.warming(outcome),
-      keepAlive: (request, signal) =>
-        hubRef === null
-          ? Promise.resolve({ kind: "skipped", reason: "hub not ready" })
-          : hubRef.keepAlive(request, signal),
-    });
-    bb.onDispose(() => warmer.dispose());
     threadLabel = (sessionKey) => {
       const threadId = sessionKey.startsWith("session:")
-        ? warmer.threadOf(sessionKey.slice(8))
+        ? resolver.threadOf(sessionKey.slice(8))
         : null;
       if (threadId === null) return null;
       const context = projectsContext.peek(threadId);
@@ -418,11 +305,8 @@ export function createAccountPoolPlugin(
     };
     // The settings a usage report splits periods by: recorded now, and after every change.
     const recordLedgerSettings = () => {
-      const { historyLimit: _limit, historyMinutes: _minutes, ...warming } =
-        effectiveWarmingConfig(warmingState);
       const settings: LedgerSettings = {
         claudeMainCacheTtl: currentSettings.claudeMainCacheTtl,
-        warming,
       };
       ledger.settings(settings);
     };
@@ -457,53 +341,7 @@ export function createAccountPoolPlugin(
       ledger.close();
       if (ledgerDb !== db) ledgerDb.close();
     });
-    const warming: WarmingConfigController = {
-      get: () =>
-        warmingConfigView(warmingState, currentSettings.switchThreshold),
-      set: async (input) => {
-        const previous = effectiveWarmingConfig(warmingState);
-        const next = mergeWarmingConfig(warmingState, input);
-        await bb.storage.kv.set(WARMING_CONFIG_KEY, next);
-        warmingState = { ok: true, config: next };
-        recordLedgerSettings();
-        if (next.mode !== previous.mode)
-          warmer.cancelAll(`warming mode changed to ${next.mode}`);
-        // A narrower family list ends its leases and admissions before anything else is sent.
-        warmer.reconcile();
-        bb.realtime.publish(ACCOUNT_POOL_CONFIG_CHANGED, {});
-        return warmingConfigView(warmingState, currentSettings.switchThreshold);
-      },
-    };
-    for (const event of ["thread.archived", "thread.deleted"] as const) {
-      bb.events.on(event, ({ thread }) =>
-        warmer.cancelThread(thread.id, `thread ${event.slice(7)}`),
-      );
-    }
-    // Links a Claude thread to the Claude Code session its requests carry, from BB's own record of
-    // the thread's provider session. Nothing is added to the thread's environment. A turn start
-    // ends the thread's leases first, synchronously: a new session may not have reported its
-    // identity yet, and its first request then links it (resolveSession).
-    for (const event of ["thread.active", "thread.idle"] as const) {
-      bb.events.on(event, async ({ thread }) => {
-        if (thread.providerId !== "claude-code") return;
-        if (event === "thread.active") warmer.threadStarted(thread.id);
-        if (!warmer.active()) return;
-        try {
-          const session = await threadIdentity(
-            thread.id,
-            AbortSignal.timeout(LINK_READ_TIMEOUT_MS),
-          );
-          if (session) linkSession(thread.id, session);
-        } catch (error) {
-          bb.log.debug(
-            `Account Pooler could not read the session of ${thread.id}: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        }
-      });
-    }
     const resetClaims = new ResetClaimStore(bb.storage.kv);
-    // BB gives a plugin server no way to notify a person directly: the alert goes to the log and to
-    // every open BB window, where the app shows it as a toast that stays until dismissed.
     const accountAlerts = new AccountAlerts(
       bb.storage.kv,
       (alert) => {
@@ -543,12 +381,13 @@ export function createAccountPoolPlugin(
         ),
       onAccountsChanged: () =>
         bb.realtime.publish(ACCOUNT_POOL_ACCOUNTS_CHANGED, {}),
-      warming: warmer,
       ledger,
       sessionProject,
+      resolveSession: (id) => resolver.resolve(id),
       onAccountRejected: (account, message) => void accountAlerts.rejected(account, message),
     });
     hubRef = hub;
+    registerUsageSource(bb, hub);
     if (transport !== null) {
       bb.onDispose(async () => {
         await hub.stop();
@@ -590,20 +429,16 @@ export function createAccountPoolPlugin(
     }
     bb.rpc.register(
       accountPoolRpcContract,
-      createRpcHandlers(operations, login, codexLogin, config, advisor, {
-        config: warming,
-        status: () => warmer.status(),
-        threadCache: (threadIds) =>
+      createRpcHandlers(operations, login, codexLogin, config, advisor, (threadIds) =>
           threadCacheState(
             {
               db: ledgerDb,
               session: (threadId) =>
                 threadIdentity(threadId, AbortSignal.timeout(LINK_READ_TIMEOUT_MS)),
-              lease: (sessionId) => warmer.leaseOf(sessionId),
             },
             threadIds,
           ),
-      }, {
+      {
         stats: (input) => rollup.stats(input),
         quota: (input) => queryUsageQuota(ledgerDb, input),
       }),
@@ -615,7 +450,6 @@ export function createAccountPoolPlugin(
       codexLogin,
       config,
       advisor,
-      { config: warming, status: () => warmer.status() },
       {
         now,
         report: async (since) => {

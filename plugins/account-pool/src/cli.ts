@@ -29,12 +29,6 @@ import type {
   AdvisorConfigController,
   AdvisorConfigView,
 } from "./advisor-config.js";
-import {
-  parseWarmingUpdate,
-  type WarmingConfigController,
-  type WarmingConfigView,
-} from "./warming-config.js";
-import type { WarmingStatus } from "./warming.js";
 import { adviseReset, formatResetAdvice, resetAccounts } from "./reset-advice.js";
 import {
   formatUsageReport,
@@ -77,9 +71,6 @@ const HELP = [
   "  bb pool-local config set <anthropicUpstreamBaseUrl|codexUpstreamBaseUrl|switchThreshold|claudeMainCacheTtl|sessionAffinityIdleMinutes> <value>",
   "  bb pool-local advisor",
   "  bb pool-local advisor set <claude|codex|maxUtilization> <on|off|value|null>",
-  "  bb pool-local warming",
-  "  bb pool-local warming set <key> <value>",
-  "  bb pool-local warming status [--json]",
   "  bb pool-local usage report [--since <90m|24h|7d|iso>] [--json]",
   "  bb pool-local usage retention [<days>]",
   "  bb pool-local usage relink [--apply] [--json]",
@@ -312,56 +303,6 @@ function parseAdvisorUpdate(key: string, value: string): Record<string, unknown>
   throw new Error("Advisor key must be claude, codex, or maxUtilization.");
 }
 
-function formatWarming(view: WarmingConfigView): string {
-  return [
-    ...(view.error === null ? [] : [`error: ${view.error}`]),
-    ...Object.entries(view.config).map(
-      ([key, value]) =>
-        `${key}: ${Array.isArray(value) ? value.join(",") || "none" : (value ?? "null (switchThreshold)")}`,
-    ),
-    `effectiveQuotaReserve: ${view.effectiveQuotaReserve}`,
-  ].join("\n");
-}
-
-function formatWarmingStatusLine(view: WarmingConfigView): string {
-  return view.error === null
-    ? `Cache warming: ${view.config.mode}`
-    : `Cache warming: off (${view.error})`;
-}
-
-function formatTime(value: number | null): string {
-  return value === null ? "-" : new Date(value).toISOString();
-}
-
-// Requests and token counts only: the Pooler makes no dollar estimate.
-function formatWarmingStatus(status: WarmingStatus): string {
-  const totals = status.totals;
-  return [
-    `mode: ${status.mode}`,
-    `since: ${formatTime(status.since)}`,
-    `native requests observed: ${totals.nativeObserved}`,
-    `leases started: ${totals.leasesStarted}`,
-    `refreshes: ${totals.refreshesSent} sent, ${totals.refreshesConfirmed} confirmed, ${totals.cacheMisses} found the entry gone, ${totals.refreshesPlanned} dry-run`,
-    `refresh tokens: cache read ${totals.refreshCacheReadTokens}, cache write ${totals.refreshCacheWriteTokens}, uncached input ${totals.refreshInputTokens}, output ${totals.refreshOutputTokens}`,
-    `retained request bytes: ${status.retainedBodyBytes}`,
-    `awaiting link or classification: ${status.admissions.length === 0 ? "none" : status.admissions.map((admission) => `${admission.threadId ?? "unlinked"} (${admission.state})`).join(", ")}`,
-    "",
-    status.leases.length === 0
-      ? "No active leases."
-      : status.leases
-          .map(
-            (lease) =>
-              `${lease.threadId} ${lease.model ?? "-"} ttl=${lease.ttl} ${lease.dryRun ? "dry-run " : ""}${lease.state} refreshes=${lease.refreshes} covered=${formatTime(lease.coveredUntil)} next=${formatTime(lease.nextRefreshAt)} role=${lease.role ?? "-"} (${lease.label ?? "-"}) waiting-on=${lease.waitingOn ?? "-"}${lease.reviewHold === null ? "" : ` held=(${lease.reviewHold})`} p-resume=${lease.resumeChance?.toFixed(2) ?? "-"} expected-saving=${lease.expectedSaving ?? "-"} prefix=${lease.prefixTokens} body=${lease.bodyHash}`,
-          )
-          .join("\n"),
-    "",
-    ...status.events.map(
-      (event) =>
-        `${formatTime(event.at)} ${event.kind} ${event.threadId ?? "-"} ${event.model ?? "-"}${event.ttl === null ? "" : ` ttl=${event.ttl}`}: ${event.message}`,
-    ),
-  ].join("\n");
-}
-
 function parseConfigUpdate(
   key: string | undefined,
   value: string | undefined,
@@ -454,7 +395,6 @@ export function registerPoolCli(
   codexLogin: CodexDeviceLogin,
   config: AccountPoolConfigController,
   advisor: AdvisorConfigController,
-  warming: { config: WarmingConfigController; status: () => WarmingStatus },
   usage: UsageController,
 ): void {
   bb.cli.register({
@@ -557,22 +497,6 @@ export function registerPoolCli(
         summary: "Turn one advisor route on or off, or set the advisor reserve",
         usage:
           "bb pool-local advisor set <claude|codex|maxUtilization> <on|off|value|null>",
-      },
-      {
-        name: "warming",
-        summary: "Show Account Pooler cache-warming settings",
-        usage: "bb pool-local warming",
-      },
-      {
-        name: "warming-set",
-        summary:
-          "Set one cache-warming setting (mode, roles, maxWaitMinutes, families, limits, reserve)",
-        usage: "bb pool-local warming set <key> <value>",
-      },
-      {
-        name: "warming-status",
-        summary: "Show cache-warming leases, refreshes and recent decisions",
-        usage: "bb pool-local warming status [--json]",
       },
       {
         name: "usage-report",
@@ -878,7 +802,7 @@ export function registerPoolCli(
             exitCode: 0,
             stdout: flags.booleans.has("json")
               ? json(status)
-              : `${formatStatus(status, usage.now())}\n${formatAdvisorStatus(advisor.get())}\n${formatWarmingStatusLine(warming.config.get())}\n${resetLine}`,
+              : `${formatStatus(status, usage.now())}\n${formatAdvisorStatus(advisor.get())}\n${resetLine}`,
           };
         }
         if (argv[0] === "routing") {
@@ -910,29 +834,6 @@ export function registerPoolCli(
             parseAdvisorUpdate(argv[2], argv[3]),
           );
           return { exitCode: 0, stdout: `${formatAdvisor(next)}\n` };
-        }
-        if (argv[0] === "warming" && argv.length === 1) {
-          return {
-            exitCode: 0,
-            stdout: `${formatWarming(warming.config.get())}\n`,
-          };
-        }
-        if (argv[0] === "warming" && argv[1] === "set") {
-          if (argv.length !== 4) throw new Error(HELP);
-          const next = await warming.config.set(
-            parseWarmingUpdate(argv[2] ?? "", argv[3] ?? ""),
-          );
-          return { exitCode: 0, stdout: `${formatWarming(next)}\n` };
-        }
-        if (argv[0] === "warming" && argv[1] === "status") {
-          const flags = parseFlags(argv.slice(2), ["json"], []);
-          const status = warming.status();
-          return {
-            exitCode: 0,
-            stdout: flags.booleans.has("json")
-              ? json(status)
-              : `${formatWarmingStatus(status)}\n`,
-          };
         }
         if (argv[0] === "usage" && argv[1] === "report") {
           const flags = parseFlags(argv.slice(2), ["json"], ["since"]);

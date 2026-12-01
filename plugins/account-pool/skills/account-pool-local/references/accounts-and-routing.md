@@ -73,7 +73,7 @@ conversations can advance. Claude accounts are gated on their 7-day and
 per-family weekly windows only: the Pooler no longer tracks Claude's 5-hour
 window, and a missing one never makes an account unknown or ineligible. A 429
 carrying Anthropic's overall rejection (Claude's 5-hour window while Anthropic
-still enforces it, say), on native, advisor or warming traffic, takes the whole
+still enforces it, say), on native or advisor traffic, takes the whole
 account out of rotation until the later of the reset Anthropic names and
 Retry-After; native requests and their sessions move to the next eligible
 account. A 429 only a weekly window rejects stays with that window. Codex keeps its 5-hour and weekly windows. A model-family limit detours only requests for that

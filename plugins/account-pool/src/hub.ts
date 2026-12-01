@@ -17,7 +17,6 @@ import {
   type AdvisorConfigState,
 } from "./advisor-config.js";
 import {
-  cacheUsageFrom,
   createCodexUsageTap,
   createUsageTap,
 } from "./cache-usage.js";
@@ -69,13 +68,6 @@ import type {
   PoolAffinityStore,
   QuotaStore,
 } from "./store.js";
-import {
-  type KeepAliveRequest,
-  type KeepAliveResult,
-  type NativeObservation,
-  type NativeRequestStart,
-  type ResponseTap,
-} from "./warming.js";
 
 const ROUTE = "/api/v1/plugins/account-pool-local/http";
 // Sessions whose latest 429 the hub remembers, and for how long: a turn fails within seconds of
@@ -107,7 +99,6 @@ const MAX_PREALLOCATED_BODY_BYTES = 32 * 1024 * 1024;
 const ADVISOR_MAX_BODY_BYTES = 256 * 1024;
 const ADVISOR_DISPATCH_HEADER = "x-account-pool-dispatch";
 const OAUTH_BETA = "oauth-2025-04-20";
-const MAX_KEEP_ALIVE_RESPONSE_BYTES = 64 * 1024;
 const MAX_REFRESH_BACKOFF_MS = 60_000;
 const MAX_REFRESH_BACKOFFS = 1_024;
 const MAX_FAILURE_DETAIL_BYTES = 1_024;
@@ -147,7 +138,7 @@ interface HubOptions {
   drainTimeoutMs: number;
   onAccountsChanged: () => void;
   onUpstreamError: (provider: PoolProvider, error: unknown) => void;
-  warming: WarmingHooks | null;
+  resolveSession: (sessionId: string) => void;
   ledger: LedgerHooks | null;
   resetClaims: ResetClaimStore | null;
   // Every reset claim and automatic-claim decision: "info" for a claim sent, "debug" for a decline.
@@ -161,13 +152,6 @@ interface HubOptions {
   onAccountRejected: (account: Account, message: string) => void;
 }
 
-// The hub's view of the cache warmer: it reports native Claude Messages traffic, and the session of
-// every native request, which the warmer links to its BB thread.
-export interface WarmingHooks {
-  observe(start: NativeRequestStart): NativeObservation | null;
-  lookUpSession(sessionId: string): void;
-}
-
 // The hub's view of the usage ledger: one record per upstream response. It must not throw.
 export interface LedgerHooks {
   request(record: RequestRecord): void;
@@ -178,6 +162,11 @@ type LedgerStart = Omit<
   RequestRecord,
   "status" | "completed" | "usage" | "finishedAt" | "startedAt"
 >;
+
+interface ResponseTap {
+  push(chunk: Uint8Array): void;
+  finish(completed: boolean): void;
+}
 
 interface SelectedAccount {
   account: Account;
@@ -237,7 +226,7 @@ interface RefreshBackoff {
   error: TransientOAuthRefreshError;
 }
 
-// "isolated" (advisor and cache-warming traffic) behaves like "normal" (near-expiry refresh,
+// "isolated" (advisor traffic) behaves like "normal" (near-expiry refresh,
 // single flight) but never escalates to a forced refresh and never waits behind native credential
 // repair: it fails with IsolatedCredentialUnavailable instead.
 type SecretUse =
@@ -513,7 +502,7 @@ export class AccountPoolHub {
     }
   }
 
-  // Read-only eligibility for advisor and cache-warming traffic: the same filters as select(), plus
+  // Read-only eligibility for advisor traffic: the same filters as select(), plus
   // OAuth-only (subscription billing) and an isolated reserve,
   // min(configured ?? switchThreshold, switchThreshold). Prefers the provider's current active
   // account. Writes nothing.
@@ -598,7 +587,7 @@ export class AccountPoolHub {
     }
     const quota = this.options.quotas.get(accountId);
     const accountWide = quota.heldUntil !== null && quota.heldUntil > now;
-    if (quota.heldUntil !== null) this.options.quotas.put({ ...quota, heldUntil: null });
+    if (quota.heldUntil !== null) this.options.quotas.put({ ...quota, heldUntil: null, pacingHold: undefined });
     return { accountWide, models: models.sort() };
   }
 
@@ -607,6 +596,8 @@ export class AccountPoolHub {
     force: boolean,
   ): Promise<void> {
     const adapter = this.adapter(account.provider);
+    const running = this.usageRefreshes.get(account.id);
+    if (running !== undefined) return running;
     if ((this.inFlightByAccount.get(account.id) ?? 0) > 0) return;
     const now = this.options.now();
     const last = this.lastUsageRefreshAt.get(account.id);
@@ -616,8 +607,6 @@ export class AccountPoolHub {
       now - last < DEFAULT_USAGE_REFRESH_INTERVAL_MS
     )
       return;
-    const running = this.usageRefreshes.get(account.id);
-    if (running !== undefined) return running;
     this.lastUsageRefreshAt.set(account.id, now);
     const refresh = adapter
       .refreshUsage(this.usageContext(account, adapter))
@@ -1060,7 +1049,7 @@ export class AccountPoolHub {
       hosts: await this.options.hubTokens.list(),
       accounts: accounts.map((account) => {
         const quota = this.options.quotas.get(account.id);
-        const { accountId: _accountId, ...quotaFields } = quota;
+        const { accountId: _accountId, pacingHold: _pacingHold, ...quotaFields } = quota;
         const status = accountStatus(account, quota, settings.switchThreshold, now);
         return {
           ...account,
@@ -1159,6 +1148,8 @@ export class AccountPoolHub {
     const accounts = (await this.options.accounts.list()).filter((account) =>
       this.mayServe(account, adapter.provider, project, parsed.model, routeNow),
     );
+    const catalog = adapter.provider === "claude" && request.method === "GET" &&
+      new URL(request.url).pathname.endsWith("/claude/v1/models");
     const candidateIds = new Set(accounts.map((account) => account.id));
     const family = parsed.family;
     const affinityKey =
@@ -1169,9 +1160,8 @@ export class AccountPoolHub {
       affinityKey === null || parsed.parentAffinityId === null
         ? null
         : JSON.stringify([adapter.provider, hostId, parsed.parentAffinityId]);
-    const observation = this.observeNative(request, adapter, parsed);
+    if (sessionId !== null) this.options.resolveSession(sessionId);
     const ledgerKind = ledgerKindOf(request);
-    let respondedToClient = false;
     let autoResetTried = false;
     const link = linkSignals([request.signal, this.stopped.signal]);
     const signal = link.signal;
@@ -1187,10 +1177,11 @@ export class AccountPoolHub {
           parentAffinityKey,
           previousAccountId,
           routing,
+          catalog,
           signal,
         );
         if (selected === null) {
-          if (adapter.provider === "claude" && !autoResetTried) {
+          if (!catalog && adapter.provider === "claude" && !autoResetTried) {
             autoResetTried = true;
             await abortable(this.autoReset(accounts), signal);
             continue;
@@ -1199,7 +1190,7 @@ export class AccountPoolHub {
         }
         // Past the pre-wall mark everywhere: spend a reset off this request's path, while the
         // account selected still serves it.
-        if (adapter.provider === "claude" && !accounts.some((account) => this.hasHeadroom(account, true)))
+        if (!catalog && adapter.provider === "claude" && !accounts.some((account) => this.hasHeadroom(account, true)))
           void this.autoReset(accounts);
         let pacing: PacingFlight | null = null;
         const heldMs = (selected.quota.heldUntil ?? 0) - this.options.now();
@@ -1211,7 +1202,7 @@ export class AccountPoolHub {
           this.releasePacing(selected.account.id, activePacing);
           activePacing = undefined;
         }
-        if (heldMs > 0) {
+        if (!catalog && heldMs > 0) {
           if (activePacing !== undefined) {
             pacing = activePacing;
             waited.add(selected.account.id);
@@ -1323,7 +1314,9 @@ export class AccountPoolHub {
             signal.throwIfAborted();
           }
           const { response } = upstream;
-          const { quota: observed, quotaRejected } = this.observeQuota(
+          const { quota: observed, quotaRejected } = catalog
+            ? { quota: this.options.quotas.get(selected.account.id), quotaRejected: false }
+            : this.observeQuota(
             selected.account.id,
             adapter,
             response,
@@ -1352,7 +1345,7 @@ export class AccountPoolHub {
             signal.throwIfAborted();
             if (rejection !== null) {
               await this.discardUpstream(upstream, false);
-              this.options.quotas.put({ ...observed, heldUntil: this.options.now() + REJECTION_HOLD_MS });
+              this.options.quotas.put({ ...observed, pacingHold: undefined, heldUntil: this.options.now() + REJECTION_HOLD_MS });
               this.options.logReset(
                 `Account Pooler holds ${selected.account.label} for 15 minutes, until a request probes it again: HTTP ${response.status} ${rejection.slice(0, 300)}`,
                 "info",
@@ -1367,6 +1360,10 @@ export class AccountPoolHub {
             }
           }
           if (response.status === 429) {
+            if (catalog) {
+              failure = { status: 429, message: await this.discardUpstream(upstream, true), headers: {} };
+              break;
+            }
             if (quotaRejected) {
               await this.discardUpstream(upstream, false);
               break;
@@ -1378,6 +1375,7 @@ export class AccountPoolHub {
             const heldUntil = this.options.now() + waitMs;
             this.options.quotas.put({
               ...observed,
+              pacingHold: true,
               heldUntil,
             });
             if (!paced && waitMs <= MAX_INLINE_HOLD_MS) {
@@ -1475,7 +1473,7 @@ export class AccountPoolHub {
             signal.throwIfAborted();
             const heldUntil = this.options.now() + REJECTION_HOLD_MS;
             if (parsed.model) this.modelHolds.set(modelHoldKey(selected.account.id, parsed.model), heldUntil);
-            else this.options.quotas.put({ ...observed, heldUntil });
+            else this.options.quotas.put({ ...observed, pacingHold: undefined, heldUntil });
             this.options.logReset(
               `Account Pooler holds ${selected.account.label}${parsed.model ? ` for ${parsed.model}` : ""} for 15 minutes: HTTP ${response.status} ${detail.slice(0, 200)}`,
               "info",
@@ -1491,25 +1489,10 @@ export class AccountPoolHub {
             selected.accept();
             // An account served under the pre-wall mark: the wall, if any, is over. One serving
             // above it is the last before the wall, which a claim made there has not lifted yet.
-            if (adapter.provider === "claude" && this.hasHeadroom(selected.account))
+            if (!catalog && adapter.provider === "claude" && this.hasHeadroom(selected.account))
               void this.options.resetClaims?.setWallClaimed(false).catch(() => undefined);
           }
-          respondedToClient = true;
-          const warmingTap = observation?.responded({
-              accountId: selected.account.id,
-              url: adapter
-                .upstreamUrl(request, this.options.getSettings(), selected.account)
-                .toString(),
-              body: upstreamBody,
-              headers: replayableHeaders(request.headers),
-              startedAt: attemptStartedAt,
-              status: response.status,
-              contentType: response.headers.get("content-type"),
-            });
-          return this.clientResponse(
-            upstream,
-            bothTaps(warmingTap, attempt.tap(response)),
-          );
+          return this.clientResponse(upstream, attempt.tap(response));
         }
       }
       signal.throwIfAborted();
@@ -1530,158 +1513,6 @@ export class AccountPoolHub {
           ? "Account Pooler request was canceled."
           : "Account Pooler stopped accepting requests.",
       );
-    } finally {
-      link.dispose();
-      if (!respondedToClient) observation?.abandon();
-    }
-  }
-
-  // Native Claude Messages requests are reported to the cache warmer; count_tokens and Codex
-  // traffic are not, because they neither read nor write the prompt cache entry it maintains. The
-  // session of any native request is linked to its thread, which the usage ledger labels it with.
-  private observeNative(
-    request: Request,
-    adapter: ProviderAdapter,
-    parsed: ReturnType<ProviderAdapter["parseRequest"]>,
-  ): NativeObservation | null {
-    if (this.options.warming === null) return null;
-    const sessionId = sessionIdOf(parsed.affinityId);
-    if (sessionId !== null) this.options.warming.lookUpSession(sessionId);
-    if (
-      adapter.provider !== "claude" ||
-      !new URL(request.url).pathname.endsWith("/v1/messages")
-    )
-      return null;
-    return this.options.warming.observe({
-      sessionId,
-      parentSessionId: sessionIdOf(parsed.parentAffinityId),
-      family: parsed.family,
-    });
-  }
-
-  // One max_tokens 0 re-send of a native request, for the cache warmer. It goes to the named
-  // account only and never elsewhere; it never retries, holds, marks an error, forces a credential
-  // refresh, or touches affinity, the active account, lastUsed or the in-flight count. Like advisor
-  // traffic, it may record what the response's quota headers say.
-  async keepAlive(
-    request: KeepAliveRequest,
-    signal: AbortSignal,
-  ): Promise<KeepAliveResult> {
-    if (!this.accepting)
-      return {
-        kind: "skipped",
-        reason: "Account Pooler is not accepting requests",
-      };
-    const adapter = this.adapter("claude");
-    const account = (await this.options.accounts.list()).find(
-      (candidate) => candidate.id === request.accountId,
-    );
-    if (account === undefined || account.provider !== "claude")
-      return { kind: "skipped", reason: "the account no longer exists" };
-    const now = this.options.now();
-    if (!this.isolatedEligible(account, request.family, request.reserve, now))
-      return {
-        kind: "skipped",
-        reason:
-          "the account is not eligible (disabled, not OAuth, error, held, or at the warming reserve)",
-      };
-    if (this.options.quotas.get(account.id).observedAt === null)
-      return { kind: "skipped", reason: "the account's quota is unknown" };
-    const link = linkSignals([signal, this.stopped.signal], request.timeoutMs);
-    const aborted = link.signal;
-    try {
-      let secret: AccountSecret;
-      try {
-        secret = await abortable(
-          this.freshSecret(account, adapter, { kind: "isolated" }),
-          aborted,
-        );
-      } catch {
-        return {
-          kind: "skipped",
-          reason: aborted.aborted
-            ? "canceled before sending"
-            : "no credential is ready without native repair",
-        };
-      }
-      let refused: string | null;
-      try {
-        refused = await abortable(request.confirm(aborted), aborted);
-      } catch {
-        return {
-          kind: "skipped",
-          reason: aborted.aborted
-            ? "canceled before sending"
-            : "the send-time check failed",
-        };
-      }
-      if (refused !== null) return { kind: "skipped", reason: refused };
-      const headers = new Headers(request.headers);
-      if (secret.kind === "oauth") {
-        headers.set("authorization", `Bearer ${secret.accessToken}`);
-        const betas = (headers.get("anthropic-beta") ?? "")
-          .split(",")
-          .map((value) => value.trim())
-          .filter((value) => value !== "");
-        if (!betas.includes(OAUTH_BETA)) betas.push(OAUTH_BETA);
-        headers.set("anthropic-beta", betas.join(","));
-      } else headers.set("x-api-key", secret.apiKey);
-      headers.set("user-agent", WARMING_CLIENT);
-      const startedAt = this.options.now();
-      let response: Response;
-      const ledgerStart: LedgerStart = {
-        kind: "refresh",
-        provider: "claude",
-        sessionKey: `session:${request.sessionId}`,
-        accountId: account.id,
-        family: request.family,
-        body: request.body,
-      };
-      try {
-        response = await this.options.fetch(request.url, {
-          method: "POST",
-          headers,
-          body: fetchBody(request.body),
-          signal: aborted,
-        });
-      } catch {
-        // Whether anything reached Anthropic is unknown: the row has no status.
-        this.recordRequest(ledgerStart, startedAt, null, false, null);
-        return {
-          kind: "failed",
-          reason: aborted.aborted
-            ? "canceled or timed out"
-            : "could not reach Anthropic",
-          startedAt,
-        };
-      }
-      this.observeQuota(account.id, adapter, response, request.family);
-      const text = await readBounded(response, MAX_KEEP_ALIVE_RESPONSE_BYTES);
-      let payload: unknown = null;
-      try {
-        payload = text === null ? null : JSON.parse(text);
-      } catch {}
-      const object =
-        typeof payload === "object" && payload !== null
-          ? (payload as Record<string, unknown>)
-          : null;
-      const usage = cacheUsageFrom(object?.usage);
-      this.recordRequest(
-        ledgerStart,
-        startedAt,
-        response.status,
-        text !== null,
-        usage,
-      );
-      return {
-        kind: "response",
-        status: response.status,
-        usage,
-        outputEmpty: Array.isArray(object?.content)
-          ? object.content.length === 0
-          : null,
-        startedAt,
-      };
     } finally {
       link.dispose();
     }
@@ -1836,6 +1667,7 @@ export class AccountPoolHub {
     parentAffinityKey: string | null,
     previousAccountId: string | null,
     routing: RoutingAttempt,
+    catalog: boolean,
     signal: AbortSignal,
   ): Promise<SelectedAccount | null> {
     const listed = (await this.options.accounts.list()).sort(
@@ -1844,6 +1676,18 @@ export class AccountPoolHub {
     signal.throwIfAborted();
     const now = this.options.now();
     const threshold = this.options.getSettings().switchThreshold;
+    if (catalog) {
+      for (const account of listed) {
+        if (!candidateIds.has(account.id) || !account.enabled || attempted.has(account.id)) continue;
+        const quota = this.options.quotas.get(account.id);
+        // Older gateway holds do not distinguish a transient 429 from a revoked key.
+        const heldGateway = (account.kind === "api-key" || account.projects !== undefined) &&
+          (quota.heldUntil ?? 0) > now && !quota.pacingHold;
+        if (quota.error !== null || heldGateway) continue;
+        return { account, quota, keepAffinity: false, accept: () => {} };
+      }
+      return null;
+    }
     // A scoped account (account.projects) that serves this request (route put it in candidateIds)
     // takes it whenever it can, as a detour: it never holds the session's pin or the provider's
     // cursor, so a scoped account held or failing leaves the request to the accounts below.
@@ -2525,7 +2369,7 @@ export function createHub(options: {
   maxAffinityBindings?: number;
   onAccountsChanged?: () => void;
   onUpstreamError?: (provider: PoolProvider, error: unknown) => void;
-  warming?: WarmingHooks;
+  resolveSession?: (sessionId: string) => void;
   ledger?: LedgerHooks;
   resetClaims?: ResetClaimStore;
   resetUrl?: (organizationUuid: string) => string;
@@ -2575,7 +2419,7 @@ export function createHub(options: {
     drainTimeoutMs: options.drainTimeoutMs ?? 60_000,
     onAccountsChanged: options.onAccountsChanged ?? (() => {}),
     onUpstreamError: options.onUpstreamError ?? (() => {}),
-    warming: options.warming ?? null,
+    resolveSession: options.resolveSession ?? (() => {}),
     ledger: options.ledger ?? null,
     resetClaims: options.resetClaims ?? null,
     logReset: options.logReset ?? (() => {}),
@@ -2686,25 +2530,6 @@ export function advisorAttribution(headers: Headers): RequestAttribution | null 
   };
   return Object.values(attribution).some((value) => value !== null) ? attribution : null;
 }
-const WARMING_CLIENT = "bb-account-pool-warming";
-// A keep-alive replays the native request's protocol headers, so the vendor renders the same
-// prompt (anthropic-beta selects features that change it), and nothing else: no credential, no
-// client identity, no SDK telemetry.
-const REPLAYABLE_HEADERS = new Set(["accept", "content-type"]);
-
-export function replayableHeaders(inbound: Headers): Headers {
-  const headers = new Headers();
-  for (const [name, value] of inbound) {
-    const normalized = name.toLowerCase();
-    if (
-      REPLAYABLE_HEADERS.has(normalized) ||
-      normalized.startsWith("anthropic-")
-    )
-      headers.append(normalized, value);
-  }
-  return headers;
-}
-
 // Model requests go to the usage ledger; token counting and model lists do not.
 function futureOrNull(at: number | null, now: number): number | null {
   return at !== null && at > now ? at : null;
@@ -2717,39 +2542,10 @@ function ledgerKindOf(request: Request): RequestKind | null {
     : "native";
 }
 
-function bothTaps(
-  first: ResponseTap | undefined,
-  second: ResponseTap | undefined,
-): ResponseTap | undefined {
-  if (first === undefined || second === undefined) return first ?? second;
-  return {
-    push: (chunk) => {
-      first.push(chunk);
-      second.push(chunk);
-    },
-    finish: (completed) => {
-      first.finish(completed);
-      second.finish(completed);
-    },
-  };
-}
 
 // The request parsers name a session "session:<id>" (Claude: metadata.user_id; Codex: thread-id).
 function sessionIdOf(affinityId: string | null): string | null {
   return affinityId?.startsWith("session:") ? affinityId.slice(8) : null;
-}
-
-async function readBounded(
-  response: Response,
-  limit: number,
-): Promise<string | null> {
-  if (response.body === null) return null;
-  try {
-    const body = await readBoundedBytes(response.body, limit);
-    return body === null ? null : new TextDecoder().decode(body);
-  } catch {
-    return null;
-  }
 }
 
 function requestBodyAborted(request: Request, error: unknown): boolean {

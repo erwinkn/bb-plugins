@@ -49,7 +49,6 @@ function deps(db: Database.Database, overrides: Partial<ThreadCacheDeps> = {}): 
   return {
     db,
     session: async (threadId) => (threadId === "thr_w188" ? SESSION : null),
-    lease: () => null,
     ...overrides,
   };
 }
@@ -90,21 +89,6 @@ describe("threads.cacheState", () => {
     });
   });
 
-  it("a live lease on the main model covers the entry until its own coveredUntil", async () => {
-    const db = database();
-    insert(db, { at: T0 });
-    const leased = await threadCacheState(
-      deps(db, { lease: () => ({ model: "claude-opus-5-5", coveredUntil: T0 + 40 * MINUTE }) }),
-      ["thr_w188"],
-    );
-    expect(leased.threads[0]?.cache).toMatchObject({ leased: true, coveredUntil: T0 + 40 * MINUTE });
-    // A lease on a helper's body does not keep the main conversation's entry alive.
-    const helper = await threadCacheState(
-      deps(db, { lease: () => ({ model: "claude-haiku-4-5", coveredUntil: T0 + 40 * MINUTE }) }),
-      ["thr_w188"],
-    );
-    expect(helper.threads[0]?.cache).toMatchObject({ leased: false, coveredUntil: T0 + 5 * MINUTE });
-  });
 
   it("the main conversation is the latest request with a large prefix, not a helper sent after it", async () => {
     const db = database();

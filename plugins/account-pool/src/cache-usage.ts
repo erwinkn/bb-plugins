@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto";
 import type { ModelFamily } from "./contracts.js";
-import { carryStringCheck, JsonBytes, type Span } from "./json-scan.js";
+import { JsonBytes, type Span } from "./json-scan.js";
 import { modelFamily } from "./quota.js";
 
 // Anthropic prompt caching facts this module relies on (Anthropic's prompt-caching guide, as
@@ -9,9 +8,6 @@ import { modelFamily } from "./quota.js";
 //   top-level automatic `cache_control`. Its `ttl` is "5m" (the default) or "1h".
 // - An entry's lifetime is measured from the start of the request that writes or reads it, and a
 //   read refreshes the timer at no extra cost.
-// - Re-sending the previous request with `max_tokens: 0` and `stream` off refreshes the entry and
-//   bills a cache read only: no output tokens. `max_tokens: 0` is rejected with `stream: true`,
-//   `thinking.type: "enabled"`, `output_config.format`, or a forced `tool_choice`.
 
 export type CacheTtl = "5m" | "1h";
 
@@ -27,19 +23,8 @@ export interface ClaudeRequestShape {
   // breakpoint). It governs the entry that covers the whole cached prefix. null: no breakpoint.
   tailTtl: CacheTtl | null;
   breakpoints: number;
-  // Why a max_tokens: 0 re-send of this body would be rejected, or null.
-  keepAliveBlocker: string | null;
-  // Whether the body is an OptChat turn's (OPTCHAT_HEADING).
-  optChat: boolean;
-  // First 12 hex digits of the exact body's SHA-256: an identity for status, never the content.
-  bodyHash: string;
 }
 
-// OptChat (plugins/chat-memory) answers each new turn of a thread with a fresh Claude Code session
-// whose system prompt ends with the thread's memory view under this heading (its TURN_PROMPT). A
-// body whose system array carries it is an OptChat turn's, which warming warms mid-turn only
-// (OPTCHAT_IDLE).
-const OPTCHAT_HEADING = new TextEncoder().encode("# Memory (UniiChat)");
 
 export interface CacheUsage {
   inputTokens: number | null;
@@ -69,47 +54,20 @@ function blockBreakpoints(blocks: unknown, out: CacheTtl[]): void {
   }
 }
 
-export function bodyHash(body: Uint8Array): string {
-  return createHash("sha256").update(body).digest("hex").slice(0, 12);
-}
-
-// The warmer and the usage ledger both describe the same upstream body; it is parsed once.
-const shapes = new WeakMap<Uint8Array, ClaudeRequestShape>();
-
-export function describeClaudeRequest(body: Uint8Array): ClaudeRequestShape {
-  const known = shapes.get(body);
-  if (known !== undefined) return known;
-  const shape = describeOnce(body);
-  shapes.set(body, shape);
-  return shape;
-}
-
 const BLOCK_LISTS = new Set(["tools", "system", "messages"]);
-// A longer string cannot equal any value describeOnce compares a field with.
 const MAX_COMPARED_STRING_BYTES = 256;
 
-// What describeOnce reads of a request, in one pass over its bytes (see json-scan.ts): model, and
-// of every caller object it looks into only the member it compares (cache_control.ttl,
-// thinking.type, tool_choice.type, whether output_config.format is set), with each tools, system
-// and messages block reduced to its cache_control. Nothing else is decoded, however large (a
-// prompt, an output schema). null when the body is not a JSON object. As with JSON.parse, a
-// repeated key's last value wins.
+// Read model and cache_control.ttl without decoding the prompt.
 function requestSkeleton(
   body: Uint8Array,
-): { request: JsonObject; system: Span | null } | null {
+): JsonObject | null {
   const json = new JsonBytes(body);
   const request: JsonObject = {};
-  // Where the system array lies in the body.
-  let system: Span | null = null;
-  // A string short enough to compare, parsed; anything else is false, which matches nothing.
   const comparable = (span: Span): unknown =>
     json.isString(span.start) &&
     span.end - span.start <= MAX_COMPARED_STRING_BYTES
       ? json.parse(span)
       : false;
-  const presence = (span: Span): unknown =>
-    json.isNull(span.start) ? null : true;
-  // The object at `at` reduced to one member, as read returns it; a non-object becomes null.
   const reduce = (
     at: number,
     into: JsonObject,
@@ -140,24 +98,18 @@ function requestSkeleton(
       out.push(kept);
       return json.eachMember(block, (key, value) =>
         key === "cache_control"
-          ? reduce(value, kept, key, "ttl", comparable)
-          : undefined,
+          ? reduce(value, kept, key, "ttl", comparable) : undefined,
       );
     });
   const valid = json.eachTopLevelMember((key, value) => {
     if (BLOCK_LISTS.has(key)) {
-      if (key === "system") system = null;
       if (!json.isArray(value)) {
         request[key] = null;
         return undefined;
       }
       const out: unknown[] = [];
       request[key] = out;
-      if (key !== "messages") {
-        const end = blocks(value, out);
-        if (key === "system" && end !== -1) system = { start: value, end };
-        return end;
-      }
+      if (key !== "messages") return blocks(value, out);
       return json.eachElement(value, (message) => {
         if (!json.isObject(message)) {
           out.push(null);
@@ -181,17 +133,12 @@ function requestSkeleton(
     }
     if (key === "cache_control")
       return reduce(value, request, key, "ttl", comparable);
-    if (key === "thinking" || key === "tool_choice")
-      return reduce(value, request, key, "type", comparable);
-    if (key === "output_config")
-      return reduce(value, request, key, "format", presence);
     return undefined;
   });
-  return valid ? { request, system } : null;
+  return valid ? request : null;
 }
 
-function describeOnce(body: Uint8Array): ClaudeRequestShape {
-  const hash = bodyHash(body);
+export function describeClaudeRequest(body: Uint8Array): ClaudeRequestShape {
   let skeleton: ReturnType<typeof requestSkeleton>;
   try {
     skeleton = requestSkeleton(body);
@@ -204,11 +151,8 @@ function describeOnce(body: Uint8Array): ClaudeRequestShape {
       family: "other",
       tailTtl: null,
       breakpoints: 0,
-      keepAliveBlocker: "request body is not a JSON object",
-      optChat: false,
-      bodyHash: hash,
     };
-  const { request, system } = skeleton;
+  const request = skeleton;
   const model = typeof request.model === "string" ? request.model : null;
   const ttls: CacheTtl[] = [];
   blockBreakpoints(request.tools, ttls);
@@ -220,84 +164,14 @@ function describeOnce(body: Uint8Array): ClaudeRequestShape {
   }
   const automatic = breakpointTtl(request.cache_control);
   if (automatic !== null) ttls.push(automatic);
-  const thinking = isObject(request.thinking) ? request.thinking.type : null;
-  const toolChoice = isObject(request.tool_choice)
-    ? request.tool_choice.type
-    : null;
-  const outputConfig = isObject(request.output_config)
-    ? request.output_config
-    : null;
-  const keepAliveBlocker =
-    ttls.length === 0
-      ? "no cache breakpoint"
-      : thinking === "enabled"
-        ? "thinking.type enabled cannot be sent with max_tokens 0"
-        : outputConfig?.format !== undefined && outputConfig.format !== null
-          ? "output_config.format cannot be sent with max_tokens 0"
-          : toolChoice === "tool" || toolChoice === "any"
-            ? "a forced tool_choice cannot be sent with max_tokens 0"
-            : null;
   return {
     model,
     family: modelFamily(model),
     tailTtl: ttls.at(-1) ?? null,
     breakpoints: ttls.length,
-    keepAliveBlocker,
-    optChat:
-      system !== null &&
-      Buffer.from(body.buffer, body.byteOffset + system.start, system.end - system.start).indexOf(
-        OPTCHAT_HEADING,
-      ) !== -1,
-    bodyHash: hash,
   };
 }
 
-// The exact native body with only max_tokens set to 0 and stream removed. Neither field is part of
-// the cached prefix, so the re-send reads the same entry. Every other top-level member keeps its
-// bytes; nothing is parsed or re-serialized, unless a number would not survive JSON.parse and
-// JSON.stringify unchanged (1.0, 1e400): that rare body is re-serialized whole, as it always was.
-export function keepAliveBody(body: Uint8Array): Uint8Array {
-  const json = new JsonBytes(body);
-  const parts: Uint8Array[] = [];
-  let maxTokens = false;
-  const valid = json.eachTopLevelMember((key, value, keyStart) => {
-    const end = json.skip(value);
-    if (end === -1 || key === "stream") return end;
-    if (parts.length > 0) parts.push(COMMA);
-    if (key === "max_tokens") {
-      maxTokens = true;
-      parts.push(body.subarray(keyStart, value), ZERO);
-    } else parts.push(body.subarray(keyStart, end));
-    return end;
-  });
-  if (!valid) throw new SyntaxError("request body is not a JSON object");
-  if (!json.canonicalNumbers) {
-    const { stream: _stream, ...rest } = JSON.parse(
-      new TextDecoder().decode(body),
-    ) as JsonObject;
-    return new TextEncoder().encode(JSON.stringify({ ...rest, max_tokens: 0 }));
-  }
-  if (!maxTokens) {
-    if (parts.length > 0) parts.push(COMMA);
-    parts.push(MAX_TOKENS_ZERO);
-  }
-  const out = new Uint8Array(
-    parts.reduce((total, part) => total + part.byteLength, 2),
-  );
-  out[0] = 0x7b;
-  let offset = 1;
-  for (const part of parts) {
-    out.set(part, offset);
-    offset += part.byteLength;
-  }
-  out[offset] = 0x7d;
-  carryStringCheck(body, out);
-  return out;
-}
-
-const COMMA = new Uint8Array([0x2c]);
-const ZERO = new Uint8Array([0x30]);
-const MAX_TOKENS_ZERO = new TextEncoder().encode('"max_tokens":0');
 
 function count(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0

@@ -600,6 +600,7 @@ function points(value: number): string {
 export function settingsLabel(settings: LedgerSettings | null): string {
   if (settings === null) return "settings not recorded";
   const warming = settings.warming;
+  if (!warming) return `ttl ${settings.claudeMainCacheTtl}`;
   const mode = String(warming.mode ?? "?");
   const families = Array.isArray(warming.families)
     ? warming.families.join(",")

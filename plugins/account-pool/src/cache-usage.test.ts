@@ -4,7 +4,6 @@ import {
   createCodexUsageTap,
   createUsageTap,
   describeClaudeRequest,
-  keepAliveBody,
 } from "./cache-usage.js";
 
 const encode = (value: unknown) =>
@@ -30,106 +29,11 @@ describe("describeClaudeRequest", () => {
       family: "opus",
       tailTtl: "5m",
       breakpoints: 3,
-      keepAliveBlocker: null,
     });
-    expect(shape.bodyHash).toMatch(/^[0-9a-f]{12}$/u);
   });
 
-  it("reports why a body cannot be re-sent with max_tokens 0", () => {
-    const base = {
-      model: "claude-opus-5-5",
-      messages: [{ role: "user", content: [{ type: "text", text: "t", cache_control: { type: "ephemeral" } }] }],
-    };
-    expect(describeClaudeRequest(encode({ ...base, messages: [{ role: "user", content: "t" }] })).keepAliveBlocker).toBe("no cache breakpoint");
-    expect(describeClaudeRequest(encode({ ...base, thinking: { type: "enabled", budget_tokens: 1024 } })).keepAliveBlocker).toContain("thinking.type enabled");
-    expect(describeClaudeRequest(encode({ ...base, thinking: { type: "adaptive" } })).keepAliveBlocker).toBeNull();
-    expect(describeClaudeRequest(encode({ ...base, tool_choice: { type: "tool", name: "x" } })).keepAliveBlocker).toContain("forced tool_choice");
-    expect(describeClaudeRequest(encode({ ...base, tool_choice: { type: "auto" } })).keepAliveBlocker).toBeNull();
-    expect(describeClaudeRequest(encode({ ...base, output_config: { effort: "high" } })).keepAliveBlocker).toBeNull();
-    expect(describeClaudeRequest(encode({ ...base, output_config: { format: { type: "json_schema" } } })).keepAliveBlocker).toContain("output_config.format");
-    expect(describeClaudeRequest(encode("not json")).keepAliveBlocker).toBe("request body is not a JSON object");
-  });
-
-  it("builds a keep-alive body that changes only max_tokens and stream", () => {
-    const original = {
-      model: "claude-opus-5-5",
-      max_tokens: 64_000,
-      stream: true,
-      thinking: { type: "adaptive" },
-      context_management: { edits: [] },
-      system: [{ type: "text", text: "s", cache_control: { type: "ephemeral" } }],
-      tools: [{ name: "Bash", input_schema: { type: "object" } }],
-      messages: [{ role: "user", content: "t" }],
-      metadata: { user_id: "u" },
-    };
-    const resent = JSON.parse(new TextDecoder().decode(keepAliveBody(encode(original)))) as Record<string, unknown>;
-    const { stream: _stream, max_tokens: _max, ...rest } = original;
-    expect(resent).toEqual({ ...rest, max_tokens: 0 });
-    // Key order is unchanged apart from the removed stream field.
-    expect(Object.keys(resent)).toEqual(
-      Object.keys(original).filter((key) => key !== "stream"),
-    );
-  });
 });
 
-// An OptChat turn's request as Claude Code 2.1.321 sends it in BB (captured 2026-11-12 from the CLI
-// against a local server, texts shortened): tools without breakpoints; system with the billing
-// header, then two blocks with breakpoints, the last ending with chat-memory's memory view; then
-// the seed exchange BB forks every fresh session from, and the turn.
-function optChatRequest(turn: Array<Record<string, unknown>>) {
-  const cacheControl = { type: "ephemeral" };
-  return {
-    model: "claude-opus-5-5",
-    messages: [
-      {
-        role: "user",
-        content: [
-          { type: "text", text: "<system-reminder>\nCodebase and user instructions…</system-reminder>" },
-          { type: "text", text: "This opening exchange only prepares the session; … Reply with only: Ready." },
-        ],
-      },
-      { role: "system", content: "# Environment\nYou have been invoked in the following environment: …" },
-      { role: "assistant", content: [{ type: "text", text: "Ready." }] },
-      ...turn,
-    ],
-    system: [
-      { type: "text", text: "x-anthropic-billing-header: cc_version=2.1.321.5b1; cc_entrypoint=sdk-cli;" },
-      { type: "text", text: "You are Claude Code, Anthropic's official CLI for Claude.", cache_control: cacheControl },
-      {
-        type: "text",
-        text: "\nYou are an agent…\n\n# Memory (UniiChat)\n\nYou are in a chat with the user that never ends.…\n\n<chat>\n12+4|user: asks for the report\n</chat>",
-        cache_control: cacheControl,
-      },
-    ],
-    tools: [{ name: "Bash", description: "Run a command", input_schema: { type: "object", properties: { command: { type: "string" } } } }],
-    metadata: { user_id: "u" },
-    max_tokens: 64_000,
-    thinking: { type: "adaptive" },
-    context_management: { edits: [{ type: "clear_thinking_20251015", keep: "all" }] },
-    output_config: { effort: "high" },
-    stream: true,
-  };
-}
-
-const userText = (text: string, cached = false) => ({
-  role: "user",
-  content: [{ type: "text", text, ...(cached ? { cache_control: { type: "ephemeral" } } : {}) }],
-});
-
-describe("an OptChat turn", () => {
-  it("is told by chat-memory's heading in its system prompt, never in its messages", () => {
-    const body = optChatRequest([userText("Now: 2026-11-12 11:58Z.\n\nNew message:\nship it", true)]);
-    expect(describeClaudeRequest(encode(body)).optChat).toBe(true);
-    // A regular thread, even one whose turn quotes the heading.
-    const regular = optChatRequest([userText("grep '# Memory (UniiChat)' src", true)]);
-    regular.system[2]!.text = "\nYou are an agent…";
-    expect(describeClaudeRequest(encode(regular)).optChat).toBe(false);
-    // As with JSON.parse, a repeated system key's last value wins.
-    const repeated = `${JSON.stringify(body).slice(0, -1)},"system":"plain"}`;
-    expect(describeClaudeRequest(encode(repeated)).optChat).toBe(false);
-    expect(describeClaudeRequest(encode("[]")).optChat).toBe(false);
-  });
-});
 
 describe("usage taps", () => {
   const start = {

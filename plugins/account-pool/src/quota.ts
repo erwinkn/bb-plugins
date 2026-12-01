@@ -115,6 +115,7 @@ export function quotaFromHeaders(
     limitWindows: previous.limitWindows,
     observedAt: observed ? now : previous.observedAt,
     heldUntil: previous.heldUntil,
+    ...(previous.pacingHold && { pacingHold: true }),
     rejectedUntil: previous.rejectedUntil,
     rejectedAt: previous.rejectedAt,
     rejectedLimit: previous.rejectedLimit,

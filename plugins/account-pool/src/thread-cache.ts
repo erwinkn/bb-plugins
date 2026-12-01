@@ -5,7 +5,7 @@ import { CACHE_TTL_MS, type CacheTtl } from "./cache-usage.js";
 // How large a thread's cached prompt is and until when its cache entry lives, for Initiatives to
 // ask before it gives more work to an idle worker (T142). It comes from the usage ledger: the
 // main conversation's latest successful native request and refresh in the thread's current Claude
-// Code session; and from the warmer's live lease. The main conversation is the latest native
+// Code session. The main conversation is the latest native
 // request with a prefix of at least MAIN_PREFIX_TOKENS: helpers (titles, summaries, small
 // subagents) sent after it are smaller. A session with no such request reports its latest one,
 // which is small. Nothing here sends a request.
@@ -26,7 +26,7 @@ export const threadCacheSchema = z
     // Cache read + cache write of the latest request that read or wrote the entry.
     prefixTokens: z.number().int(),
     ttl: z.enum(["5m", "1h"]),
-    // The entry lives until then: the latest native or refresh start + TTL, or a live lease's.
+    // The entry lives until then: the latest native or refresh start + TTL.
     coveredUntil: z.number().int(),
     leased: z.boolean(),
   })
@@ -52,7 +52,6 @@ export interface ThreadCacheDeps {
   db: Database.Database;
   // The thread's current Claude Code session (BB's thread/identity record), or null.
   session: (threadId: string) => Promise<string | null>;
-  lease: (sessionId: string) => { model: string | null; coveredUntil: number } | null;
 }
 
 // A session's latest successful native requests and refreshes, newest first, through the
@@ -86,7 +85,6 @@ export async function threadCacheState(
           : sessionCache(
               sessionId,
               select.all(`session:${sessionId}`) as CacheRow[],
-              deps.lease(sessionId),
             );
       return { threadId, cache };
     }),
@@ -100,7 +98,6 @@ const prefixOf = (row: CacheRow) => row.cache_read_tokens + (row.cache_write_tok
 function sessionCache(
   sessionId: string,
   rows: CacheRow[],
-  lease: { model: string | null; coveredUntil: number } | null,
 ): ThreadCache | null {
   const natives = rows.filter((row) => row.kind === "native");
   const main = natives.find((row) => prefixOf(row) >= MAIN_PREFIX_TOKENS) ?? natives[0];
@@ -110,14 +107,13 @@ function sessionCache(
   );
   const latest = refresh ?? main;
   const ttl = main.ttl ?? "5m";
-  const leased = lease !== null && lease.model === main.model;
   return {
     sessionId,
     model: main.model,
     lastRequestAt: main.at,
     prefixTokens: prefixOf(latest),
     ttl,
-    coveredUntil: Math.max(latest.at + CACHE_TTL_MS[ttl], leased ? lease.coveredUntil : 0),
-    leased,
+    coveredUntil: latest.at + CACHE_TTL_MS[ttl],
+    leased: false,
   };
 }

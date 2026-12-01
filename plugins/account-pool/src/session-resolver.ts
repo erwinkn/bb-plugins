@@ -11,11 +11,25 @@
 // session unresolved; its next request after retryMs looks again.
 
 import { abortable } from "./signals.js";
-import type { WarmingTimers } from "./warming.js";
+export interface SessionTimers {
+  setTimeout(callback: () => void, milliseconds: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+export const realSessionTimers: SessionTimers = {
+  setTimeout(callback, milliseconds) {
+    const handle = setTimeout(callback, milliseconds);
+    handle.unref();
+    return handle;
+  },
+  clearTimeout: (handle) =>
+    clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
 
 export interface SessionResolverDeps {
   now(): number;
-  timers: WarmingTimers;
+  timers: SessionTimers;
   listRunning(signal: AbortSignal): Promise<Array<{ id: string }>>;
   identity(threadId: string, signal: AbortSignal): Promise<string | null>;
   link(threadId: string, sessionId: string): void;
@@ -40,7 +54,14 @@ export class SessionResolver {
 
   constructor(private readonly deps: SessionResolverDeps) {}
 
+  private readonly threads = new Map<string, string>();
+
+  threadOf(sessionId: string): string | null {
+    return this.threads.get(sessionId) ?? null;
+  }
+
   resolve(sessionId: string): void {
+    if (this.threads.has(sessionId)) return;
     if (this.disposed || this.pending.has(sessionId)) return;
     if (this.pending.size >= (this.deps.maxConcurrent ?? MAX_CONCURRENT)) {
       this.waiting.add(sessionId);
@@ -109,7 +130,14 @@ export class SessionResolver {
         const result = identities[index];
         return result?.status === "fulfilled" && result.value === sessionId;
       });
-      if (owners.length === 1) this.deps.link(owners[0]!.id, sessionId);
+      if (owners.length === 1) {
+        const owner = owners[0]!.id;
+        for (const [previous, thread] of this.threads)
+          if (thread === owner) this.threads.delete(previous);
+        this.threads.set(sessionId, owner);
+        if (this.threads.size > 1024) this.threads.delete(this.threads.keys().next().value!);
+        this.deps.link(owner, sessionId);
+      }
     } catch (error) {
       this.deps.log(
         `Account Pooler could not look up the thread of a session: ${error instanceof Error ? error.message : String(error)}`,

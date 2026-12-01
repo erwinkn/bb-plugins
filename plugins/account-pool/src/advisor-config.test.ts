@@ -271,22 +271,16 @@ describe("advisor-config isolation", () => {
     },
   );
 
-  it("S3 advisor and warming sets leave the native record with its five keys and today's schema", async () => {
+  it("S3 advisor updates leave the native record with its five keys and today's schema", async () => {
     const { fetch } = vendor();
     const host = await newHost({
-      config: {
-        anthropicUpstreamBaseUrl: UPSTREAM,
-        codexUpstreamBaseUrl: UPSTREAM,
-      },
+      config: { anthropicUpstreamBaseUrl: UPSTREAM, codexUpstreamBaseUrl: UPSTREAM },
+      "warming-config": { mode: "obsolete" },
     });
     await createAccountPoolPlugin(pluginOptions(fetch))(host.bb);
     await host.harness.behavior.callRpc("advisor.set", {
       routes: { claude: true, codex: true },
       maxUtilization: 0.9,
-    });
-    await host.harness.behavior.callRpc("warming.set", {
-      mode: "observe",
-      maxWaitMinutes: 25,
     });
     const set = await host.harness.behavior.runCli([
       "config",
@@ -304,10 +298,6 @@ describe("advisor-config isolation", () => {
     expect(await host.bb.storage.kv.get("advisor-config")).toEqual({
       routes: { claude: true, codex: true },
       maxUtilization: 0.9,
-    });
-    expect(await host.bb.storage.kv.get("warming-config")).toMatchObject({
-      mode: "observe",
-      maxWaitMinutes: 25,
     });
 
     // Reload the same build over the same kv: everything survives, and a native edit lowers the
@@ -375,10 +365,8 @@ describe("advisor-config isolation", () => {
   it("S5 disabled routes, a disabled provider and compressed bodies make no vendor POST", async () => {
     const { posts, fetch } = vendor();
     const host = await newHost({
-      config: {
-        anthropicUpstreamBaseUrl: UPSTREAM,
-        codexUpstreamBaseUrl: UPSTREAM,
-      },
+      config: { anthropicUpstreamBaseUrl: UPSTREAM, codexUpstreamBaseUrl: UPSTREAM },
+      "warming-config": { mode: "obsolete" },
     });
     await createAccountPoolPlugin(pluginOptions(fetch))(host.bb);
     await addClaudeAccount(host);
@@ -415,10 +403,8 @@ describe("advisor-config isolation", () => {
   it("S5 the plugin token never reaches the vendor, and other query parameters still do", async () => {
     const { posts, fetch } = vendor();
     const host = await newHost({
-      config: {
-        anthropicUpstreamBaseUrl: UPSTREAM,
-        codexUpstreamBaseUrl: UPSTREAM,
-      },
+      config: { anthropicUpstreamBaseUrl: UPSTREAM, codexUpstreamBaseUrl: UPSTREAM },
+      "warming-config": { mode: "obsolete" },
     });
     await createAccountPoolPlugin(pluginOptions(fetch))(host.bb);
     await addClaudeAccount(host);
@@ -553,7 +539,7 @@ describe("advisor-config after the threshold drops (A229)", () => {
 });
 
 describe("A234 2: readable validation through the real CLI and RPC", () => {
-  const rpcError = async (host: Host, method: "advisor.set" | "warming.set", input: unknown) => {
+  const rpcError = async (host: Host, method: "advisor.set", input: unknown) => {
     try {
       await host.harness.behavior.callRpc(method, input as never);
     } catch (error) {
@@ -592,15 +578,4 @@ describe("A234 2: readable validation through the real CLI and RPC", () => {
     expect(await advisorView(host)).toMatchObject({ routes: { claude: false }, maxUtilization: 0.9, effectiveMaxUtilization: 0.8 });
   });
 
-  it("warming settings use the same formatter in the CLI and RPC", async () => {
-    const { fetch } = vendor();
-    const host = await newHost({});
-    await createAccountPoolPlugin(pluginOptions(fetch))(host.bb);
-    const cli = await host.harness.behavior.runCli(["warming", "set", "maxWaitMinutes", "241"]);
-    expect([cli.exitCode, cli.stderr.trim()]).toEqual([1, "maxWaitMinutes: Must be at most 240."]);
-    expect(await rpcError(host, "warming.set", { maxWaitMinutes: 241 })).toBe("maxWaitMinutes: Must be at most 240.");
-    expect(await rpcError(host, "warming.set", { families: ["gpt"] })).toMatch(/^families\.0: /u);
-    expect(await rpcError(host, "warming.set", { extra: 1 })).toBe('Unrecognized key: "extra"');
-    expect(await host.bb.storage.kv.get("warming-config")).toBeUndefined();
-  });
 });

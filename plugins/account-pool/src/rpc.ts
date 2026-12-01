@@ -32,12 +32,6 @@ import {
   type AdvisorConfigSetInput,
 } from "./advisor-config.js";
 import {
-  warmingConfigViewSchema,
-  type WarmingConfigController,
-  type WarmingConfigSetInput,
-} from "./warming-config.js";
-import { warmingStatusSchema, type WarmingStatus } from "./warming.js";
-import {
   threadCacheStateInputSchema,
   threadCacheStateSchema,
   type ThreadCacheState,
@@ -130,24 +124,9 @@ export const accountPoolRpcContract = defineRpcContract({
     input: z.null(),
     output: advisorConfigViewSchema,
   },
-  // The two settings updates are typed here but validated in their handlers (mergeAdvisorConfig,
-  // mergeWarmingConfig), so an RPC caller gets the same plain-text error as Settings and the CLI
-  // rather than the host's generic "rpc input validation failed".
   "advisor.set": {
     input: validatedByHandler<AdvisorConfigSetInput>(),
     output: advisorConfigViewSchema,
-  },
-  "warming.get": {
-    input: z.null(),
-    output: warmingConfigViewSchema,
-  },
-  "warming.set": {
-    input: validatedByHandler<WarmingConfigSetInput>(),
-    output: warmingConfigViewSchema,
-  },
-  "warming.status": {
-    input: z.null(),
-    output: warmingStatusSchema,
   },
   // Initiatives asks this before it gives more work to an idle worker (T142).
   "threads.cacheState": {
@@ -207,11 +186,7 @@ export function createRpcHandlers(
   codexLogin: CodexDeviceLogin,
   config: AccountPoolConfigController,
   advisor: AdvisorConfigController,
-  warming: {
-    config: WarmingConfigController;
-    status: () => WarmingStatus;
-    threadCache: (threadIds: string[]) => Promise<ThreadCacheState>;
-  },
+  threadCache: (threadIds: string[]) => Promise<ThreadCacheState>,
   usage: {
     stats: (input: UsageStatsInput) => UsageStats;
     quota: (input: UsageQuotaInput) => UsageQuota;
@@ -254,10 +229,7 @@ export function createRpcHandlers(
     "config.set": (input) => config.set(input),
     "advisor.get": () => advisor.get(),
     "advisor.set": (input) => advisor.set(input),
-    "warming.get": () => warming.config.get(),
-    "warming.set": (input) => warming.config.set(input),
-    "warming.status": () => warming.status(),
-    "threads.cacheState": ({ threadIds }) => warming.threadCache(threadIds),
+    "threads.cacheState": ({ threadIds }) => threadCache(threadIds),
     "usage.stats": (input) => usage.stats(input),
     "usage.quota": (input) => usage.quota(input),
     "login.start": () => login.start(),

@@ -1,3 +1,4 @@
+import { QuotaStore } from "./store.js";
 import fs from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
@@ -1588,6 +1589,83 @@ describe("Account Pool plugin", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ data: [] });
     expect(urls).toContain("https://upstream.example/v1/models");
+  });
+
+  it("lists models during a Claude quota hold and keeps inference held afterwards", async () => {
+    const paths: string[] = [];
+    const fixture = await createOAuthRequestFixture("claude", async (input) => {
+      const path = new URL(String(input)).pathname;
+      paths.push(path);
+      return path === "/v1/models"
+        ? Response.json({ data: [{ id: "claude-test" }] })
+        : new Response(null, { status: 429, headers: claudeFiveHourRejection(Math.ceil(Date.now() / 1000) + 3600) });
+    }, Date.now);
+    const headers = authHeaders(fixture.key);
+    const infer = () => fixture.host.harness.behavior.fetchHttp("POST", "/v1/messages", {
+      headers, body: JSON.stringify({ model: "claude-test", messages: [] }),
+    });
+    const models = () => fixture.host.harness.behavior.fetchHttp("GET", "/claude/v1/models", { headers });
+    expect((await infer()).status).toBe(429);
+    expect(await (await models()).json()).toEqual({ data: [{ id: "claude-test" }] });
+    expect((await infer()).status).toBe(429);
+    await fixture.host.harness.behavior.callRpc("account.disable", { id: fixture.account.id });
+    expect((await models()).ok).toBe(false);
+    expect(paths).toEqual(["/v1/messages", "/v1/models"]);
+  });
+
+  it.each([
+    { status: 429, detail: "slow down", catalogAllowed: true },
+    { status: 401, detail: "Your API key has been revoked.", catalogAllowed: false },
+  ])("handles model discovery after an API key gets HTTP $status", async ({ status, detail, catalogAllowed }) => {
+    const paths: string[] = [];
+    const fixture = await createFixture({
+      upstreamUrl: "https://upstream.example",
+      options: { fetch: async (url) => {
+        const path = new URL(String(url)).pathname;
+        paths.push(path);
+        return path === "/v1/models" ? Response.json({ data: [] }) :
+          new Response(detail, { status, headers: { "retry-after": "120" } });
+      } },
+    });
+    const headers = authHeaders(fixture.key);
+    await fixture.host.harness.behavior.fetchHttp("POST", "/v1/messages", {
+      headers, body: JSON.stringify({ model: "claude-test", messages: [] }),
+    });
+    const catalog = await fixture.host.harness.behavior.fetchHttp("GET", "/claude/v1/models", { headers });
+    await catalog.text();
+    expect(catalog.ok).toBe(catalogAllowed);
+    expect(paths).toEqual(catalogAllowed ? ["/v1/messages", "/v1/models"] : ["/v1/messages"]);
+  });
+
+  it.each(["claude", "codex"] as const)("exposes pooled %s usage through BB's subscription RPCs", async (provider) => {
+    const fixture = await createOAuthRequestFixture(provider, async () => Response.json({}), Date.now);
+    const { callRpc } = fixture.host.harness.behavior;
+    const id = fixture.account.id;
+    await addApiAccount(fixture, "sk-test");
+    const accountKey = provider === "claude"
+      ? "anthropic:account:11111111-1111-4111-8111-111111111111"
+      : "openai:chatgpt:chatgpt-account";
+    expect(await callRpc("provider-usage.v1.listResources", {})).toEqual({
+      label: "Account Pooler",
+      resources: [{ id, accountKey, providerId: provider === "claude" ? "claude-code" : "codex",
+        label: fixture.account.email, scope: { kind: "shared" } }],
+    });
+    const at = Date.now();
+    const db = fixture.host.bb.storage.database();
+    const quotas = new QuotaStore(db);
+    quotas.put({ ...quotas.get(id), observedAt: at, sevenDayUtilization: 0.61,
+      limitWindows: provider === "codex" ? [{
+        slot: "primary", windowMinutes: 300, utilization: 0.45, resetAt: null, status: null,
+        source: "header", observedAt: at,
+      }] : [],
+    });
+    expect(await callRpc("provider-usage.v1.getResource", { resourceId: id, refresh: false })).toMatchObject({
+      accountKey, observedAt: at, usage: { status: "ok", windows: [
+        provider === "claude" ? { kind: "weekly", usedPercent: 61 } : { kind: "five-hour", usedPercent: 45 },
+      ] },
+    });
+    await expect(callRpc("provider-usage.v1.getResource", { resourceId: "gone", refresh: true }))
+      .rejects.toThrow("Usage resource no longer exists");
   });
 
   it("resolves distinct secret machine tokens and honors per-thread bypass", async () => {

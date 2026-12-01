@@ -1,14 +1,6 @@
 import { z } from "zod";
 import { abortable, linkSignals } from "./signals.js";
-import type { WarmingConfig } from "./warming-config.js";
-import type { WarmingRole } from "./warming-economics.js";
 
-// What the warmer knows about a thread's Initiative role. It comes only from the Initiatives
-// plugin's public token-auth read: context contract v1.1, thread route (plugins/initiatives/README.md,
-// "Read-only context for other plugins"); anything else is "unknown" and warms nothing. "none"
-// means Initiatives has no record of the thread: a standalone thread, a foreign or unknown id, or a
-// worker whose spawn is not linked yet. The warmer reads it only for a thread BB already linked to
-// a Claude session, so it treats it as standalone, and re-reads it at every refresh.
 export type ThreadContext =
   | { kind: "none" }
   | {
@@ -102,7 +94,6 @@ const MAX_CONTEXT_BYTES = 64 * 1024;
 const MAX_CACHED_CONTEXTS = 256;
 
 export interface ThreadContextReader {
-  // fresh bypasses the cache; the warmer reads fresh immediately before every keep-alive.
   read(
     threadId: string,
     signal: AbortSignal,
@@ -264,109 +255,4 @@ async function readText(response: Response, limit: number): Promise<string> {
   } finally {
     await reader.cancel().catch(() => undefined);
   }
-}
-
-// D440: warm the thread as if it will resume until `until`, while a review of its work runs.
-export interface ReviewHold {
-  until: number;
-  why: string;
-}
-
-// An idle work worker that has reported, with no next assignment, gets no refresh after `until`
-// (reportedAt + reportedGraceMinutes), whatever holds it.
-export interface ReportedGrace {
-  reportedAt: number;
-  until: number;
-  why: string;
-}
-
-type Refusal = { ok: false; reason: string; kind: "skip" | "end" };
-
-export type WarmingClass =
-  | {
-      ok: true;
-      role: WarmingRole;
-      label: string;
-      reviewHold: ReviewHold | null;
-      reportedGrace: ReportedGrace | null;
-    }
-  | Refusal;
-
-// The thread's warming role, from Initiatives context. The assignment's phase does not matter: a
-// worker's next brief arrives as a message in the same conversation, so a pending or undelivered
-// assignment keeps the prefix in use, and whether a wait is worth warming is decided from what the
-// thread waits on (warming-economics). The thread is linked to BB already, so a thread Initiatives
-// has no record of is a standalone BB thread. Ends warming:
-// - unknown context (a failed or unexpected read): it cannot be verified;
-// - an archived Initiative, or a paused one while pauseStopsWarming is on;
-// - a stopped, retired or former member: its conversation is done;
-// - a role that is not enabled in the settings.
-// A review of the thread's latest report running holds it warm for reviewHoldMinutes from the
-// review's start (warming-economics decides whether that pays). A work worker whose latest
-// assignment is reported and that has no next one gets reportedGraceMinutes of idle warming from
-// the report, hold or not; an Initiatives that does not send reportedAt gives no grace limit. The
-// warmer lifts the grace when BB started a turn after the report (CacheWarmer.graceOf).
-export function warmingRole(
-  context: ThreadContext,
-  config: WarmingConfig,
-): WarmingClass {
-  if (context.kind === "unknown")
-    return { ok: false, reason: `skipped: ${context.reason}`, kind: "skip" };
-  const classified = classify(context, config);
-  if (!classified.ok) return classified;
-  if (!config.roles.includes(classified.role))
-    return {
-      ok: false,
-      reason: `role ${classified.role} is not enabled for warming (${classified.label})`,
-      kind: "end",
-    };
-  const reviewHold =
-    context.kind === "member" && context.review !== null && config.reviewHoldMinutes > 0
-      ? {
-          until: context.review.since + config.reviewHoldMinutes * 60_000,
-          why: `review of ${context.worker ?? "the thread"} by ${context.review.worker} running (${context.review.ref})`,
-        }
-      : null;
-  const reportedAt = context.kind === "member" ? context.reportedAt : null;
-  const reportedGrace =
-    context.kind === "member" &&
-    classified.role === "worker" &&
-    context.next === null &&
-    reportedAt !== null
-      ? {
-          reportedAt,
-          until: reportedAt + config.reportedGraceMinutes * 60_000,
-          why: `${context.worker ?? "the worker"} reported ${context.assignment?.ref ?? "its work"}`,
-        }
-      : null;
-  return { ...classified, reviewHold, reportedGrace };
-}
-
-function classify(
-  context: Exclude<ThreadContext, { kind: "unknown" }>,
-  config: WarmingConfig,
-): { ok: true; role: WarmingRole; label: string } | Refusal {
-  if (context.kind === "none")
-    return { ok: true, role: "standalone", label: "no Initiative" };
-  if (context.archived)
-    return { ok: false, reason: "archived Initiative", kind: "end" };
-  if (context.paused && config.pauseStopsWarming)
-    return { ok: false, reason: "paused Initiative", kind: "end" };
-  if (context.memberKind === "adhoc" || context.role === "adhoc")
-    return { ok: true, role: "standalone", label: "adhoc Initiative thread" };
-  const role: WarmingRole =
-    context.memberKind === "coordinator"
-      ? "coordinator"
-      : context.role === "review"
-        ? "reviewer"
-        : "worker";
-  if (context.state !== "active")
-    return { ok: false, reason: `${role} ${context.state}`, kind: "end" };
-  if (role === "coordinator") return { ok: true, role, label: "coordinator" };
-  const assignment = context.next ?? context.assignment;
-  return {
-    ok: true,
-    role,
-    label: assignment === null ? `${role} between assignments` : `${role}, ${assignment.ref} ${assignment.phase}`,
-  };
 }

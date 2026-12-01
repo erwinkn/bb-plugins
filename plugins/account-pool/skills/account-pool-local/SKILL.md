@@ -41,12 +41,9 @@ the user asks. The Pooler itself spends one when no Claude account can serve for
 Fable reset only with the Fable weekly limit at least 40% used). See
 [references/accounts-and-routing.md](references/accounts-and-routing.md#usage-resets).
 
-Advisor routes and cache warming are opt-in and off by default. Inspect them with
-`bb pool-local advisor`, `bb pool-local warming` and `bb pool-local warming status`;
-change them only when the task asks for it. Warming never changes `claudeMainCacheTtl`,
-accounts or routing, and its status reports requests and tokens, not costs.
+Advisor routes are opt-in. Inspect them with `bb pool-local advisor`.
 
-To judge whether warming pays for itself, read `bb pool-local usage report [--since 7d] [--json]`:
+Read `bb pool-local usage report [--since 7d] [--json]`:
 requests, cache hit ratio, cold starts, refresh cost, rewrites avoided and quota burn per account,
 by day and by settings period. It is read-only; `bb pool-local usage retention <days>` changes
 how long the ledger keeps rows. `bb pool-local usage relink` links old rows that name no thread to

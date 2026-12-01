@@ -590,6 +590,7 @@ const quotaRowSchema = z
 // columns are no longer read, and a write clears them: the Pooler no longer tracks Claude's 5h
 // window.
 const bucketExhaustionSchema = z.object({
+  pacingHold: z.literal(true).optional(),
   rejectedUntil: z.number().int().nullable().default(null),
   rejectedAt: z.number().int().nullable().default(null),
   rejectedLimit: z.string().nullable().default(null),
@@ -674,9 +675,10 @@ export class QuotaStore {
         value.sevenDayStatus,
         value.representativeClaim,
         JSON.stringify(
-          value.rejectedUntil === null
+          value.rejectedUntil === null && !value.pacingHold
             ? {}
             : {
+                pacingHold: value.pacingHold,
                 rejectedUntil: value.rejectedUntil,
                 rejectedAt: value.rejectedAt,
                 rejectedLimit: value.rejectedLimit,
