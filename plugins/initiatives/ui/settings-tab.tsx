@@ -1,210 +1,221 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { experimental_ProviderModelPicker as Picker } from "@get-bb/plugin-sdk/app";
-import {
-  DEFAULT_PROFILES,
-  parseProfiles,
-  PROFILE_KEYS,
-  PROFILE_ROLE_LABELS,
-  type Profile,
-  type ProfileKey,
-} from "../shared/types";
+import { DEFAULT_PROFILES, parseProfiles, PROFILE_KEYS, PROFILE_ROLE_LABELS, type Profile, type ProfileKey } from "../shared/types";
 import { PROJECT_COLORS, PROJECT_ICONS, type FullOverview } from "../shared/contract";
 import { queries, queryKeys, useApi, useCommand } from "./queries";
 import type { DialogKind } from "./dialogs";
-function Profiles({
-  values,
-  defaults,
-  onSave,
-}: {
-  values: Partial<Record<ProfileKey, Profile>>;
-  defaults: Record<ProfileKey, Profile>;
-  onSave: (v: Partial<Record<ProfileKey, Profile>>) => void;
+import { Btn, cx, Field, hueStep, Icon, InitiativeBadge, InlineError, INPUT_CLASS, Pill, Skeleton } from "./kit";
+
+function SettingsCard({ title, description, danger, children }: {
+  title: string; description?: string; danger?: boolean; children: ReactNode;
+}) {
+  return (
+    <section className={cx("grid gap-4 rounded-xl border bg-card p-4 sm:p-5", danger ? "ini-danger-card" : "border-border")}>
+      <div className="grid gap-0.5">
+        <h3 className={cx("text-sm font-semibold", danger ? "text-[var(--destructive-text,var(--destructive))]" : "text-foreground")}>{title}</h3>
+        {description && <p className="text-xs leading-relaxed text-muted-foreground">{description}</p>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function ProfilesCard({ title, description, values, defaults, defaultLabel = "Inherited", onSave }: {
+  title: string; description: string; values: Partial<Record<ProfileKey, Profile>>;
+  defaults: Record<ProfileKey, Profile>; defaultLabel?: string; onSave: (v: Partial<Record<ProfileKey, Profile>>) => void;
 }) {
   const [editing, setEditing] = useState<ProfileKey>();
   return (
-    <fieldset className="profiles">
-      <legend>Execution profiles</legend>
-      {PROFILE_KEYS.map((k) => {
-        const profile = values[k] ?? defaults[k];
-        return (
-          <section key={k}>
-            <button
-              type="button"
-              className="profile-label"
-              aria-expanded={editing === k}
-              onClick={() => setEditing(editing === k ? undefined : k)}
-            >
-              <strong>{PROFILE_ROLE_LABELS[k]}</strong>
-              <small>
-                {profile.model} · {profile.reasoningLevel}
-                {profile.serviceTier ? " · " + profile.serviceTier : ""}
-              </small>
-              <span>{values[k] ? "Custom" : "Inherited"}</span>
-            </button>
-            {editing === k && (
-              <div className="profile-editor">
-                <Picker
-                  value={values[k] ?? defaults[k]}
-                  onChange={(v) =>
-                    onSave({
-                      ...values,
-                      [k]: {
-                        providerId: v.providerId,
-                        model: v.model,
-                        reasoningLevel: v.reasoningLevel,
-                        ...(v.serviceTier && { serviceTier: v.serviceTier }),
-                      },
-                    })
-                  }
-                />
-                {values[k] ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = { ...values };
-                      delete next[k];
-                      onSave(next);
-                    }}
-                  >
-                    Reset
-                  </button>
-                ) : null}
-              </div>
-            )}
-          </section>
-        );
-      })}
-    </fieldset>
+    <SettingsCard title={title} description={description}>
+      <div className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border">
+        {PROFILE_KEYS.map((k) => {
+          const profile = values[k] ?? defaults[k], isCustom = Boolean(values[k]), isOpen = editing === k;
+          return (
+            <div key={k} className={cx(isOpen && "bg-muted/20")}>
+              <button type="button" aria-expanded={isOpen} onClick={() => setEditing(isOpen ? undefined : k)}
+                className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-accent/50 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <span className="min-w-[8rem] text-[13px] font-medium text-foreground">{PROFILE_ROLE_LABELS[k]}</span>
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-md bg-muted/65 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                    {profile.model} · {profile.reasoningLevel}{profile.serviceTier ? ` · ${profile.serviceTier}` : ""}
+                  </span>
+                  <Pill tone={isCustom ? "info" : "neutral"}>{isCustom ? "Custom" : defaultLabel}</Pill>
+                  <Icon name="ChevronDown" className={cx("size-3.5 text-muted-foreground transition-transform", isOpen && "rotate-180")} />
+                </span>
+              </button>
+              {isOpen && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 bg-background/60 px-3 py-3">
+                  <Picker value={profile} onChange={(v) => onSave({
+                    ...values,
+                    [k]: { providerId: v.providerId, model: v.model, reasoningLevel: v.reasoningLevel, ...(v.serviceTier && { serviceTier: v.serviceTier }) },
+                  })} />
+                  {isCustom && (
+                    <Btn variant="ghost" size="xs" onClick={() => { const next = { ...values }; delete next[k]; onSave(next); }}>
+                      <Icon name="RotateCcw" className="size-3" /><span>Reset</span>
+                    </Btn>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </SettingsCard>
   );
 }
+
+const SWATCH =
+  "flex size-7 cursor-pointer items-center justify-center rounded-lg border border-transparent transition-colors hover:bg-accent outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 aria-pressed:border-foreground/35 aria-pressed:bg-accent";
+
 export function SettingsTab({ data, dialog }: { data: FullOverview; dialog: (k: DialogKind) => void }) {
-  const p = data.project,
-    write = useCommand(p.id),
-    api = useApi(),
-    defaults = useQuery(queries.defaults(api)),
-    inventory = useQuery(queries.inventory(api));
+  const p = data.project, write = useCommand(p.id), api = useApi();
+  const defaults = useQuery(queries.defaults(api)), inventory = useQuery(queries.inventory(api));
+  const memberOptions = [
+    ...(inventory.data ?? []),
+    ...p.memberProjectIds.filter((id) => !inventory.data?.some((m) => m.id === id)).map((id) => ({ id, name: id })),
+  ];
+
   return (
-    <div className="initiative-settings">
-      <form
-        key={p.name + p.objective + p.memberProjectIds.join()}
-        onSubmit={(e) => {
+    <div className="grid gap-5">
+      <SettingsCard title="General" description="Identity, objective, appearance, and member repositories for this Initiative.">
+        <form key={p.name + p.objective + p.memberProjectIds.join()} className="grid gap-4" onSubmit={(e) => {
           e.preventDefault();
           const f = new FormData(e.currentTarget);
-          write.mutate({
-            action: "edit",
-            name: f.get("name"),
-            objective: f.get("objective"),
-            memberProjectIds: f.getAll("members"),
-          });
-        }}
-      >
-        <label>
-          Name
-          <input required name="name" defaultValue={p.name} />
-        </label>
-        <label>
-          Objective
-          <textarea required name="objective" defaultValue={p.objective} />
-        </label>
-        <fieldset>
-          <legend>Member projects</legend>
-          {!inventory.data?.length && <small>Loading project names…</small>}
-          {[
-            ...(inventory.data ?? []),
-            ...p.memberProjectIds
-              .filter((id) => !inventory.data?.some((m) => m.id === id))
-              .map((id) => ({ id, name: id })),
-          ].map((m) => (
-            <label key={m.id}>
-              <input
-                type="checkbox"
-                name="members"
-                value={m.id}
-                defaultChecked={p.memberProjectIds.includes(m.id)}
-              />
-              {m.name}
-            </label>
-          ))}
-        </fieldset>
-        <button>Save details</button>
-      </form>
-      <fieldset>
-        <legend>Appearance</legend>
-        {(["icon", "color"] as const).map((field) => (
-          <label key={field}>
-            {field}
-            <select
-              value={p.appearance[field] ?? ""}
-              onChange={(e) => write.mutate({ action: "appearance", [field]: e.target.value || null })}
-            >
-              <option value="">Default</option>
-              {(field === "icon" ? PROJECT_ICONS : PROJECT_COLORS).map((v) => (
-                <option key={v}>{v}</option>
+          write.mutate({ action: "edit", name: f.get("name"), objective: f.get("objective"), memberProjectIds: f.getAll("members") });
+        }}>
+          <Field label="Name"><input required name="name" defaultValue={p.name} className={INPUT_CLASS} /></Field>
+          <Field label="Objective" hint="Shared with the coordinator and every delegated worker.">
+            <textarea required name="objective" rows={3} defaultValue={p.objective} className={cx(INPUT_CLASS, "min-h-[5rem] resize-y")} />
+          </Field>
+          <div className="grid gap-2">
+            <span className="text-[13px] font-medium text-foreground">Member repositories</span>
+            {!inventory.data?.length && !memberOptions.length && <span className="text-xs text-muted-foreground">Loading repositories…</span>}
+            <div className="flex flex-wrap gap-2">
+              {memberOptions.map((m) => (
+                <label key={m.id} className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground transition-colors hover:bg-accent/50">
+                  <input type="checkbox" name="members" value={m.id} defaultChecked={p.memberProjectIds.includes(m.id)} className="accent-[var(--primary)]" />
+                  <span>{m.name}</span>
+                </label>
               ))}
-            </select>
-          </label>
-        ))}
-      </fieldset>
-      <Profiles
-        values={p.profiles}
-        defaults={{ ...DEFAULT_PROFILES, ...parseProfiles(JSON.parse(defaults.data?.executionProfiles ?? "{}")) }}
-        onSave={(profiles) => write.mutate({ action: "edit", profiles })}
-      />
-      <fieldset>
-        <legend>Initiative controls</legend>
-        <div className="control-actions">
-          <button onClick={() => write.mutate({ action: p.paused ? "resume" : "pause" })}>
-            {p.paused ? "Resume" : "Pause"}
-          </button>
-          <button onClick={() => dialog("replace")}>Replace Coordinator</button>
-          <button onClick={() => dialog("stop")}>Stop all work</button>
-          <button onClick={() => dialog("archive")}>Archive Initiative</button>
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <Btn type="submit" variant="primary" size="md" disabled={write.isPending}>{write.isPending ? "Saving…" : "Save details"}</Btn>
+          </div>
+        </form>
+
+        <div className="grid gap-3 border-t border-border/70 pt-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <InitiativeBadge name={p.name} appearance={p.appearance} size="md" />
+              <div>
+                <p className="text-[13px] font-medium text-foreground">Appearance</p>
+                <p className="text-xs text-muted-foreground">Matches the badge shown in the Threads sidebar.</p>
+              </div>
+            </div>
+            {(p.appearance.color || p.appearance.icon) && (
+              <Btn variant="ghost" size="xs" disabled={write.isPending} onClick={() => write.mutate({ action: "appearance", color: null, icon: null })}>Reset badge</Btn>
+            )}
+          </div>
+          <div className="grid gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">Accent color</span>
+            <div role="group" aria-label="Accent color" className="flex flex-wrap items-center gap-1">
+              <button type="button" aria-label="Automatic color" title="Automatic (from name)" aria-pressed={p.appearance.color === null}
+                disabled={write.isPending} onClick={() => write.mutate({ action: "appearance", color: null })} className={SWATCH}>
+                <span aria-hidden="true" data-project-hue={hueStep(p.name, null)} className="size-4 rounded-full border-2 border-current" />
+              </button>
+              {PROJECT_COLORS.map((c) => (
+                <button key={c} type="button" aria-label={c} title={c} aria-pressed={p.appearance.color === c}
+                  disabled={write.isPending} onClick={() => write.mutate({ action: "appearance", color: c })} className={SWATCH}>
+                  <span aria-hidden="true" data-project-hue={hueStep(p.name, c)} className="size-4 rounded-full bg-current" />
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">Icon</span>
+            <div role="group" aria-label="Icon" className="flex flex-wrap gap-1">
+              {PROJECT_ICONS.map((icon) => (
+                <button key={icon} type="button" aria-label={icon} title={icon} aria-pressed={(p.appearance.icon ?? "Target") === icon}
+                  disabled={write.isPending} onClick={() => write.mutate({ action: "appearance", icon: icon === "Target" ? null : icon })} className={SWATCH}>
+                  <Icon name={icon} fallback="Target" className="size-4 text-foreground" />
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
-      </fieldset>
-      {write.error?.message}
+      </SettingsCard>
+
+      <ProfilesCard title="Execution profiles"
+        description="Override the model and reasoning level for any role in this Initiative. Unset roles inherit global defaults."
+        values={p.profiles} defaults={{ ...DEFAULT_PROFILES, ...parseProfiles(JSON.parse(defaults.data?.executionProfiles ?? "{}")) }}
+        onSave={(profiles) => write.mutate({ action: "edit", profiles })} />
+
+      <SettingsCard danger title="Danger zone" description="Lifecycle controls for pausing, handing over, stopping active workers, or archiving this Initiative.">
+        <div className="divide-y divide-border/70">
+          {[
+            { title: p.paused ? "Resume Initiative" : "Pause Initiative", desc: p.paused ? "Resume automatic wakeups and PR watch polling." : "Pause automatic coordinator wakeups while keeping state intact.", btn: p.paused ? "Resume" : "Pause", variant: "secondary" as const, onClick: () => write.mutate({ action: p.paused ? "resume" : "pause" }), disabled: write.isPending },
+            { title: "Replace Coordinator", desc: `Start a fresh coordinator thread (G${p.generation + 1}) with an optional handover note.`, btn: "Replace Coordinator", variant: "secondary" as const, onClick: () => dialog("replace") },
+            { title: "Stop all work", desc: `Interrupt all ${data.workers.current.length} current workers immediately.`, btn: "Stop all work", variant: "dangerGhost" as const, onClick: () => dialog("stop") },
+            { title: "Archive Initiative", desc: "Hide from active lists and stop watches. Existing BB threads remain accessible.", btn: "Archive Initiative", variant: "danger" as const, onClick: () => dialog("archive") },
+          ].map((row) => (
+            <div key={row.title} className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+              <div>
+                <p className="text-[13px] font-medium text-foreground">{row.title}</p>
+                <p className="text-xs text-muted-foreground">{row.desc}</p>
+              </div>
+              <Btn variant={row.variant} size="sm" disabled={row.disabled} onClick={row.onClick}>{row.btn}</Btn>
+            </div>
+          ))}
+        </div>
+      </SettingsCard>
+      <InlineError error={write.error} />
     </div>
   );
 }
+
 export function GlobalSettings() {
-  const api = useApi(),
-    c = useQueryClient(),
-    defaults = useQuery(queries.defaults(api));
+  const api = useApi(), c = useQueryClient(), defaults = useQuery(queries.defaults(api));
   const save = useMutation({
-    mutationFn: (
-      patch: Partial<Record<"coordinatorInstructions" | "workerInstructions" | "executionProfiles", string | null>>,
-    ) => api.call("saveDefaults", patch),
+    mutationFn: (patch: Partial<Record<"coordinatorInstructions" | "workerInstructions" | "executionProfiles", string | null>>) => api.call("saveDefaults", patch),
     onSuccess: (data) => c.setQueryData(queryKeys.defaults, data),
   });
-  if (!defaults.data) return <p>{defaults.error?.message ?? "Loading defaults…"}</p>;
+  if (!defaults.data) {
+    return (
+      <div className="initiatives grid gap-4">
+        <InlineError error={defaults.error} />
+        {!defaults.error && <><Skeleton className="h-44 rounded-xl" /><Skeleton className="h-36 rounded-xl" /></>}
+      </div>
+    );
+  }
   return (
-    <div className="initiatives initiative-settings">
-      {(["coordinatorInstructions", "workerInstructions"] as const).map((k) => (
-        <form
-          key={k + defaults.data![k]}
-          onSubmit={(e) => {
+    <div className="initiatives grid max-w-3xl gap-5">
+      <ProfilesCard title="Global execution profile defaults"
+        description="Default provider, model, and reasoning level used by every Initiative unless overridden."
+        values={parseProfiles(JSON.parse(defaults.data.executionProfiles))} defaults={DEFAULT_PROFILES} defaultLabel="Default"
+        onSave={(profiles) => save.mutate({ executionProfiles: JSON.stringify(profiles) })} />
+      {([
+        { key: "coordinatorInstructions", title: "Global coordinator instructions", description: "Appended to every Initiative coordinator's system context across all repositories." },
+        { key: "workerInstructions", title: "Global worker instructions", description: "Appended to every delegated worker's system context." },
+      ] as const).map((item) => (
+        <SettingsCard key={item.key} title={item.title} description={item.description}>
+          <form key={item.key + defaults.data![item.key]} className="grid gap-3" onSubmit={(e) => {
             e.preventDefault();
-            save.mutate({ [k]: new FormData(e.currentTarget).get("text") as string });
-          }}
-        >
-          <label>
-            {k === "workerInstructions" ? "Worker instructions" : "Coordinator instructions"}
-            <textarea name="text" defaultValue={defaults.data![k]} required />
-          </label>
-          <div className="control-actions">
-            <button>Save instructions</button>
-            <button type="button" onClick={() => save.mutate({ [k]: null })}>
-              Reset
-            </button>
-          </div>
-        </form>
+            save.mutate({ [item.key]: new FormData(e.currentTarget).get("text") as string });
+          }}>
+            <textarea name="text" aria-label={item.title} rows={6} defaultValue={defaults.data![item.key]} required
+              className={cx(INPUT_CLASS, "min-h-[8rem] resize-y font-mono text-xs leading-relaxed")} />
+            <div className="flex items-center justify-between gap-2">
+              <Btn variant="ghost" size="sm" disabled={save.isPending} onClick={() => save.mutate({ [item.key]: null })}>
+                <Icon name="RotateCcw" className="size-3.5" /><span>Reset to default</span>
+              </Btn>
+              <Btn type="submit" variant="primary" size="sm" disabled={save.isPending}>{save.isPending ? "Saving…" : "Save instructions"}</Btn>
+            </div>
+          </form>
+        </SettingsCard>
       ))}
-      <Profiles
-        values={parseProfiles(JSON.parse(defaults.data.executionProfiles))}
-        defaults={DEFAULT_PROFILES}
-        onSave={(profiles) => save.mutate({ executionProfiles: JSON.stringify(profiles) })}
-      />
-      {save.error?.message}
+      <InlineError error={save.error} />
     </div>
   );
 }

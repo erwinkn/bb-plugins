@@ -145,6 +145,7 @@ export class Reads {
               .get(p.id, p.id) as number,
           opinions,
           needsYou: opinions,
+          generation: p.coordinator_generation,
           revisit: this.count(
             "select count(*) from knowledge where project_id=? and kind='decision' and status='active' and decision_owner='agent' and decision_review='pending'",
             p.id,
@@ -225,9 +226,24 @@ export class Reads {
           "select num,title,body from knowledge where project_id=? and " + questions + " order by num desc",
         )
         .all(id) as FullOverview["questions"],
-      tasks: this.store
-        .statement("select num,title,summary,status from tasks where project_id=? order by num desc")
-        .all(id) as FullOverview["tasks"],
+      answeredQuestions: this.store
+        .statement(
+          "select num,title,body from knowledge where project_id=? and kind='decision' and status='answered' order by updated_at desc limit 10",
+        )
+        .all(id) as FullOverview["questions"],
+      tasks: (() => {
+        const owners = new Map<number, string>();
+        for (const a of this.store
+          .statement("select worker_num,task_nums from assignments where project_id=? order by num desc")
+          .all(id) as { worker_num: number; task_nums: string }[]) {
+          for (const t of JSON.parse(a.task_nums) as number[]) if (!owners.has(t)) owners.set(t, "W" + a.worker_num);
+        }
+        return (
+          this.store
+            .statement("select num,title,summary,status from tasks where project_id=? order by num desc")
+            .all(id) as FullOverview["tasks"]
+        ).map((t) => ({ ...t, worker: owners.get(t.num) ?? null }));
+      })(),
       updates: this.store
         .statement("select num,summary,body from updates where project_id=? order by num desc limit 20")
         .all(id) as FullOverview["updates"],

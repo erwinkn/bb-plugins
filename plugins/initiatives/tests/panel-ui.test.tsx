@@ -103,3 +103,28 @@ test("visible panel reads twice in 61 seconds and coalesces a burst of signals",
     slot.unmount();
   }
 });
+test("homepage filters initiatives and shows attention strip", async () => {
+  const rpc = {
+    tree: vi.fn(async () => ({
+      version: 1,
+      projects: [
+        { id: "a", name: "Alpha", objective: "Ship API", paused: false, coordinatorThreadId: "c1", memberProjectIds: ["r1"], inFlight: 2, remaining: 3, opinions: 1, needsYou: 1, generation: 2, revisit: 0, appearance: { icon: "Zap", color: "blue" }, nodes: [], retired: 0 },
+        { id: "b", name: "Beta", objective: "Retire batch", paused: true, coordinatorThreadId: "c2", memberProjectIds: ["r1"], inFlight: 0, remaining: 1, opinions: 0, needsYou: 0, generation: 1, revisit: 0, appearance: { icon: null, color: null }, nodes: [], retired: 0 },
+      ],
+    })),
+    inventory: vi.fn(async () => [{ id: "r1", name: "acme/api" }]),
+  };
+  const slot = renderSlot(app.navPanels[0], { subPath: "" }, { rpc });
+  try {
+    await slot.findByText("Needs your input:");
+    expect(slot.getByText("Beta")).toBeTruthy();
+    fireEvent.click(slot.getByRole("radio", { name: /Paused/ }));
+    expect(slot.queryByText("Ship API")).toBeNull();
+    expect(slot.getByText("Retire batch")).toBeTruthy();
+    fireEvent.click(slot.getByRole("radio", { name: /All/ }));
+    fireEvent.change(slot.getByLabelText("Search initiatives"), { target: { value: "Alpha" } });
+    expect(slot.queryByText("Retire batch")).toBeNull();
+  } finally {
+    slot.unmount();
+  }
+});

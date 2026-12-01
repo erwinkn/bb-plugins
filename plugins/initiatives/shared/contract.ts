@@ -59,6 +59,7 @@ export const projectSummarySchema = z.object({
    * existed omit it, and `opinions` stands in.
    */
   needsYou: z.number().optional(),
+  generation: z.number().optional(),
   appearance: appearanceSchema.optional(),
 });
 export type ProjectSummary = z.infer<typeof projectSummarySchema>;
@@ -123,7 +124,8 @@ export interface FullOverview extends Summary {
     }[];
   };
   questions: { num: number; title: string; body: string }[];
-  tasks: { num: number; title: string; summary: string; status: string }[];
+  answeredQuestions?: { num: number; title: string; body: string }[];
+  tasks: { num: number; title: string; summary: string; status: string; worker?: string | null }[];
   updates: { num: number; summary: string; body: string }[];
 }
 const driveInput = projectInput.extend({ path });
