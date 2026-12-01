@@ -11,6 +11,7 @@ export * from "./schemas";
 const id = z.object({ id: z.string().min(1) }).strict();
 
 export const rpcContract = defineRpcContract({
+  applyTools: { input: z.null(), output: z.object({ ok: z.literal(true) }) },
   list: { input: z.null(), output: listResultSchema },
   add: { input: serverInputSchema, output: z.object({ id: z.string() }) },
   update: { input: serverInputSchema.extend({ id: z.string().min(1) }).strict(), output: z.object({ ok: z.literal(true) }) },

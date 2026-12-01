@@ -442,14 +442,24 @@ export function SettingsSection() {
   const servers = useQuery(serversQuery(api));
   const [adding, setAdding] = useState(false);
   const list = servers.data?.servers ?? [];
+  const client = useQueryClient();
+  const apply = useMutation({
+    mutationFn: () => api.call("applyTools", null),
+    onSettled: () => refresh(client, queryKeys.servers),
+  });
 
   return (
     <div className="grid gap-4">
       <p className="text-sm text-muted-foreground">
-        Each server's tools reach every agent under their own names, descriptions and schemas, with the server's
-        instructions. A running thread picks up changes in its next session.
+        Connect a Streamable HTTP or legacy SSE endpoint to make its tools available to agents in their next session.
       </p>
-      {servers.data?.reloadPending ? (
+      {servers.data?.reloadDeferred ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span>The discovered tools differ from those registered with BB.</span>
+          <Button size="sm" variant="outline" onClick={() => apply.mutate()} disabled={apply.isPending}>Apply tool changes</Button>
+          {apply.error && <span role="alert">{message(apply.error)}</span>}
+        </div>
+      ) : servers.data?.reloadPending ? (
         <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">Applying tool changes…</p>
       ) : null}
       {servers.error && !servers.data ? (

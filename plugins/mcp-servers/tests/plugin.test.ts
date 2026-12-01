@@ -5,7 +5,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { createPlugin } from "../server";
 import { MAX_TOOL_INSTRUCTIONS } from "../src/surface";
@@ -28,10 +28,10 @@ const recursive: FixtureTool = {
 };
 const plain: FixtureTool = { name: "ping", description: "Ping.", inputSchema: { type: "object", properties: {} } };
 
-function seed(dataDir: string, servers: ServerConfig[]) {
+function seed(dataDir: string, servers: ServerConfig[], lastReloadAt?: number) {
   const dir = join(dataDir, "plugins", "mcp-servers");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "servers.json"), JSON.stringify({ version: 1, servers }));
+  writeFileSync(join(dir, "servers.json"), JSON.stringify({ version: 1, servers, lastReloadAt }));
 }
 
 function server(url: string, tools: FixtureTool[], instructions?: string): ServerConfig {
@@ -47,13 +47,14 @@ function server(url: string, tools: FixtureTool[], instructions?: string): Serve
   };
 }
 
-async function start(servers: ServerConfig[]) {
+async function start(servers: ServerConfig[], lastReloadAt?: number) {
   const dataDir = mkdtempSync(join(tmpdir(), "mcp-servers-plugin-"));
-  seed(dataDir, servers);
+  seed(dataDir, servers, lastReloadAt);
   const reloads: unknown[] = [];
   const { bb, harness } = createFakePluginHost({
     pluginId: "mcp-servers",
     dataDir,
+    appUrl: "https://bb.example.test",
     sdk: {
       plugins: {
         list: async () => ({ plugins: [] }) as never,
@@ -122,23 +123,31 @@ describe("plugin", () => {
     expect(await response.text()).toContain("Authorization failed");
   });
 
-  it("keeps filtering SDK warnings after a reload", async () => {
-    const unfiltered = console.warn;
-    const secret = "hdr-secret-1234";
-    const { harness, dataDir } = await start([{ ...server("http://127.0.0.1:9/mcp", [plain]), auth: { kind: "header", headerName: "X-Key" } }]);
-    writeFileSync(
-      join(dataDir, "plugins", "mcp-servers", "secrets.json"),
-      JSON.stringify({ version: 1, servers: { srv1: { headerValue: secret } } }),
-    );
-    // BB activates the replacement before it disposes this load.
-    const next = await harness.lifecycle.reload(createPlugin);
-    console.warn(`[mcp-sdk] refresh failed for ${secret} Cause: {"echo":"${secret}"}`);
-    const messages = next.harness.inspection.logEntries.map((entry) => entry.message);
-    expect(messages).toContain("[mcp-sdk] refresh failed for [redacted]");
-    expect(messages.join("\n")).not.toContain(secret);
-    // The last load out puts console.warn back.
-    await next.harness.lifecycle.dispose();
-    expect(console.warn).toBe(unfiltered);
+  it("requires a BB origin before starting OAuth", async () => {
+    const { harness } = await start([server("http://127.0.0.1:9/mcp", [])]);
+    const authorize = (origin: string) => harness.behavior.callRpc("startAuth", { id: "srv1", origin });
+    await expect(authorize("https://other.example.test")).rejects.toThrow(/configured app URL/);
+    await expect(authorize("https://bb.example.test")).rejects.toThrow(/does not use OAuth/);
+  });
+
+  it("defers a changed startup snapshot after self-reload until Apply", async () => {
+    const live = await modernServer({ tools: [plain, recursive] });
+    cleanups.push(() => live.close());
+    const { harness, reloads } = await start([server(live.url, [plain])], Date.now() - 30_000);
+    const service = harness.behavior.runService("connections");
+    cleanups.push(async () => { service.controller.abort(); await service.done; });
+    await vi.waitFor(async () => {
+      expect(await harness.behavior.callRpc("list", null)).toMatchObject({ reloadPending: true, reloadDeferred: true });
+    });
+    expect(reloads).toEqual([]);
+    await harness.behavior.callRpc("applyTools", null);
+    await vi.waitFor(() => expect(reloads).toEqual([{ pluginId: "mcp-servers" }]), { timeout: 5000 });
+  });
+
+  it("leaves the host warning handler in place", async () => {
+    const warn = console.warn;
+    await start([]);
+    expect(console.warn).toBe(warn);
   });
 
   it("lists servers on the CLI without secrets", async () => {

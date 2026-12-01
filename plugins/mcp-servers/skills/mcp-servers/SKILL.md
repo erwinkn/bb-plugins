@@ -10,7 +10,7 @@ a tool named `<prefix>_<tool>` (for example `linear_create_issue`), with the
 server's own description, schema and instructions.
 
 - **Adding or authorizing a server is the user's job.** It happens in
-  Settings → Plugins → MCP servers (URL, name, and auth: none, a header, or
+  the MCP Servers navigation panel (URL, name, and auth: none, a header, or
   OAuth). Don't ask for tokens in chat.
 - **New or changed tools arrive with the next session**, not mid-thread. If
   the user just connected a server, its tools appear once this thread's

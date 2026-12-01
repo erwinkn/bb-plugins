@@ -6,7 +6,7 @@ its integrations behind `execute`/`search`, each upstream tool becomes a BB
 tool with the server's own description and input schema, and the server's
 `instructions` reach the agent's system prompt.
 
-Add servers in **Settings → Plugins → MCP servers**.
+Open **MCP Servers** in BB’s navigation rail and choose **Add server**. The same controls are available in **Settings → Plugins → MCP servers**.
 
 ## Install
 
@@ -60,9 +60,9 @@ provider session's tool list. So:
 3. When the result differs from what was registered, the plugin reloads
    itself. It waits 1.5 s for things to settle, waits for in-flight tool
    calls and OAuth operations (up to 2 minutes), and reloads at most once
-   every 20 s. That time
-   is kept on disk, so a server whose list changes on every connect can't
-   reload the plugin in a loop.
+   every 20 s. If a server reports another change on the first connection
+   after that reload, the page offers **Apply tool changes**. This keeps a
+   server that changes on every connection from repeatedly restarting the plugin.
 4. Agents get the new tools when their provider session is next built:
    after 30 minutes idle, a Stop, or a daemon or bridge restart. A running
    thread keeps calling the tools it has; a removed or disabled server's
@@ -114,7 +114,7 @@ The plugin uses the official TypeScript SDK v2 (`@modelcontextprotocol/client`).
 
 ### The redirect, and using BB remotely
 
-The redirect URI is a plugin HTTP route on whatever origin your browser uses:
+The redirect URI is a plugin HTTP route on the configured BB app origin, its local server address, or the address reported by its enabled Connect or Connect Next tunnel:
 
 ```
 https://erwin.getbb.app/api/v1/plugins/mcp-servers/http/oauth/callback
@@ -147,10 +147,10 @@ Header values, client secrets, tokens and in-flight PKCE state live in
 atomically. RPC views say only whether a value is set.
 
 A server can quote the credential it was sent, in an error, a result or its
-own tool metadata. So everything a server says passes one redactor
-(`[redacted]`) before it reaches the UI, a log, `servers.json` or an agent:
-errors, text results, tool names, descriptions, schemas, instructions, and
-the SDK's own `[mcp-sdk]` warnings. The redactor masks:
+own tool metadata. The plugin redacts errors, results and tool metadata before
+writing them to its logs, cache, UI or agent output. The MCP SDK writes its
+own warnings directly to the host console. Failed OAuth POST responses pass
+only their standard error code to the SDK. The plugin redactor masks:
 
 - every stored secret: header values and their credential part, client
   secrets, tokens, PKCE verifiers;

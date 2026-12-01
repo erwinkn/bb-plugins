@@ -8,6 +8,8 @@
 // reloads itself to register the new surface, which agents get when their
 // provider session next starts (BB never changes a running session's tools).
 
+import { setTimeout as delay } from "node:timers/promises";
+import { z } from "zod";
 import { join } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { rpcContract, SERVERS_CHANGED } from "./src/contract";
@@ -21,52 +23,28 @@ export type { ListResult, ServerView } from "./src/contract";
 
 const FOREIGN_TOOLS_REFRESH_MS = 10 * 60_000;
 
-// The SDK reports some OAuth and transport trouble on console.warn, and
-// quotes server responses after "Cause:". Log what the SDK says, never what
-// the server said, and redact even that; leave other output alone.
-//
-// One filter per process, handed from load to load: BB activates the
-// replacement before it disposes the old load, so a load that restored
-// console.warn on dispose would remove its successor's filter.
-const WARN_FILTER = Symbol.for("bb-plugin-mcp-servers.warn-filter");
+const connectStatus = z.object({ enabled: z.boolean(), url: z.string().url().nullable() });
 
-interface WarnFilter {
-  original: typeof console.warn;
-  wrapper: typeof console.warn;
-  /** The live load's sink; null between loads (SDK warnings are dropped). */
-  sink: ((own: string) => void) | null;
-}
+async function acceptsOrigin(bb: BbPluginApi, origin: string): Promise<boolean> {
+  const local = new URL(bb.server.loopbackBaseUrl);
+  const localhost = new URL(local);
+  localhost.hostname = "localhost";
+  const urls = [local.href, localhost.href, bb.server.experimental_appUrl];
+  if (urls.some(url => url && new URL(url).origin === origin)) return true;
 
-function filterSdkWarnings(sink: (own: string) => void): () => void {
-  const global = globalThis as { [WARN_FILTER]?: WarnFilter };
-  let filter = global[WARN_FILTER];
-  if (!filter) {
-    const original = console.warn;
-    const created: WarnFilter = {
-      original,
-      sink: null,
-      wrapper: (...args: unknown[]) => {
-        if (typeof args[0] === "string" && args[0].startsWith("[mcp-sdk]")) {
-          created.sink?.(args[0].split(/\s*Cause:/)[0]!);
-          return;
-        }
-        original.apply(console, args as []);
-      },
-    };
-    console.warn = created.wrapper;
-    filter = global[WARN_FILTER] = created;
-  }
-  const installed = filter;
-  installed.sink = sink;
-  return () => {
-    if (installed.sink !== sink) return;
-    installed.sink = null;
-    // Unwrap only when nothing has wrapped console.warn since.
-    if (console.warn === installed.wrapper) {
-      console.warn = installed.original;
-      delete global[WARN_FILTER];
+  // Connect addresses belong to an individual BB instance. Read the enabled
+  // tunnels' own URLs, excluding their port shares and other account servers.
+  const matches = await Promise.all(["connect", "connect-next"].map(async pluginId => {
+    try {
+      const status = await bb.sdk.plugins.callRpc({
+        pluginId, method: "status", input: null, outputSchema: connectStatus, signal: AbortSignal.timeout(3000),
+      });
+      return status.enabled && status.url !== null && new URL(status.url).origin === origin;
+    } catch {
+      return false;
     }
-  };
+  }));
+  return matches.includes(true);
 }
 
 function escapeHtml(text: string): string {
@@ -93,17 +71,10 @@ export async function createPlugin(bb: BbPluginApi, fetchImpl: typeof fetch = fe
     store,
     pluginId: bb.pluginId,
     fetchImpl,
+    acceptsOrigin: origin => acceptsOrigin(bb, origin),
     log: (message) => bb.log.info(message),
     publish: (list) => bb.realtime.publish(SERVERS_CHANGED, list),
-    requestReload: () => {
-      // Fire and forget: the reload disposes this load, which waits for
-      // the handler that asked.
-      setTimeout(() => {
-        void bb.sdk.plugins.reload({ pluginId: bb.pluginId }).catch((error: unknown) => {
-          bb.log.warn(`self-reload failed: ${error instanceof Error ? error.message : String(error)}`);
-        });
-      }, 0);
-    },
+    requestReload: async () => { await bb.sdk.plugins.reload({ pluginId: bb.pluginId }); },
     registered: { surface, names },
   });
   for (const tool of surface.tools) {
@@ -121,8 +92,6 @@ export async function createPlugin(bb: BbPluginApi, fetchImpl: typeof fetch = fe
     }
   }
 
-  bb.onDispose(filterSdkWarnings((own) => bb.log.warn(m.safe(own))));
-
   const wrap =
     <A extends unknown[], R>(fn: (...args: A) => R | Promise<R>) =>
     async (...args: A): Promise<R> => {
@@ -136,6 +105,10 @@ export async function createPlugin(bb: BbPluginApi, fetchImpl: typeof fetch = fe
 
   bb.rpc.register(rpcContract, {
     list: () => m.list(),
+    applyTools: () => {
+      m.applyToolChanges();
+      return { ok: true as const };
+    },
     add: wrap((input) => m.add(input)),
     update: wrap(({ id, ...input }) => {
       m.update(id, input);
@@ -196,13 +169,11 @@ export async function createPlugin(bb: BbPluginApi, fetchImpl: typeof fetch = fe
         } catch (error) {
           bb.log.warn(`could not list other plugins' tools: ${error instanceof Error ? error.message : String(error)}`);
         }
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, FOREIGN_TOOLS_REFRESH_MS);
-          signal.addEventListener("abort", () => {
-            clearTimeout(timer);
-            resolve();
-          });
-        });
+        try {
+          await delay(FOREIGN_TOOLS_REFRESH_MS, undefined, { signal });
+        } catch (error) {
+          if (!signal.aborted) throw error;
+        }
       }
     },
   });

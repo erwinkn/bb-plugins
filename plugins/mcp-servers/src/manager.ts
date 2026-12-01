@@ -22,6 +22,7 @@ import {
   NeedsAuthorizationError,
   PENDING_TTL_MS,
   startAuthorization,
+  StaleAuthorizationError,
 } from "./oauth";
 import { suggestPrefix, validPrefix } from "./names";
 import { toBbResult } from "./results";
@@ -43,11 +44,12 @@ export interface ManagerDeps {
   store: Store;
   pluginId: string;
   fetchImpl: typeof fetch;
+  acceptsOrigin: (origin: string) => Promise<boolean>;
   log: (message: string) => void;
   /** Publish the new list to every open UI. */
   publish: (list: ListResult) => void;
   /** Reload this plugin (fire and forget). */
-  requestReload: () => void;
+  requestReload: () => void | Promise<void>;
   /** The surface registered at this load, and the names BB actually took. */
   registered: { surface: Surface; names: ReadonlySet<string> };
   now?: () => number;
@@ -75,12 +77,6 @@ function validUrl(value: string): URL {
   return url;
 }
 
-function validOrigin(value: string): string {
-  const url = new URL(value);
-  if (url.protocol !== "https:" && url.protocol !== "http:") throw new UserError("Unsupported BB origin.");
-  return url.origin;
-}
-
 export class Manager {
   private readonly connections = new Map<string, ServerConnection>();
   private readonly status = new Map<string, Status>();
@@ -90,6 +86,10 @@ export class Manager {
   private reloadTimer: ReturnType<typeof setTimeout> | null = null;
   private reloadWaitStarted: number | null = null;
   private reloadPending = false;
+  private desiredSignature: string;
+  private readonly postReloadConnections = new Set<string>();
+  private previousReloadAt = 0;
+  private reloadRequested = false;
   private closed = false;
   /** Tool names other plugins own, from the last check. */
   private foreignNames = new Map<string, string>();
@@ -100,6 +100,7 @@ export class Manager {
   private readonly oauth: OAuthDeps;
 
   constructor(private readonly deps: ManagerDeps) {
+    this.desiredSignature = deps.registered.surface.signature;
     this.oauth = {
       store: deps.store,
       fetchImpl: deps.fetchImpl,
@@ -126,7 +127,15 @@ export class Manager {
   // ---- lifecycle -----------------------------------------------------------
 
   start(): void {
-    for (const server of this.deps.store.list()) if (server.enabled) this.connectInBackground(server.id);
+    // Consume the self-reload marker. A changed initial snapshot must not
+    // trigger another reload just because this load reconnected the server.
+    this.previousReloadAt = this.deps.store.getLastReloadAt();
+    if (this.previousReloadAt) this.deps.store.setLastReloadAt(0);
+    for (const server of this.deps.store.list()) {
+      if (!server.enabled) continue;
+      if (this.previousReloadAt) this.postReloadConnections.add(server.id);
+      this.connectInBackground(server.id);
+    }
     // A cache edited by an older load (or by hand) may already differ.
     this.checkSurface();
   }
@@ -192,6 +201,7 @@ export class Manager {
     return {
       revision: this.revision,
       reloadPending: this.reloadPending,
+      reloadDeferred: this.reloadPending && !this.reloadTimer && !this.reloadRequested,
       servers: this.deps.store.list().map((server) => this.view(server, surface, registered.names)),
     };
   }
@@ -398,9 +408,13 @@ export class Manager {
   // ---- OAuth ---------------------------------------------------------------
 
   async startAuth(id: string, origin: string): Promise<{ authorizationUrl: string | null; redirectUri: string }> {
+    const epoch = this.deps.store.epoch(id);
+    if (!(await this.deps.acceptsOrigin(origin)))
+      throw new UserError("Open BB at its configured app URL, Connect address or local server address to authorize this server.");
     const server = this.require(id);
     if (server.auth.kind !== "oauth") throw new UserError("This server does not use OAuth.");
-    const redirectUri = callbackUrl(validOrigin(origin), this.deps.pluginId);
+    if (this.deps.store.epoch(id) !== epoch) throw new StaleAuthorizationError();
+    const redirectUri = callbackUrl(origin, this.deps.pluginId);
     const signal = AbortSignal.timeout(AUTH_TIMEOUT_MS);
     let authorizationUrl: string | null;
     try {
@@ -473,6 +487,7 @@ export class Manager {
   }
 
   private dropConnection(id: string): void {
+    this.postReloadConnections.delete(id);
     const retry = this.retries.get(id);
     if (retry) clearTimeout(retry.timer);
     this.retries.delete(id);
@@ -531,7 +546,7 @@ export class Manager {
     const comparable = (value: ServerCache | undefined) => JSON.stringify(value ? { ...value, fetchedAt: 0 } : null);
     if (comparable(server.cache) !== comparable(cache) || before === "null" || this.now - (server.cache?.fetchedAt ?? 0) > 24 * 60 * 60_000)
       this.deps.store.put(next);
-    this.checkSurface();
+    this.checkSurface(!this.postReloadConnections.delete(id));
     this.changed();
   }
 
@@ -541,7 +556,7 @@ export class Manager {
     const server = this.deps.store.get(serverId);
     const label = server ? `MCP server "${server.name}"` : "MCP server";
     if (!server) return failure(`${label} was removed from BB. Its tools stop appearing in new sessions.`);
-    if (!server.enabled) return failure(`${label} is disabled in Settings → Plugins → MCP servers.`);
+    if (!server.enabled) return failure(`${label} is disabled in MCP Servers.`);
     const args = params === undefined || params === null ? {} : params;
     if (typeof args !== "object" || Array.isArray(args)) return failure("Tool arguments must be a JSON object.");
     this.inFlight += 1;
@@ -552,10 +567,10 @@ export class Manager {
       return toBbResult(this.redactDeep(raw));
     } catch (error) {
       if (isAuthError(error)) {
-        if (server.auth.kind !== "oauth") return failure(`${label}: ${unauthorizedText(server.auth.kind)} Ask the user to fix it in Settings → Plugins → MCP servers.`);
+        if (server.auth.kind !== "oauth") return failure(`${label}: ${unauthorizedText(server.auth.kind)} Ask the user to fix it in MCP Servers.`);
         this.status.set(serverId, { state: "needs-auth", error: new NeedsAuthorizationError().message });
         this.changed();
-        return failure(`${label} needs authorization. Ask the user to open Settings → Plugins → MCP servers and click Connect on "${server.name}".`);
+        return failure(`${label} needs authorization. Ask the user to open MCP Servers and click Connect on "${server.name}".`);
       }
       return failure(`${label}: ${this.safe(errorText(error))}`);
     } finally {
@@ -565,16 +580,18 @@ export class Manager {
 
   // ---- self-reload -----------------------------------------------------------
 
-  private checkSurface(): void {
-    const desired = computeSurface(this.deps.store.list());
-    const pending = desired.signature !== this.deps.registered.surface.signature;
-    if (pending === this.reloadPending) {
-      if (pending) this.scheduleReload();
-      return;
-    }
-    this.reloadPending = pending;
-    if (pending) this.scheduleReload();
-    else if (this.reloadTimer) {
+  applyToolChanges(): void {
+    if (this.reloadPending) this.scheduleReload();
+    this.changed();
+  }
+
+  private checkSurface(automatic = true): void {
+    const { signature } = computeSurface(this.deps.store.list());
+    if (signature === this.desiredSignature) return;
+    this.desiredSignature = signature;
+    this.reloadPending = signature !== this.deps.registered.surface.signature;
+    if (this.reloadPending && automatic) this.scheduleReload();
+    if (!this.reloadPending && this.reloadTimer) {
       clearTimeout(this.reloadTimer);
       this.reloadTimer = null;
       this.reloadWaitStarted = null;
@@ -582,9 +599,9 @@ export class Manager {
   }
 
   private scheduleReload(): void {
-    if (this.closed || this.reloadTimer) return;
+    if (this.closed || this.reloadTimer || this.reloadRequested) return;
     // The last reload is read from disk: each reload starts a new manager.
-    const wait = Math.max(RELOAD_SETTLE_MS, this.deps.store.getLastReloadAt() + RELOAD_MIN_INTERVAL_MS - this.now);
+    const wait = Math.max(RELOAD_SETTLE_MS, Math.max(this.previousReloadAt, this.deps.store.getLastReloadAt()) + RELOAD_MIN_INTERVAL_MS - this.now);
     this.reloadTimer = setTimeout(() => this.tryReload(), wait);
     this.reloadTimer.unref?.();
   }
@@ -601,7 +618,12 @@ export class Manager {
     this.deps.store.setLastReloadAt(this.now);
     this.reloadWaitStarted = null;
     this.deps.log("tool surface changed; reloading to register it");
-    this.deps.requestReload();
+    this.reloadRequested = true;
+    Promise.resolve().then(() => this.deps.requestReload()).catch(() => {
+      this.reloadRequested = false;
+      this.deps.log("Could not reload MCP servers. Use Apply tool changes to retry.");
+      this.changed();
+    });
   }
 }
 

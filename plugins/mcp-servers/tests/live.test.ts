@@ -15,6 +15,7 @@ const dir = mkdtempSync(join(tmpdir(), "mcp-servers-live-"));
 const manager = new Manager({
   store: new Store(dir),
   pluginId: "mcp-servers",
+  acceptsOrigin: async origin => origin === "https://erwin.getbb.app",
   fetchImpl: fetch,
   log: (message) => console.log(message),
   publish: () => {},

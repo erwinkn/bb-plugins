@@ -38,10 +38,11 @@ function harness(dir = mkdtempSync(join(tmpdir(), "mcp-servers-hard-"))) {
   const manager = new Manager({
     store,
     pluginId: "mcp-servers",
+    acceptsOrigin: async origin => origin === ORIGIN,
     fetchImpl: fetch,
     log: (message) => logs.push(message),
     publish: () => {},
-    requestReload: () => reloads.push(Date.now()),
+    requestReload: () => { reloads.push(Date.now()); },
     registered: { surface: computeSurface([]), names: new Set() },
   });
   cleanups.push(() => manager.close(), () => rmSync(dir, { recursive: true, force: true }));

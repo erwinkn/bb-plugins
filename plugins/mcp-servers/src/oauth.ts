@@ -18,6 +18,7 @@ import { randomBytes } from "node:crypto";
 import {
   auth,
   extractWWWAuthenticateParams,
+  OAuthErrorCode,
   type AuthProvider,
   type OAuthClientMetadata,
   type OAuthClientProvider,
@@ -37,7 +38,7 @@ const REFRESH_TIMEOUT_MS = 30_000;
 const CLIENT_NAME = "BB";
 
 export class NeedsAuthorizationError extends Error {
-  constructor(message = "This server needs authorization: open Settings → Plugins → MCP servers and click Connect.") {
+  constructor(message = "This server needs authorization: open MCP Servers and click Connect.") {
     super(message);
     this.name = "NeedsAuthorizationError";
   }
@@ -236,6 +237,21 @@ async function challenge(serverUrl: string, fetchImpl: typeof fetch, signal: Abo
   }
 }
 
+// The SDK logs token and registration errors to the host console. Give it
+// the standard error code for recovery without forwarding server-supplied
+// descriptions, which can quote the request's client secret or refresh token.
+const oauthCodes = new Set<string>(Object.values(OAuthErrorCode));
+function oauthFetch(fetchImpl: typeof fetch, deadline: AbortSignal): typeof fetch {
+  return async (url, init) => {
+    const signal = init?.signal ? AbortSignal.any([deadline, init.signal]) : deadline;
+    const response = await fetchImpl(url, { ...init, signal });
+    if (response.ok || init?.method?.toUpperCase() !== "POST") return response;
+    const body = await response.json().catch(() => null);
+    const error = oauthCodes.has(body?.error) ? body.error : OAuthErrorCode.ServerError;
+    return Response.json({ error }, { status: response.status, headers: response.headers });
+  };
+}
+
 export interface OAuthDeps {
   store: Store;
   fetchImpl: typeof fetch;
@@ -301,7 +317,7 @@ async function startUnlocked(
   const result = await auth(provider, {
     serverUrl: server.url,
     forceReauthorization: true,
-    fetchFn: (url, init) => deps.fetchImpl(url, { ...init, signal }),
+    fetchFn: oauthFetch(deps.fetchImpl, signal),
     ...(hint.resourceMetadataUrl ? { resourceMetadataUrl: hint.resourceMetadataUrl } : {}),
     ...(config?.scope ? { scope: config.scope } : hint.scope ? { scope: hint.scope } : {}),
   });
@@ -361,7 +377,7 @@ export async function finishAuthorization(
       serverUrl: server.url,
       authorizationCode: code,
       ...(params.has("iss") ? { iss: params.get("iss")! } : {}),
-      fetchFn: (url, init) => deps.fetchImpl(url, { ...init, signal }),
+      fetchFn: oauthFetch(deps.fetchImpl, signal),
     });
   });
 }
@@ -415,7 +431,7 @@ export function transportAuth(deps: OAuthDeps, getServer: () => ServerConfig): A
         const signal = AbortSignal.timeout(REFRESH_TIMEOUT_MS);
         const result = await auth(provider, {
           serverUrl: server.url,
-          fetchFn: (url, init) => deps.fetchImpl(url, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal }),
+          fetchFn: oauthFetch(deps.fetchImpl, signal),
         });
         if (result !== "AUTHORIZED") throw new NeedsAuthorizationError();
       }),

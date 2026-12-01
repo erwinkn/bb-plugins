@@ -136,6 +136,7 @@ export const listResultSchema = z.object({
   servers: z.array(serverViewSchema),
   /** The tool surface changed; the plugin reloads to apply it. */
   reloadPending: z.boolean(),
+  reloadDeferred: z.boolean().optional(),
 });
 export type ListResult = z.infer<typeof listResultSchema>;
 

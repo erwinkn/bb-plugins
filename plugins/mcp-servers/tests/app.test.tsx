@@ -50,7 +50,17 @@ async function render(rpc: Record<string, (input: unknown) => unknown>) {
   return slot;
 }
 
-describe("settings section", () => {
+describe("MCP Servers", () => {
+  it("opens the add form from the navigation panel", async () => {
+    const app = await loadPluginApp(() => import("../app"));
+    const panel = app.navPanels[0]!;
+    expect(panel).toMatchObject({ title: "MCP Servers", icon: "Plug02", path: "servers" });
+    const slot = renderSlot(panel, { subPath: "" }, { rpc: { list: () => list([]) } });
+    mounted.push(slot);
+    fireEvent.click(await slot.findByRole("button", { name: "Add server" }));
+    expect(slot.getByLabelText(/Server URL/)).toBeTruthy();
+  });
+
   it("shows each server's state, prefix and tools", async () => {
     const slot = await render({ list: () => list([view(), view({ id: "s2", name: "Linear", prefix: "linear", state: "needs-auth", auth: { ...view().auth, kind: "oauth" }, tools: [], liveToolCount: 0, server: null })]) });
     await slot.findByText("DeepWiki");

@@ -35,6 +35,7 @@ async function setup(options: { supportsIss?: boolean } = {}) {
   const manager = new Manager({
     store,
     pluginId: "mcp-servers",
+    acceptsOrigin: async origin => origin === ORIGIN || origin === "http://localhost:38886",
     fetchImpl: fetch,
     log: (message) => logs.push(message),
     publish: () => {},

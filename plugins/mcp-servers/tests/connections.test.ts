@@ -28,10 +28,11 @@ function harness() {
   const manager = new Manager({
     store,
     pluginId: "mcp-servers",
+    acceptsOrigin: async origin => false,
     fetchImpl: fetch,
     log: () => {},
     publish: (list) => published.push(list),
-    requestReload: () => reloads.push(Date.now()),
+    requestReload: () => { reloads.push(Date.now()); },
     registered: { surface: computeSurface([]), names: new Set() },
   });
   cleanups.push(() => manager.close(), () => rmSync(dir, { recursive: true, force: true }));
