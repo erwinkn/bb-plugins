@@ -36,10 +36,6 @@
       "source": "./plugins/questions"
     },
     {
-      "name": "executor",
-      "source": "./plugins/executor"
-    },
-    {
       "name": "muse",
       "source": "./plugins/muse"
     }
