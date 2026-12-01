@@ -143,7 +143,7 @@ describe("W587 the direct route", () => {
 describe("W587 cost is priced at the model that answered, and tagged when paid directly", () => {
   afterEach(() => void delete PRICES["test-model"]);
 
-  it("prices each try at its own model's rates", async () => {
+  it("prices the answering model at its own rates", async () => {
     PRICES["test-model"] = { input: 10, cached: 1, output: 100 };
     expect(usageCost(usage, "test-model")).toBeCloseTo((10 * 10 + 5 * 100) / 1e6);
     expect(usageCost(usage)).toBeCloseTo(usageCost(usage, SUMMARIZER_MODEL));
@@ -159,14 +159,15 @@ describe("W587 cost is priced at the model that answered, and tagged when paid d
       saveViews: () => {},
       recordCall: ({ cost, direct }) => void calls.push({ cost, direct }),
     };
-    // A first reply too long (the Pooler), the retry from the direct route.
-    const replies: SummarizerResult[] = [ok("x".repeat(700), SUMMARIZER_MODEL), { ...ok("short", "test-model"), direct: true }];
+    // An empty answer from the pool, followed by a direct success.
+    const replies: SummarizerResult[] = [ok("", SUMMARIZER_MODEL), { ...ok("short", "test-model"), direct: true }];
     const builder = new TreeBuilder(store, emptyViews(), { summarize: async () => replies.shift()!, instructions: () => "", effort: () => "high", concurrency: () => 1, cacheKey: "k" });
     await builder.run(new AbortController().signal);
     expect(texts.get("0:0")).toBe("short");
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.cost).toBeCloseTo(usageCost(usage, SUMMARIZER_MODEL) + usageCost(usage, "test-model"));
-    expect(calls[0]!.direct).toBeCloseTo(usageCost(usage, "test-model"));
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.cost).toBeCloseTo(usageCost(usage, SUMMARIZER_MODEL));
+    expect(calls[1]!.cost).toBeCloseTo(usageCost(usage, "test-model"));
+    expect(calls[1]!.direct).toBeCloseTo(usageCost(usage, "test-model"));
   });
 
   it("keeps the directly paid part of a scope's cost in its own column", () => {

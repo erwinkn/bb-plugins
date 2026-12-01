@@ -82,13 +82,13 @@ message, a queued one, BB's notice to a parent thread (a child finished), Send
 now, a retry. Erwin's fork sends those tools with the turn (FORK.md, "per-turn
 context from a hidden tool", protocol 4), and:
 
-- on a provider whose bridge serves the hook (`supportsOptChat`: Claude Code and every ACP agent except Antigravity),
+- on a provider whose bridge serves the hook (`supportsOptChat`: ACP agents except Antigravity),
   a turn whose tools include `claude_code_turn_context` asks it how to run, however its session was
   built. ACP agents run on this repository's ACP bridge (`lib/acp-bridge`, in
   `provider-acp-local`); they are recognized by an `acp-` provider id,
   or by family `acp` in BB's provider list for a custom agent registered under another id
   (`server.ts` reads that list in the background, every minute);
-- providers that do not support `turnContext` (such as `codex`), and `acp-antigravity`, which
+- providers that do not support `turnContext` (including vanilla Claude Code and Codex), and `acp-antigravity`, which
   stays in normal persistent-session mode (a fresh `agy` session per turn starts with an empty
   prompt cache: 51k-65k uncached tokens a turn, measured on agy 1.5.14), do not receive
   `claude_code_turn_context`: they stay attached to the scope, log turns into the shared memory
@@ -100,13 +100,13 @@ advertise `turnContext`) still serving them, BB refuses their UniiChat turns. Ro
 
 **The turn gate.** Chat memory also answers BB's `message.dispatch` hook, which
 runs before a message reaches a provider, to refuse early, with the reason, a new turn of an
-UniiChat thread on a supporting provider (Claude Code, an ACP agent but Antigravity) whose history view is known to fail
+UniiChat thread on a supporting provider (an ACP agent other than Antigravity) whose history view is known to fail
 (`tree.requiredFailure`, below). BB keeps the message. Messages on providers without UniiChat
 support, messages that join a running turn, and every other thread's go on.
 
 ## UniiChat turns (D431 phase 2, R12)
 
-BB's Claude Code provider (Erwin's fork) and this repository's ACP bridge call the hidden tool
+This repository's ACP bridge calls the hidden tool
 `claude_code_turn_context` before each new turn whose tools include it
 (protocol 4: `{input, requestId, sessionId, elapsedMs?}`). The answer is `{}` (the session
 goes on) or `{session: "fresh", sessionId, systemPrompt, input}`. An UniiChat
@@ -186,7 +186,7 @@ model. A newly attached existing worker begins catch-up immediately, before its
 next message; only attached workers are swept. No retired worker is attached or
 backfilled by this plugin.
 
-`experimental_thread.events` is debounced by core at most once per second.
+Terminal thread events trigger ingestion. Memory tools catch up the requesting thread on demand.
 Only stable semantic event types are read, never token deltas or thoughts.
 Log rows carry a stable semantic-entry ordinal and the request ID whose
 acceptance logged that input, while the original sequence remains its canonical
@@ -317,18 +317,7 @@ that shrank starts merging down at its scope's first settle, over nodes the tree
 builds anyway: no call the scope did not already owe. A lagging tree finishes the
 batch as those nodes land.
 GPT-6 Luna (`summarizerEffort`, high since D484) writes lines with the gist's
-compaction prompt and its 448-dash ruler; a reply over the 576-byte hard maximum is asked again once,
-in the same conversation, for the same 448 bytes. W574 measured this on 120 real lines (Luna at
-high, ranked blind by Opus 5.5): asked for 448 instead of 512, a first reply fits 61% of the time
-instead of 43% (merges overflow most), so a line costs 1.39 calls instead of 1.57 (half the
-sample overflowed in production; there, retries should fall from about 36% of lines to 25%). A retry for
-448 fits 3 times in 4 and the rest are cut, but its lines keep ~35 more bytes than W315's retry
-for 384 and won 35-10. Cutting the first reply with no retry lost 5-42, and a third try for the
-cut ones lost 3-8 to the cut line. UniiChat's retry (a fresh call showing where the limit cuts the
-long line, asking to cut just enough) shrank lines only ~5% a try. The prompt's bad/good
-examples (W572) leave the fit rate as it was (61% with or without them at 448) and tie on quality
-(124-103 judged with, over both budgets), for ~10% more tokens. If the shorter reply
-is still over 576 bytes, it is cut at the last word boundary and ends in
+compaction prompt and its 448-dash ruler. A first reply over 576 bytes is cut at the last word boundary and ends in
 ` [cut]`, at most 576 bytes in all, and the log says so. When that boundary is
 more than 64 bytes back (a long hash or path), the cut falls on a character
 boundary inside the word instead. No new line is over 576 bytes, and none is
@@ -432,10 +421,10 @@ be logged a second time (there is no backward migration).
 `scripts/memory-replay.ts` builds a tree for a slice of a real thread, read
 only, to measure Luna's lines and cost.
 
-`scripts/summarizer-bench.ts` (W572) compares summarizers and prompts on the
-same real compactions: it samples leaves and merges from the live database
-(read only), runs each arm through the builder's own request and retry, and has
-Claude Opus 5.5 rank the lines blind. The compaction prompt's "Mistakes to
-avoid" examples come from real failures in the live tree: the agent's own
-messages and plugin notices credited to the user, a merge direction flipped
-into a merged PR, and a user's question cut from a merge.
+On vanilla BB 0.50.1 the owner calls the attach RPC before session configuration.
+Claude Code receives the read and zoom tools and follows the Regular compaction limit.
+
+After `retentionDays` archived and inactive (default 30, set to 0 to disable), a single-thread worker or personal scope can expire.
+The event cursor and attachment survive, so a reopened thread resumes logging new
+messages. Shared Adventure history stays available. SQLite reuses the expired
+pages for future writes. Physical cleanup deletes up to 32 rows per tick.

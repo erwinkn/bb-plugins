@@ -96,33 +96,20 @@ describe("W220 tree builder", () => {
     expect(b.views.fed).toBe(900);
   });
 
-  it("retries a line over 576 bytes once in the same conversation, then cuts the shorter reply with [cut] (W442)", async () => {
+  it("cuts an oversized line on the first call", async () => {
     const { store, saved } = memoryStore(long(1));
     const requests: SummarizerRequest[] = [];
-    const sizes = [700, 600, 650];
-    const b = builder(store, async (r) => (requests.push(r), ok(line(r, sizes[requests.length - 1]))));
+    
+    const b = builder(store, async (r) => (requests.push(r), ok(line(r, 700))));
     await b.run(new AbortController().signal);
-    expect(requests).toHaveLength(2);
-    expect(saved.nodes.get(key(0, 0))).toMatchObject({ how: "model", tries: 2 });
+    expect(requests).toHaveLength(1);
+    expect(saved.nodes.get(key(0, 0))).toMatchObject({ how: "model", tries: 1 });
     expect(bytes(saved.nodes.get(key(0, 0))!.text)).toBeLessThanOrEqual(LIMIT);
     expect(saved.nodes.get(key(0, 0))!.text).toMatch(/^L0\+1 x+ \[cut\]$/);
-    const retry = requests[1]!.input;
-    expect(retry).toHaveLength(3);
-    expect(retry[1]).toMatchObject({ role: "assistant" });
-    expect((retry[2]!.content[0] as { text: string }).text).toMatch(/^Too long: your line is 700 bytes, over the 576-byte limit\. Write the whole line again for the same <input> in at most 448 bytes \(about 60 words\), the length of this ruler:\n-{448}\n/);
     // The first task carries the ruler and the message as kind: text.
     const task = requests[0]!.input.find((m) => m.role === "user")!.content[0]!.text;
     expect(task).toContain(`at most 448 bytes (about 60 words), the length of this ruler:\n${"-".repeat(448)}\n<input>`);
     expect(task).toContain("<input>\nuser: message 0");
-  });
-
-  it("stops at the first line that fits", async () => {
-    const { store, saved } = memoryStore(long(1));
-    let n = 0;
-    const b = builder(store, async (r) => ok(line(r, ++n === 1 ? 600 : 400)));
-    await b.run(new AbortController().signal);
-    expect(n).toBe(2);
-    expect(bytes(saved.nodes.get(key(0, 0))!.text)).toBe(400);
   });
 
   it("gives a merge its context: the memory view up to the node, and the two lines", async () => {

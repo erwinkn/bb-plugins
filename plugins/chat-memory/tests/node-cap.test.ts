@@ -1,6 +1,6 @@
 import {expect,it} from "vitest";
 import {TreeBuilder,type TreeStore} from "../lib/builder";
-import {task,tooLong} from "../lib/prompt";
+import {task} from "../lib/prompt";
 import {capLine,emptyViews,bytes,key} from "../lib/tree";
 import {fixture} from "./fixture";
 
@@ -15,15 +15,12 @@ it("asks for448 with a448 ruler (W574) while accepting449..576 in one attempt",a
  const merge=task([1,0],new Map([["0:0","a"],["0:1","b"]]));expect(merge).toContain("into one line of at most 448 bytes (about 60 words)");expect(merge.split("\n")[1]).toHaveLength(448);
  for(const size of [449,513,544,576]){const r=await run(["source".repeat(200)],["x".repeat(size)]);expect(r.requests).toHaveLength(1);expect(bytes(r.nodes.get("0:0")!)).toBe(size);}
 });
-it("retries577 bytes once, in the same conversation, at the same448 budget (W574), with no cutoff feedback",async()=>{
- const r=await run(["source".repeat(200)],["x".repeat(577),"retry".repeat(70)]);expect(r.requests).toHaveLength(2);expect(r.requests[1]).toContain("x".repeat(577)+"\nToo long: your line is 577 bytes, over the 576-byte limit. Write the whole line again for the same <input> in at most 448 bytes (about 60 words), the length of this ruler:\n"+"-".repeat(448)+"\nDrop");expect(r.requests[1]).not.toContain("← LIMIT");expect(tooLong("x".repeat(577))).toContain("576-byte limit");
-});
 it("stores free exact leaves and free joins through576 without artificial model calls",async()=>{
  const leaf="x".repeat(570);const a=await run([leaf],[]);expect(a.requests).toEqual([]);expect(a.nodes.get("0:0")).toBe("user: "+leaf);
  const pair=await run(["a".repeat(280),"b".repeat(283)],[]);expect(pair.requests).toEqual([]);expect(bytes(pair.nodes.get("1:0")!)).toBe(576);
 });
-it("caps both oversized attempts at576 with an honest UTF8 cut marker",async()=>{
- const r=await run(["source".repeat(200)],["é".repeat(400),"日".repeat(220)]);expect(r.requests).toHaveLength(2);const text=r.nodes.get("0:0")!;expect(bytes(text)).toBeLessThanOrEqual(576);expect(text).toMatch(/ \[cut\]$/);expect(text).not.toContain("�");expect(capLine("x".repeat(576))).toHaveLength(576);
+it("caps the first oversized reply at576 with an honest UTF8 cut marker",async()=>{
+ const r=await run(["source".repeat(200)],["é".repeat(400),"日".repeat(220)]);expect(r.requests).toHaveLength(1);const text=r.nodes.get("0:0")!;expect(bytes(text)).toBeLessThanOrEqual(576);expect(text).toMatch(/ \[cut\]$/);expect(text).not.toContain("�");expect(capLine("x".repeat(576))).toHaveLength(576);
 });
 it("preserves persisted512 nodes and rejects oversized writes at the storage boundary",async()=>{
  const f=fixture();const s=await f.attach("initiatives","p",f.thread("w"));const tree=f.store.tree(s);tree.saveNode(0,0,"x".repeat(512),"model",1);

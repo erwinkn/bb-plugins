@@ -1,6 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { errorMessage } from "./memory";
-import { READ_FAILED, type MemoryStore, type MemoryThread, type Scope } from "./store";
+import { COMPACT_UNSUPPORTED, READ_FAILED, type MemoryStore, type MemoryThread, type Scope } from "./store";
 
 type Sdk = BbPluginApi["sdk"];
 
@@ -52,7 +52,7 @@ export function createCompaction(deps: {
     const current = deps.store.scopeOf(threadId);
     if (!current || current.id !== scope.id || current.mode !== scope.mode || current.compactTokens !== scope.compactTokens) return null;
     const thread = deps.store.thread(threadId);
-    if (!thread || deps.store.now() - (thread.compactedAt ?? -Infinity) < COMPACT_INTERVAL_MS) return null;
+    if (!thread || thread.compactedSeq === COMPACT_UNSUPPORTED || deps.store.now() - (thread.compactedAt ?? -Infinity) < COMPACT_INTERVAL_MS) return null;
     return { scope, thread, limit };
   };
   /** Whether snapshot `seq` is still to try: new, or failed fewer than COMPACT_TRIES times and RETRY_MS ago. */
@@ -61,6 +61,7 @@ export function createCompaction(deps: {
   return {
     /** Compact the thread when its last turn left it larger than its scope's limit. */
     async afterIdle(threadId: string, signal: AbortSignal): Promise<boolean> {
+      if (deps.store.thread(threadId)?.compactedSeq === COMPACT_UNSUPPORTED) return false;
       const before = await eligible(threadId);
       if (!before) return false;
       // A failed read is read again RETRY_MS later: by the sweep while it has failed fewer than
@@ -103,7 +104,7 @@ export function createCompaction(deps: {
       } catch (error) {
         if (signal.aborted) return false;
         const why = errorMessage(error);
-        deps.store.compactFailed(threadId, why);
+        deps.store.compactFailed(threadId, why, /does not support manual context compaction|manual context compaction (?:is )?(?:unsupported|not supported)/i.test(why));
         deps.log(`${threadId}: context at ${size} could not be compacted: ${why}`);
         deps.changed?.(scope.id);
         return false;

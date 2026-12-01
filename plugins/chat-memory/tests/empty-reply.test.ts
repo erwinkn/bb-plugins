@@ -50,7 +50,7 @@ describe("W371 empty-reply telemetry", () => {
       expect(nodes.get(key(0, 0))!.how).toBe("fallback");
       expect(logs).toHaveLength(4);
       for (const line of logs.slice(0, 3)) {
-        expect(line).toContain("got an empty reply (attempt 1, 0 characters before cleaning): ");
+        expect(line).toContain("got an empty reply (0 characters before cleaning): ");
         expect(line.slice(line.indexOf("cleaning): ") + 11)).toBe(JSON.stringify(shape));
       }
       const fallback = logs[3]!;
@@ -73,7 +73,7 @@ describe("W371 empty-reply telemetry", () => {
     expect(nodes.get(key(0, 0))!.how).toBe("model");
     // One empty reply, no shape (a fake summarizer): logged as null; the fallback line never appears.
     expect(logs).toHaveLength(1);
-    expect(logs[0]).toMatch(/got an empty reply \(attempt 1, 0 characters before cleaning\): null$/);
+    expect(logs[0]).toMatch(/got an empty reply \(0 characters before cleaning\): null$/);
     expect((b as unknown as { empties: Map<string, unknown> }).empties.size).toBe(0);
   });
 });

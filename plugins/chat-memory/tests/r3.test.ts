@@ -100,6 +100,6 @@ describe("R3 the mode follows the role", () => {
   });
 
   it("offers no Hybrid setting", () => {
-    expect(Object.keys(settingsDescriptors)).toEqual(["regularCompactTokens", "summarizerEffort", "summarizerConcurrency"]);
+    expect(Object.keys(settingsDescriptors)).toEqual(["retentionDays", "regularCompactTokens", "summarizerEffort", "summarizerConcurrency"]);
   });
 });

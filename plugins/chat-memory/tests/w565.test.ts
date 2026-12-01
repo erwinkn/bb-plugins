@@ -30,7 +30,7 @@ describe("W565 compaction input", () => {
     expect(compactionInput(lines(3), "TASK").map((m) => m.role)).toEqual(["user"]);
   });
 
-  it("gives the calls of one block the same developer message, and keeps it first in a retry", async () => {
+  it("gives the calls of one block the same developer message", async () => {
     const nodes = new Map<string, string>();
     const store: TreeStore = {
       messageCount: () => 14,
@@ -48,9 +48,7 @@ describe("W565 compaction input", () => {
       requests.push(r);
       const task = r.input.find((m) => m.role === "user")!.content[0]!.text;
       const name = /compress message (\d+)|merge lines (\d+\+\d+) and/.exec(task)!.slice(1).find(Boolean)!;
-      // Message 12's first reply is too long: it is asked again, in the same conversation.
-      const retried = requests.filter((q) => q.input.find((m) => m.role === "user")!.content[0]!.text === task).length > 1;
-      return { ok: true, text: name === "12" && !retried ? "x".repeat(700) : `summary of ${name}`, usage, latencyMs: 1 };
+      return { ok: true, text: `summary of ${name}`, usage, latencyMs: 1 };
     };
     await new TreeBuilder(store, emptyViews(), { summarize, instructions: () => "i", effort: () => "high", concurrency: () => 1, cacheKey: "k" }).run(new AbortController().signal);
 
@@ -59,10 +57,5 @@ describe("W565 compaction input", () => {
     for (const d of developer) expect((d.match(/\n/g) ?? []).length - 1).toSatisfy((n: number) => n > 0 && n % 4 === 0);
     // Several calls with the same older blocks send the very same developer message: one cached prefix.
     expect(new Set(developer).size).toBeLessThan(developer.length);
-
-    const retry = requests.find((r) => r.input.some((m) => m.role === "assistant"))!;
-    const first = requests[requests.indexOf(retry) - 1]!;
-    expect(retry.input.slice(0, first.input.length)).toEqual(first.input);
-    expect(retry.input.map((m) => m.role)).toEqual([...first.input.map((m) => m.role), "assistant", "user"]);
   });
 });

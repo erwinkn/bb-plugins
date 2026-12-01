@@ -5,6 +5,13 @@ import { z } from "zod";
 export const REGULAR_COMPACT_TOKENS = 300_000;
 
 export const settingsDescriptors = {
+  retentionDays: {
+    type: "number" as const,
+    label: "Archived private memory retention (days)",
+    description: "Expire personal and private worker logs after this many days archived and inactive. Shared memories stay available. Set to 0 to keep all history.",
+    default: 30,
+    experimental_schema: z.number().int().min(0),
+  },
   regularCompactTokens: {
     type: "number" as const,
     label: "Regular compaction limit (tokens)",
@@ -28,11 +35,13 @@ export const settingsDescriptors = {
   },
 };
 export interface Settings {
+  retentionDays: number;
   regularCompactTokens: number;
   summarizerEffort: "high" | "xhigh";
   summarizerConcurrency: number;
 }
 export const DEFAULT_SETTINGS: Settings = {
+  retentionDays: 30,
   regularCompactTokens: REGULAR_COMPACT_TOKENS,
   summarizerEffort: "high",
   summarizerConcurrency: 8,
@@ -42,11 +51,13 @@ export const DEFAULT_SETTINGS: Settings = {
 export function defineSettings(bb: BbPluginApi) {
   const handle = bb.settings.define(settingsDescriptors);
   const decode = (raw: Awaited<ReturnType<typeof handle.get>>): Settings => ({
+    retentionDays: raw.retentionDays,
     regularCompactTokens: raw.regularCompactTokens,
     summarizerEffort: raw.summarizerEffort === "xhigh" ? "xhigh" : "high",
     summarizerConcurrency: raw.summarizerConcurrency,
   });
-  let current = DEFAULT_SETTINGS;
+  // Wait for the saved retention setting before the first destructive sweep.
+  let current = { ...DEFAULT_SETTINGS, retentionDays: 0 };
   let changed = false;
   handle.onChange((next) => {
     changed = true;

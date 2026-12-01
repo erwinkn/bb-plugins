@@ -36,11 +36,10 @@ const PROGRESS_PUBLISH_MS = 30_000;
  * (`lib/acp-bridge`). BB refuses a turn whose tools include it on any other provider.
  */
 export const TURN_CONTEXT_TOOL = "claude_code_turn_context";
-/** The ACP provider kept out of UniiChat: see `supportsOptChat`. */
-const OPTCHAT_EXCLUDED = new Set(["acp-antigravity"]);
+/** Vanilla Claude Code has no turn hook. Antigravity keeps its persistent prompt cache. */
+const OPTCHAT_EXCLUDED = new Set(["acp-antigravity", "claude-code"]);
 /**
- * Whether a provider runs UniiChat (fresh-session turns through the turn hook): Claude Code, and
- * every ACP agent except Antigravity, which runs on this repository's ACP bridge
+ * Whether a provider runs UniiChat (fresh-session turns through the turn hook): every ACP agent except Antigravity, which runs on this repository's ACP bridge
  * (`provider-acp-local`). ACP providers are known by their `acp-` id, or, for a custom agent
  * registered under another id, by family "acp" in BB's provider list (`acpProviderIds`, which
  * server.ts keeps).
@@ -57,7 +56,7 @@ export function supportsOptChat(
   return (
     providerId != null &&
     !OPTCHAT_EXCLUDED.has(providerId) &&
-    (providerId === "claude-code" || providerId.startsWith("acp-") || acpProviderIds.has(providerId))
+    (providerId.startsWith("acp-") || acpProviderIds.has(providerId))
   );
 }
 export const turnAskSchema = z.object({
@@ -128,6 +127,7 @@ export interface ThreadFacts {
   title: string | null;
   originPluginId: string | null;
   archived: boolean;
+  archivedAt?: number | null;
 }
 /** What chat memory decides a session from, when BB builds it or resolves it for a turn. */
 export interface SessionFacts {
@@ -422,7 +422,7 @@ export class ChatMemory {
   /**
    * D447: the memory tools a session gets, when BB builds it and again whenever BB resolves a turn:
    * every thread that writes to a scope. The hidden turn hook is enforced in OptChat scopes only
-   * for providers that support it (`supportsOptChat`: Claude Code and ACP agents except
+   * for providers that support it (`supportsOptChat`: ACP agents except
    * Antigravity): other providers (e.g. Codex, Antigravity) still stay attached to the scope, log turns into the shared memory
    * tree, and get `memory_read` / `memory_zoom`, without failing on an unsupported turn hook.
    * A thread chat memory meets for the first time with its owner's MEMORY_SCOPE_KEY is attached to
@@ -550,7 +550,7 @@ export class ChatMemory {
       this.deps.log(`${scope.id}: ${patch.compactTokens === null ? "compaction back to the default" : `compaction past ${patch.compactTokens} tokens`}, from the next turn`);
       this.deps.changed?.(scope.id);
     }
-    return this.status(scope.id);
+    return this.status(scope.id, threadId);
   }
 
   /** The log or tree grew: tell the UI, at most every PROGRESS_PUBLISH_MS per scope. */
@@ -675,6 +675,7 @@ export class ChatMemory {
         const [latest] = await abortable(this.deps.list({ threadId: t.threadId, types: ["item/completed", "turn/completed", "turn/input/accepted", "client/turn/requested"], order: "desc", limit: "1" }), signal);
         const behind = !!latest && latest.seq > t.cursor;
         const rests = await abortable(Promise.resolve(this.rests(t.threadId, behind && skipArchived)), signal);
+        if (!behind && rests) await this.expireArchived(t.scope!, t.threadId, t.cursor);
         if (!behind || (skipArchived && rests)) continue;
         this.kick(t.threadId);
       } catch (error) {
@@ -684,6 +685,28 @@ export class ChatMemory {
       }
     }
     for (const scope of new Set(threads.map((t) => t.scope!))) this.build(scope);
+  }
+
+  /** Expiration is deliberately limited to archived, single-thread worker and personal memories.
+   * Shared Adventure history remains available to future coordinator and discussion threads. */
+  private async expireArchived(scope: string, threadId: string, cursor: number) {
+    if (scope !== `chat-memory:${threadId}` && !/^initiatives:[^:]+:worker:[^:]+$/.test(scope)) return;
+    const days = this.deps.settings().retentionDays;
+    const cutoff = this.store.now() - days * 86_400_000;
+    if (!days || !this.store.inactiveSince(scope, cutoff)) return;
+    const facts = await abortable(this.deps.thread(threadId), this.life.signal);
+    if (this.disposed || !facts?.archivedAt || facts.archivedAt > cutoff ||
+        days !== this.deps.settings().retentionDays || !this.store.inactiveSince(scope, cutoff)) return;
+    const threads = this.store.threadsOf(scope);
+    if (threads.length !== 1 || threads[0]!.threadId !== threadId || threads[0]!.cursor !== cursor ||
+        this.resting.get(threadId) !== true || this.builds.has(scope) || this.ingests.has(threadId) ||
+        this.builders.get(scope)?.waited) return;
+    this.store.expire(scope, threadId);
+    this.builders.delete(scope);
+    this.frozen.delete(threadId);
+    this.overCeiling.delete(scope);
+    this.previews.clear();
+    this.deps.changed?.(scope);
   }
 
   /** What turnEntries needs for a page of a thread's events: whether a plugin spawned the thread, and its senders' names. */
@@ -785,7 +808,13 @@ export class ChatMemory {
     return scope;
   }
 
-  async status(scopeId: string): Promise<MemoryStatus> {
+  async currentScope(threadId: string) {
+    this.scopeOf(threadId);
+    await this.caughtUp(threadId, why => new MemoryError(why));
+    return this.scopeOf(threadId).id;
+  }
+
+  async status(scopeId: string, threadId?: string): Promise<MemoryStatus> {
     const scope = this.store.scope(scopeId);
     if (!scope) throw new MemoryError(`Unknown memory scope ${scopeId}.`);
     const messages = this.store.count(scopeId);
@@ -798,10 +827,12 @@ export class ChatMemory {
         return { threadId: t.threadId, title: facts?.title ?? null, providerId: facts?.providerId ?? null, compactTokens: this.compactLimit(scope, facts ? facts.providerId : undefined), compactedAt: t.compactedAt, compactError: t.compactError };
       }),
     );
+    const selected = threads.find(t => t.threadId === threadId);
+    const mode = selected?.providerId && !this.supportsOptChat(selected.providerId) ? "regular" : scope.mode;
     const problems: string[] = [];
     const name = (t: (typeof threads)[number]) => (t.title ? `"${t.title}"` : t.threadId);
     // A thread that no longer compacts (a UniiChat one): an error recorded while it did is history.
-    for (const t of threads) if (t.compactTokens > 0 && t.compactError !== null) problems.push(`Compacting ${name(t)} failed: ${t.compactError}. It is tried again after its next turns.`);
+    for (const t of threads) if (t.compactTokens > 0 && t.compactError !== null) problems.push(`Compacting ${name(t)} failed: ${t.compactError}.`);
     const ready = this.ready(scopeId);
     const failed = builder?.failedLines() ?? [];
     if (failed.length)
@@ -809,8 +840,8 @@ export class ChatMemory {
     if (builder?.status.state === "unavailable") problems.push(`The summarizer is unavailable: ${builder.status.detail}`);
     return {
       scope: { id: scope.id, owner: scope.owner },
-      mode: scope.mode,
-      compactTokens: this.compactLimit(scope),
+      mode,
+      compactTokens: selected?.compactTokens ?? this.compactLimit(scope),
       compactTokensOverride: scope.compactTokens,
       threads,
       log: { messages, bytes: totals.logBytes },

@@ -126,7 +126,7 @@ describe("W635: eligibility is rechecked after its async lookups", () => {
     return f;
   };
 
-  it("retries a failed UniiChat compaction of Antigravity from the sweep, not a Claude Code one's", async () => {
+  it("retries a failed UniiChat compaction of Antigravity from the sweep, not an OptChat ACP one's", async () => {
     const f = fixture();
     await f.attach("initiatives", "p", f.thread("agy", { providerId: "acp-antigravity" }), f.thread("cc"));
     f.store.handle.prepare(`UPDATE threads SET compact_error = '503', compact_tries = 1`).run();
@@ -165,4 +165,40 @@ describe("W635: eligibility is rechecked after its async lookups", () => {
     expect(compacts).toBe(0);
     expect(f.store.thread("agy")!.compactedSeq).toBeNull();
   });
+});
+
+it("remembers a provider's unsupported-compaction 409 across snapshots and reloads", async () => {
+  const f = await regular();
+  let reads = 0;
+  let calls = 0;
+  const sdk = {
+    list: async () => usage(400_000).map(row => ({ ...row, seq: ++reads })),
+    compact: async () => {
+      calls++;
+      throw Object.assign(new Error('Provider "acp-antigravity" does not support manual context compaction'), { status: 409 });
+    },
+  };
+  const signal = new AbortController().signal;
+  await compaction(f, sdk).afterIdle("coord", signal);
+  await f.reload();
+  due(f);
+  await compaction(f, sdk).afterIdle("coord", signal);
+  expect(f.store.compactFailures(3)).toEqual([]);
+  expect([reads, calls]).toEqual([1, 1]);
+});
+
+it("retries a transient busy-thread 409 once the retry is due", async () => {
+  const f = await regular();
+  let calls = 0;
+  const c = compaction(f, {
+    list: async () => usage(400_000),
+    compact: async () => {
+      if (++calls === 1) throw Object.assign(new Error("Context can only be compacted while the thread is idle or errored"), { status: 409 });
+    },
+  });
+  const signal = new AbortController().signal;
+  expect(await c.afterIdle("coord", signal)).toBe(false);
+  expect(f.store.compactFailures(3)).toEqual(["coord"]);
+  due(f);
+  expect(await c.afterIdle("coord", signal)).toBe(true);
 });

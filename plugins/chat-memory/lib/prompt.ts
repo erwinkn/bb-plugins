@@ -1,4 +1,4 @@
-import { TARGET_BYTES, LIMIT, bytes, children, label, end, renderLine, type NodeRef, type Nodes } from "./tree";
+import { TARGET_BYTES, children, label, end, renderLine, type NodeRef, type Nodes } from "./tree";
 import type { MemoryMessage } from "./log";
 
 /**
@@ -70,8 +70,8 @@ Use the space up to the limit, and give it by value:
 Avoid omissions. Name a minor item in a word or two rather than drop it: an
 absent item can never be found. Copy names, numbers, ids, paths and errors
 exactly. Tag each item with its kind ("user: ...; echo: ..."), and credit quoted
-text to its real author. Never make anything look further along than it was. If
-told the line is too long, shorten it. Non-ASCII characters cost 2-4 bytes.
+text to its real author. Never make anything look further along than it was.
+Non-ASCII characters cost 2-4 bytes.
 
 # Mistakes to avoid
 
@@ -154,7 +154,7 @@ export const stamp = (at: number) => `${new Date(at).toISOString().slice(0, 16).
 export const turnMessage = (at: number, text: string, lines: readonly string[] = []) =>
   `${lines.length ? `<chat>\n${lines.join("\n")}\n</chat>\n\n` : ""}Now: ${stamp(at)}.\n\nNew message:\n${text}`;
 
-/** What a compaction asks for, first and after a line too long: a budget, and a ruler of its length. */
+/** What a compaction asks for: a budget, and a ruler of its length. */
 const BUDGET = `at most ${TARGET_BYTES} bytes (about 60 words), the length of this ruler:\n${"-".repeat(TARGET_BYTES)}`;
 
 /** A message as a compaction's <input> and as zoom(id, 1) shows it. */
@@ -167,18 +167,6 @@ export function task(node: NodeRef, nodes: Nodes, message?: Pick<MemoryMessage, 
   const [a, b] = children(node);
   return `Compaction: merge lines ${label(a)} and ${label(b)}, adjacent, into one line of ${BUDGET}\n<chat> may hold their messages, ${label(node).split("+")[0]} to ${end(node)}, in more detail: take details of them from there too.\n<input>\n${renderLine(a, nodes)}\n${renderLine(b, nodes)}\n</input>`;
 }
-
-/**
- * The follow-up for a line over the limit, in the same conversation: its size, and the same budget
- * again. W315: Luna overshoots its ask; asked to cut "just enough" it cut ~10% a try (3.5 calls a
- * line), so a retry asked for 384 bytes. W574 (120 real lines, ranked blind by Opus): asked for
- * 448 first and 448 again, 36 retries in 47 fit and the rest are cut, but lines keep ~35 more bytes
- * than asked for 384 and won 35-10; cutting the first reply with no retry lost 5-42, and a third
- * try for the cut ones lost 3-8 to the cut line. UniiChat's retry (a fresh call showing where the
- * limit cuts the line) shrank lines ~5% a try: 1 line in 5 still over after 5 tries.
- */
-export const tooLong = (line: string) =>
-  `Too long: your line is ${bytes(line)} bytes, over the ${LIMIT}-byte limit. Write the whole line again for the same <input> in ${BUDGET}\nDrop or shorten the least valuable items; keep the user's words and lasting effects.`;
 
 /** A reply as a line: no fences, tags or id+n| head. */
 export const cleanLine = (text: string) =>

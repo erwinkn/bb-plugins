@@ -30,11 +30,14 @@ it("keeps unaccepted queued input durable across a completed turn and restart, t
  await f.memory.ingest("w"); expect(f.log(s)).toEqual(["user: first","user: later"]);
  await f.memory.ingest("w"); expect(f.log(s)).toHaveLength(2);
 });
-it("coalesces a burst of 1000 already-debounced semantic notifications to at most two page reads",async()=>{
- const f=fixture(); await f.attach("initiatives","p",f.thread("w")); f.reads.length=0;
+it("ignores 1000 streaming notifications and catches up on demand",async()=>{
+ const f=fixture(); await f.attach("initiatives","p",f.thread("w")); f.reads.length=0; f.turn("w","first","reply");
  const {makeThreadResponse}=await import("@get-bb/plugin-sdk/testing");
  await Promise.all(Array.from({length:1000},()=>f.harness.behavior.emitThreadEvent("experimental_thread.events",{thread:makeThreadResponse({id:"w"}),sequence:100} as never)));
- await f.memory.settled(); expect(f.reads.length).toBeLessThanOrEqual(2);
+ await f.memory.settled(); expect(f.reads).toHaveLength(0);
+ const answer = await f.harness.behavior.callRpc("read", { threadId: "w" });
+ expect(answer).toMatchObject({ messages: 2 });
+ await f.idle("w"); expect(f.log("initiatives:p")).toEqual(["user: first","agent: reply"]);
 });
 it("keeps accepted inputs from a prior scope out of a new private worker scope",async()=>{
  const f=fixture();const old=await f.attach("initiatives","p",f.thread("w"));const id=f.say("w","pending old scope");

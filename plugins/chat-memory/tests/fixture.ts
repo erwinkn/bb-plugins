@@ -112,14 +112,14 @@ export function fixture() {
       const hook = harness.inspection.registrations.hooks["message.dispatch"]!;
       return hook(
         makeMessageDispatchHookContext({
-          thread: makeThreadResponse({ id: threadId, providerId: t?.providerId ?? "claude-code" }),
-          requestedExecution: { providerId: options.providerId ?? t?.providerId ?? "claude-code", model: null, reasoningLevel: null, serviceTier: null, permissionMode: null },
+          thread: makeThreadResponse({ id: threadId, providerId: t?.providerId ?? "acp-cursor" }),
+          requestedExecution: { providerId: options.providerId ?? t?.providerId ?? "acp-cursor", model: null, reasoningLevel: null, serviceTier: null, permissionMode: null },
           attempt: options.attempt ?? "start-turn",
         } as never),
       );
     },
     thread(id: string, facts: Partial<Thread> = {}) {
-      threads.set(id, { providerId: "claude-code", title: null, originPluginId: null, parentThreadId: null, status: "idle", ...facts });
+      threads.set(id, { providerId: "acp-cursor", title: null, originPluginId: null, parentThreadId: null, status: "idle", ...facts });
       return id;
     },
     /** The user (or a sender) sends a message: BB records its request; returns its request id. */
@@ -206,7 +206,7 @@ export function fixture() {
       harness.behavior.resolveAgentConfiguration(
         makePluginAgentConfigurationContext({
           thread: { id: threadId, title: null, parentThreadId: options.parentThreadId ?? null, sourceThreadId: null },
-          provider: { id: options.providerId ?? "claude-code", model: "opus", capabilities: { supportsNativeUserQuestion: false } },
+          provider: { id: options.providerId ?? threads.get(threadId)?.providerId ?? "acp-cursor", model: "opus", capabilities: { supportsNativeUserQuestion: false } },
           // As BB's fork gives it: the origin plugin's metadata on the thread.
           origin: { kind: null, pluginId: options.origin ?? null, ...(options.origin ? { pluginMetadata: threads.get(threadId)?.metadata ?? {} } : {}) },
         } as never),

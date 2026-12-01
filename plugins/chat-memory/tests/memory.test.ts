@@ -193,14 +193,16 @@ describe("T145 switching (D452, D458, D460)", () => {
     await f.attach(
       "initiatives",
       "prj_1",
-      f.thread("a"),
+      f.thread("a", { providerId: "claude-code" }),
       f.thread("c", { providerId: "codex", title: "Codex talk" }),
       f.thread("g", { providerId: "acp-antigravity", title: "Antigravity coord" }),
       f.thread("u", { providerId: "acp-cursor", title: "Cursor coord" }),
     );
     expect((await f.memory.status("initiatives:prj_1")).problems).toEqual([]);
-    // Claude Code and ACP agents (but Antigravity) get the hidden turn hook; other providers get memory_read/memory_zoom and proceed normally.
-    expect(await toolNames(f, "a", { providerId: "claude-code" })).toEqual([TURN_CONTEXT_TOOL, "memory_read", "memory_zoom"]);
+    expect(await f.harness.behavior.callRpc("status", { threadId: "a" })).toMatchObject({ mode: "regular", compactTokens: 300_000 });
+    expect(await f.harness.behavior.callRpc("status", { threadId: "u" })).toMatchObject({ mode: "optchat", compactTokens: 0 });
+    // The attach RPC grants tools without configure-time origin metadata.
+    expect(await toolNames(f, "a", { providerId: "claude-code" })).toEqual(["memory_read", "memory_zoom"]);
     expect(await toolNames(f, "g", { providerId: "acp-antigravity" })).toEqual(["memory_read", "memory_zoom"]);
     expect(await toolNames(f, "u", { providerId: "acp-cursor" })).toEqual([TURN_CONTEXT_TOOL, "memory_read", "memory_zoom"]);
     expect(await toolNames(f, "c", { providerId: "codex" })).toEqual(["memory_read", "memory_zoom"]);
@@ -258,12 +260,12 @@ describe("T145 compaction", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(f.compacts).toEqual(["a"]);
     expect(f.memory.compactLimit({ mode: "optchat", compactTokens: 90_000 })).toBe(0);
-    expect(f.memory.compactLimit({ mode: "optchat", compactTokens: 90_000 }, "claude-code")).toBe(0);
+    expect(f.memory.compactLimit({ mode: "optchat", compactTokens: 90_000 }, "claude-code")).toBe(90_000);
     expect(f.memory.compactLimit({ mode: "optchat", compactTokens: 90_000 }, "acp-antigravity")).toBe(90_000);
     expect(f.memory.compactLimit({ mode: "optchat", compactTokens: null }, "codex")).toBe(300_000);
   });
 
-  it("compacts an oversized Antigravity session in a UniiChat scope, not a Claude Code one", async () => {
+  it("compacts an oversized Antigravity session in a UniiChat scope, not an OptChat ACP one", async () => {
     const f = fixture();
     await f.attach("initiatives", "prj_1", f.thread("coord"), f.thread("agy", { providerId: "acp-antigravity" }));
     for (const id of ["coord", "agy"]) {
@@ -296,7 +298,7 @@ describe("T145 reads", () => {
 });
 
 describe("OptChat admission with a failing history view", () => {
-  it("refuses a Claude Code turn but lets an Antigravity one proceed", async () => {
+  it("refuses an OptChat ACP turn but lets an Antigravity one proceed", async () => {
     const f = fixture();
     f.memory.ceiling = 300;
     const scope = await f.attach("initiatives", "p", f.thread("cc"), f.thread("agy", { providerId: "acp-antigravity" }));
@@ -311,8 +313,8 @@ describe("OptChat admission with a failing history view", () => {
 });
 
 describe("OptChat on ACP providers", () => {
-  it("supports Claude Code and every ACP agent but Antigravity, by its acp- id or its family in BB's provider list", () => {
-    expect(supportsOptChat("claude-code")).toBe(true);
+  it("supports every ACP agent but Antigravity, by its acp- id or its family in BB's provider list", () => {
+    expect(supportsOptChat("claude-code")).toBe(false);
     expect(supportsOptChat("acp-cursor")).toBe(true);
     expect(supportsOptChat("acp-antigravity")).toBe(false);
     expect(supportsOptChat("acp-antigravity", new Set(["acp-antigravity"]))).toBe(false);

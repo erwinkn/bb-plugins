@@ -196,18 +196,6 @@ describe("W225 a bounded tree in memory (P1)", () => {
 });
 
 describe("W225 builder edges (P2)", () => {
-  it("still pauses for a 429 that refuses a length retry, keeping the line it had", async () => {
-    let calls = 0;
-    const { store, nodes } = treeStore(1);
-    const b = new TreeBuilder(store, emptyViews(), options(async () => (++calls === 1 ? ok("x".repeat(600)) : { ok: false, reason: "rate-limited", error: "429", retryAfterMs: 30_000 }), 1));
-    await b.run(new AbortController().signal);
-    expect(calls).toBe(2);
-    // Still over the limit: cut to fit, marked (W442).
-    expect(nodes.get(key(0, 0))!.text).toBe(`${"x".repeat(570)} [cut]`);
-    expect(b.status.state).toBe("backoff");
-    expect(b.status.until).toBeGreaterThan(Date.now() + 20_000);
-  });
-
   it("keeps a line that failed three times failed, never cut to fit, and holding no feed slot (D458)", async () => {
     const { store, nodes } = treeStore(128);
     const b = new TreeBuilder(store, emptyViews(), options(async () => ({ ok: false, reason: "failed", error: "400" })));

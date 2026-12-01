@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import type { TreeStore } from "./builder";
 import { withSize, type IngestState, type LogEntry, type MemoryKind, type MemoryMessage } from "./log";
@@ -48,6 +49,8 @@ export const MIGRATIONS = [
   `ALTER TABLE log ADD COLUMN uses INTEGER`,
   // W587: of cost_usd, what calls paid on the OpenAI key directly, outside the Pooler.
   `ALTER TABLE trees ADD COLUMN direct_usd REAL NOT NULL DEFAULT 0`,
+  `CREATE TABLE log_generations (scope TEXT PRIMARY KEY, generation TEXT NOT NULL)`,
+  `CREATE TABLE expired_generations (generation TEXT PRIMARY KEY)`,
 ];
 
 export const MEMORY_MODES = ["regular", "optchat"] as const;
@@ -142,11 +145,48 @@ const thread = (row: Row): MemoryThread => ({
 
 /** compacted_seq when reading the thread's context size failed: no snapshot is known. */
 export const READ_FAILED = -1;
+export const COMPACT_UNSUPPORTED = -2;
 
 /** The plugin's tables, on its one connection (BB closes it when the plugin stops). */
 export class MemoryStore {
   private statements = new Map<string, Database.Statement>();
-  constructor(readonly handle: Database.Database, readonly now: () => number = Date.now) {}
+  private generations: Map<string, string>;
+  constructor(readonly handle: Database.Database, readonly now: () => number = Date.now) {
+    this.generations = new Map(handle.prepare("SELECT scope, generation FROM log_generations").raw().all() as [string, string][]);
+  }
+  private generation(scope: string) {
+    return this.generations.get(scope) ?? scope;
+  }
+
+  inactiveSince(scope: string, cutoff: number) {
+    return !!this.sql(`SELECT 1 FROM trees t JOIN scopes s ON s.id = t.scope
+      WHERE s.id = ? AND s.updated_at <= ? AND t.updated_at <= ? AND t.log_bytes > 0`).get(scope, cutoff, cutoff);
+  }
+
+  /** Retire the log and nodes atomically. Even if the scope wakes before physical deletion
+   * finishes, its new messages and tree use different primary keys. Keep its BB event cursor. */
+  expire(scope: string, threadId: string) {
+    const next = randomUUID(); // Logical scope names always contain a colon.
+    this.transaction(() => {
+      this.sql("INSERT INTO expired_generations VALUES (?)").run(this.generation(scope));
+      this.sql("INSERT OR REPLACE INTO log_generations VALUES (?, ?)").run(scope, next);
+      this.sql("DELETE FROM trees WHERE scope = ?").run(scope);
+      const { skipped, unanswered, ...pending } = this.ingestion(threadId, scope);
+      this.saveIngestion(threadId, scope, pending);
+    });
+    this.generations.set(scope, next);
+  }
+
+  /** At most one indexed batch per tick. The durable queue also survives reloads. */
+  reclaimExpired(): boolean {
+    const generation = this.sql("SELECT generation FROM expired_generations LIMIT 1").pluck().get();
+    if (!generation) return false;
+    for (const table of ["log", "nodes"]) {
+      if (this.sql(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE scope = ? LIMIT 32)`).run(generation).changes) return true;
+    }
+    this.sql("DELETE FROM expired_generations WHERE generation = ?").run(generation);
+    return true;
+  }
 
   /** A prepared statement, prepared once. */
   private sql(sql: string) {
@@ -223,8 +263,8 @@ export class MemoryStore {
   compactDone(threadId: string) {
     this.sql(`UPDATE threads SET compacted_at = ?, compact_error = NULL WHERE thread_id = ?`).run(this.now(), threadId);
   }
-  compactFailed(threadId: string, error: string) {
-    this.sql(`UPDATE threads SET compact_error = ? WHERE thread_id = ?`).run(error, threadId);
+  compactFailed(threadId: string, error: string, unsupported = false) {
+    this.sql(`UPDATE threads SET compact_error = ?, compacted_seq = CASE WHEN ? THEN ? ELSE compacted_seq END WHERE thread_id = ?`).run(error, Number(unsupported), COMPACT_UNSUPPORTED, threadId);
   }
   /** Its context size was read again after reads failed: that failure is over. Whether it was. */
   compactReadRecovered(threadId: string) {
@@ -232,26 +272,26 @@ export class MemoryStore {
   }
   /** Attached threads whose last compaction failed, fewer than `tries` times: the sweep tries them again (compaction decides whether and when: a UniiChat thread never compacts). */
   compactFailures(tries: number): string[] {
-    return this.sql(`SELECT t.thread_id FROM threads t JOIN scopes s ON s.id = t.scope WHERE t.compact_error IS NOT NULL AND t.compact_tries < ?`).pluck().all(tries) as string[];
+    return this.sql(`SELECT t.thread_id FROM threads t JOIN scopes s ON s.id = t.scope WHERE t.compact_error IS NOT NULL AND t.compacted_seq IS NOT ? AND t.compact_tries < ?`).pluck().all(COMPACT_UNSUPPORTED, tries) as string[];
   }
 
   // The log --------------------------------------------------------------------------
 
   count(scopeId: string) {
-    return Number((this.sql(`SELECT COALESCE(MAX(i) + 1, 0) AS n FROM log WHERE scope = ?`).get(scopeId) as Row).n);
+    return Number((this.sql(`SELECT COALESCE(MAX(i) + 1, 0) AS n FROM log WHERE scope = ?`).get(this.generation(scopeId)) as Row).n);
   }
   message(scopeId: string, i: number): MemoryMessage | null {
-    const row = this.sql(`SELECT * FROM log WHERE scope = ? AND i = ?`).get(scopeId, i) as Row | undefined;
+    const row = this.sql(`SELECT * FROM log WHERE scope = ? AND i = ?`).get(this.generation(scopeId), i) as Row | undefined;
     return row ? message(row) : null;
   }
   messages(scopeId: string, from = 0, to = Number.MAX_SAFE_INTEGER): MemoryMessage[] {
-    return (this.sql(`SELECT * FROM log WHERE scope = ? AND i >= ? AND i < ? ORDER BY i`).all(scopeId, from, to) as Row[]).map(message);
+    return (this.sql(`SELECT * FROM log WHERE scope = ? AND i >= ? AND i < ? ORDER BY i`).all(this.generation(scopeId), from, to) as Row[]).map(message);
   }
   /** Where the messages before `cut` that fit in `budget` bytes together begin, counting back from `cut`. */
   tailStart(scopeId: string, cut: number, budget: number) {
     let start = cut;
     let total = 0;
-    for (const row of this.sql(`SELECT i, size FROM log WHERE scope = ? AND i < ? ORDER BY i DESC`).iterate(scopeId, cut) as IterableIterator<Row>) {
+    for (const row of this.sql(`SELECT i, size FROM log WHERE scope = ? AND i < ? ORDER BY i DESC`).iterate(this.generation(scopeId), cut) as IterableIterator<Row>) {
       total += Number(row.size);
       if (total > budget) break;
       start = Number(row.i);
@@ -273,12 +313,12 @@ export class MemoryStore {
       const fresh = acceptedPending ? entries : entries.filter((e) => (e.seq ?? 0) > t.cursor);
       for (const entry of fresh) {
         const m = withSize(entry, i++);
-        insert.run(t.scope, m.i, m.kind, m.text, m.size, m.at, m.threadId, m.seq, m.sourcePart ?? null, m.requestId ?? null, m.endSeq ?? null, m.uses ?? null);
+        insert.run(this.generation(t.scope), m.i, m.kind, m.text, m.size, m.at, m.threadId, m.seq, m.sourcePart ?? null, m.requestId ?? null, m.endSeq ?? null, m.uses ?? null);
         size += m.size;
       }
       if (size) {
         this.ensureTree(t.scope);
-        this.sql(`UPDATE trees SET log_bytes = log_bytes + ? WHERE scope = ?`).run(size, t.scope);
+        this.sql(`UPDATE trees SET log_bytes = log_bytes + ?, updated_at = ? WHERE scope = ?`).run(size, this.now(), t.scope);
       }
       this.sql(`UPDATE threads SET cursor = ? WHERE thread_id = ? AND cursor < ?`).run(through, threadId, through);
       return { scope: t.scope, appended: fresh.length };
@@ -286,7 +326,7 @@ export class MemoryStore {
   }
 
   leavesBuilt(scopeId: string) {
-    return Number(this.sql(`SELECT COUNT(*) FROM nodes WHERE scope = ? AND l = 0`).pluck().get(scopeId));
+    return Number(this.sql(`SELECT COUNT(*) FROM nodes WHERE scope = ? AND l = 0`).pluck().get(this.generation(scopeId)));
   }
   /**
    * The thread's ingestion state in `scope`. A thread moved to another scope starts it afresh: the
@@ -306,21 +346,21 @@ export class MemoryStore {
   }
   /** First historical message from the incoming request, if its acceptance was logged before the turn asked for its context. */
   requestCut(scope: string, threadId: string, requestId: string, legacySeq?: number) {
-    const exact = this.sql(`SELECT MIN(i) FROM log WHERE scope = ? AND thread_id = ? AND request_id = ?`).pluck().get(scope, threadId, requestId) as number | null;
+    const exact = this.sql(`SELECT MIN(i) FROM log WHERE scope = ? AND thread_id = ? AND request_id = ?`).pluck().get(this.generation(scope), threadId, requestId) as number | null;
     if (exact !== null) return exact;
     // D565: a resend skipped as identical has no row; its cut was saved when it was accepted.
     const skipped = this.ingestion(threadId, scope).skipped?.find((s) => s.requestId === requestId);
     if (skipped) return skipped.cut;
     if (legacySeq === undefined) return null;
     // Old rows have no acceptance identity. Only an exact non-retry source event is safe.
-    return this.sql(`SELECT MIN(i) FROM log WHERE scope = ? AND thread_id = ? AND request_id IS NULL AND seq = ?`).pluck().get(scope, threadId, legacySeq) as number | null;
+    return this.sql(`SELECT MIN(i) FROM log WHERE scope = ? AND thread_id = ? AND request_id IS NULL AND seq = ?`).pluck().get(this.generation(scope), threadId, legacySeq) as number | null;
   }
 
   // The tree -------------------------------------------------------------------------
 
   /** A built node's text, by its primary key: views and zooms read nodes one by one, never the tree. */
   node(scopeId: string, l: number, i: number) {
-    const text = this.sql(`SELECT text FROM nodes WHERE scope = ? AND l = ? AND i = ?`).pluck().get(scopeId, l, i) as string | undefined;
+    const text = this.sql(`SELECT text FROM nodes WHERE scope = ? AND l = ? AND i = ?`).pluck().get(this.generation(scopeId), l, i) as string | undefined;
     return text ?? null;
   }
   views(scopeId: string): Views {
@@ -357,11 +397,11 @@ export class MemoryStore {
       messageCount: () => this.count(scopeId),
       message: (i) => this.message(scopeId, i),
       node: (l, i) => this.node(scopeId, l, i),
-      built: (l, from, to) => (this.sql(`SELECT i FROM nodes WHERE scope = ? AND l = ? AND i >= ? AND i < ? ORDER BY i`).pluck().all(scopeId, l, from, to) as number[]).map(Number),
+      built: (l, from, to) => (this.sql(`SELECT i FROM nodes WHERE scope = ? AND l = ? AND i >= ? AND i < ? ORDER BY i`).pluck().all(this.generation(scopeId), l, from, to) as number[]).map(Number),
       saveNode: (l, i, text, how, tries) => {
         if (bytes(text) > LIMIT) throw new Error(`Memory node exceeds the ${LIMIT}-byte storage cap`);
         this.transaction(() => {
-          const added = this.sql(`INSERT OR IGNORE INTO nodes (scope, l, i, text, how, tries, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(scopeId, l, i, text, how, tries, this.now());
+          const added = this.sql(`INSERT OR IGNORE INTO nodes (scope, l, i, text, how, tries, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(this.generation(scopeId), l, i, text, how, tries, this.now());
           if (!added.changes) return;
           ensure();
           this.sql(`UPDATE trees SET nodes = nodes + 1, fallbacks = fallbacks + ? WHERE scope = ?`).run(how === "fallback" ? 1 : 0, scopeId);

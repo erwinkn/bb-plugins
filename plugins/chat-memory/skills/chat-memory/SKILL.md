@@ -31,11 +31,11 @@ Without a thread id, the CLI reads the calling thread's memory.
 
 ## Modes
 
-A memory's mode follows its role and nobody switches it (R3): an Adventure coordinator or private worker scope owned by Initiatives is
-UniiChat, every personal scope stays Regular. Agents never write it, and no tool or command does.
+Personal memories use Regular mode. Adventure coordinators and private workers use
+UniiChat on supported ACP providers. Claude Code uses Regular mode on BB 0.50.1.
 
-- Regular: one long session, compacted past 300k tokens.
-- UniiChat: each turn is a fresh session over the memory view (Claude Code and ACP agents). When the view
+- Regular keeps one session and requests compaction above the configured limit (300k tokens by default).
+- UniiChat starts each turn in a fresh session over the memory view on ACP agents except Antigravity. When the view
   lags, the message still goes at once: a summary missing after a few seconds shows as its
   message's start. Past the view's ceiling the turn waits up to 90 s, then fails visibly; a failure
   preserves the message and never runs the old session.

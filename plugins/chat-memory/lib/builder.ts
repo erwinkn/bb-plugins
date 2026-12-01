@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { MemoryMessage } from "./log";
-import { cleanLine, messageText, task, tooLong } from "./prompt";
+import { cleanLine, messageText, task } from "./prompt";
 import { usageCost, type Attribution, type InputItem, type ReplyShape, type SummarizerRequest, type SummarizerResult, type Usage } from "./summarizer";
 import { LIMIT, NodeCache, VIEW_BYTES, bytes, capLine, children, contextLines, end, feed, key, label, settleViews, viewBytes, type NodeRef, type ViewBounds, type Views } from "./tree";
 
@@ -17,7 +17,7 @@ export interface TreeStore {
   recordCall(call: { usage: Usage; cost: number; direct?: number; ms: number; tries: number }): void;
 }
 /**
- * model: a summarizer call (ending in CUT when its shortest reply was still too long); free: fits
+ * model: a summarizer call (ending in CUT when its reply was still too long); free: fits
  * as is; fallback: its input cut to fit (CUT) after the summarizer answered empty 3 times (a line
  * that fails any other way stays unbuilt, D458), and by the Initiatives builder before T145
  * (imported lines).
@@ -47,8 +47,6 @@ export type BuilderStatus =
   | { state: "idle" | "building"; detail: null; until: null }
   | { state: "backoff" | "unavailable"; detail: string; until: number };
 
-/** A reply over LIMIT is asked again once; the shorter of the two is cut to fit if it still is over. */
-const ATTEMPTS = 2;
 /** Nodes of one level that one step of the load's recovery reads, before yielding the event loop. */
 const RECOVER_SLICE = 4096;
 const FAILURES = 3;
@@ -68,8 +66,7 @@ const BACKOFF = { min: 15_000, max: 10 * 60_000, unavailable: 10 * 60_000 };
 
 type Pause = { reason: "rate-limited" | "transient" | "unavailable"; error: string; retryAfterMs?: number };
 type Outcome =
-  /** pause: a length retry was refused after an earlier try gave a line; the line stands, new calls wait. */
-  | { kind: "built"; pause?: Pause }
+  | { kind: "built" }
   | { kind: "failed"; error: string }
   | ({ kind: "pause" } & Pause)
   | { kind: "aborted" };
@@ -78,9 +75,8 @@ type Outcome =
  * Builds one scope's tree in the background, as the gist and W216 do: message nodes start
  * once fewer than `concurrency` earlier ones are unbuilt, a merge starts once both halves are
  * built, and ready nodes wait in a queue (never found by scanning the tree). Up to `concurrency`
- * calls run at once; a call waits while another is writing the same cached prefix. A line over
- * The model is asked for 448 bytes; a reply over 576 bytes is asked again once in the same conversation, for 448 again; if the shorter reply is still
- * over, it is cut at a word boundary and ends in " [cut]" (logged), never cut silently.
+ * calls run at once; a call waits while another is writing the same cached prefix. The first nonempty
+ * reply is cut to LIMIT bytes when necessary.
  *
  * run() returns when everything logged so far is built, or when its signal aborts: calls in
  * flight are cancelled and their nodes queued again, and nothing more is written. 429s pause
@@ -419,8 +415,7 @@ export class TreeBuilder {
       this.failures.delete(k);
       this.empties.delete(k);
       this.errors.delete(k);
-      if (outcome.pause) this.pause(outcome.pause);
-      else this.backoffMs = 0;
+      this.backoffMs = 0;
       return;
     }
     // Stopped: nothing more is read or written; the node waits for the next run.
@@ -459,7 +454,7 @@ export class TreeBuilder {
     this.status = { state: unavailable ? "unavailable" : "backoff", detail: error, until: this.pauseUntil };
   }
 
-  /** One compaction: the compaction view up to the node as context, then the task; retries in the same conversation. */
+  /** One compaction: the compaction view up to the node as context, then the task. */
   private async compact(node: NodeRef, signal: AbortSignal): Promise<Outcome> {
     const lines = contextLines(node, this.views.compaction, this.nodes);
     const message = node[0] === 0 ? this.store.message(node[1]) : undefined;
@@ -476,65 +471,34 @@ export class TreeBuilder {
       release();
       if (this.writers.get(prefix) === writing) this.writers.delete(prefix);
     };
-    const usage: Usage = { input: 0, cached: 0, output: 0, reasoning: 0 };
-    // Priced per call, at the answering model's rates; direct: what the OpenAI key paid (W587).
-    let cost = 0;
-    let direct = 0;
-    let input = compactionInput(lines, task(node, this.nodes, message ?? undefined));
-    let best: string | null = null;
-    let tries = 0;
-    let outcome: Outcome | null = null;
-    let pause: Pause | undefined;
+    const input = compactionInput(lines, task(node, this.nodes, message ?? undefined));
     const timeoutMs = CALL_TIMEOUT_MS * 2 ** (this.failures.get(key(...node)) ?? 0);
     try {
-      for (let a = 0; a < ATTEMPTS; a++) {
-        const request = { instructions: this.options.instructions(), input, effort: this.options.effort(), cacheKey: this.options.cacheKey, attribution: this.options.attribution?.(), signal, timeoutMs, onStart: started };
-        const r = await this.options.summarize(request, () => this.urgent(node));
-        started();
-        tries++;
-        if (r.usage) {
-          addUsage(usage, r.usage);
-          const c = usageCost(r.usage, r.model);
-          cost += c;
-          if (r.direct) direct += c;
-        }
-        if (!r.ok) {
-          if (r.reason === "aborted") outcome = { kind: "aborted" };
-          else if (r.reason === "failed" || r.reason === "timeout") {
-            if (best === null) outcome = { kind: "failed", error: r.error };
-          } else {
-            const refused: Pause = { reason: r.reason, error: r.error, retryAfterMs: r.retryAfterMs };
-            // After a line, a refused retry keeps that line, but new calls still wait out the refusal.
-            if (best === null) outcome = { kind: "pause", ...refused };
-            else pause = refused;
-          }
-          break;
-        }
-        const line = cleanLine(r.text);
-        if (!line) {
-          this.options.log?.(`Memory line ${label(node)} got an empty reply (attempt ${a + 1}, ${r.text.length} characters before cleaning): ${JSON.stringify(r.shape ?? null)}`);
-          if (best === null) {
-            const k = key(...node);
-            this.empties.set(k, [...(this.empties.get(k) ?? []), ...(r.shape ? [r.shape] : [])]);
-            outcome = { kind: "failed", error: EMPTY_REPLY };
-          }
-          break;
-        }
-        if (best === null || bytes(line) < bytes(best)) best = line;
-        if (bytes(line) <= LIMIT) break;
-        input = [...input, { role: "assistant", content: [{ type: "output_text", text: r.text }] }, { role: "user", content: [{ type: "input_text", text: tooLong(line) }] }];
+      const r = await this.options.summarize({ instructions: this.options.instructions(), input, effort: this.options.effort(), cacheKey: this.options.cacheKey, attribution: this.options.attribution?.(), signal, timeoutMs, onStart: started }, () => this.urgent(node));
+      if (signal.aborted) return { kind: "aborted" };
+      if (r.usage && (r.usage.input || r.usage.output)) {
+        const cost = usageCost(r.usage, r.model);
+        this.store.recordCall({ usage: r.usage, cost, direct: r.direct ? cost : 0, ms: this.now() - t0, tries: 1 });
       }
+      if (!r.ok) {
+        if (r.reason === "aborted") return { kind: "aborted" };
+        if (r.reason === "failed" || r.reason === "timeout") return { kind: "failed", error: r.error };
+        return { kind: "pause", reason: r.reason, error: r.error, retryAfterMs: r.retryAfterMs };
+      }
+      const line = cleanLine(r.text);
+      if (!line) {
+        this.options.log?.(`Memory line ${label(node)} got an empty reply (${r.text.length} characters before cleaning): ${JSON.stringify(r.shape ?? null)}`);
+        const k = key(...node);
+        this.empties.set(k, [...(this.empties.get(k) ?? []), ...(r.shape ? [r.shape] : [])]);
+        return { kind: "failed", error: EMPTY_REPLY };
+      }
+      const capped = capLine(line);
+      if (capped !== line) this.options.log?.(`Memory line ${label(node)} cut from ${bytes(line)} to ${LIMIT} bytes.`);
+      this.build(node, capped, "model", 1);
+      return { kind: "built" };
     } finally {
       started();
-      // Once stopped the store may already be closed: nothing more is written.
-      if (!signal.aborted && (usage.input || usage.output)) this.store.recordCall({ usage, cost, direct, ms: this.now() - t0, tries });
     }
-    if (outcome) return outcome;
-    if (signal.aborted) return { kind: "aborted" };
-    const line = capLine(best!);
-    if (line !== best) this.options.log?.(`Memory line ${label(node)} cut to ${LIMIT} bytes: its shortest reply in ${tries} tries was ${bytes(best!)} bytes.`);
-    this.build(node, line, "model", tries);
-    return pause ? { kind: "built", pause } : { kind: "built" };
   }
 }
 
@@ -555,13 +519,6 @@ export function compactionInput(lines: readonly string[], taskText: string): Inp
   const text = (some: readonly string[]) => some.map((line) => `${line}\n`).join("");
   const user: InputItem = { role: "user", content: [{ type: "input_text", text: `${n ? "" : "<chat>\n"}${text(lines.slice(n))}</chat>\n${taskText}` }] };
   return n ? [{ role: "developer", content: [{ type: "input_text", text: `<chat>\n${text(lines.slice(0, n))}` }] }, user] : [user];
-}
-
-function addUsage(total: Usage, u: Usage) {
-  total.input += u.input;
-  total.cached += u.cached;
-  total.output += u.output;
-  total.reasoning += u.reasoning;
 }
 
 function sleep(ms: number, signal: AbortSignal) {

@@ -336,12 +336,10 @@ describe("W315 a stopped turn stops waiting", () => {
   });
 });
 
-describe("W315 a line too long costs one more call, not four", () => {
-  // W574: asked for 448 bytes, a 20% overshoot (537) fits at once; a 30% one (582) is asked once
-  // more for 448, overshoots again and is cut: never a third call.
+describe("W315 oversized lines need one call", () => {
   it.each([
     [1.2, 1, false],
-    [1.3, 2, true],
+    [1.3, 1, true],
   ])("asks for less than the limit: a summarizer that overshoots its ask by x%s takes %s calls a line (cut: %s)", async (overshoot, perLine, cut) => {
     const texts = new Map<string, string>();
     const store: TreeStore = {

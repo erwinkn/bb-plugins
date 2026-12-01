@@ -109,37 +109,6 @@ describe("W442 builder", () => {
     expect(logs).toEqual([]);
   });
 
-  it("asks once more, for the same budget, and keeps a retry that fits whole", async () => {
-    const { store, nodes } = memoryStore(long(1));
-    const requests: SummarizerRequest[] = [];
-    const logs: string[] = [];
-    const retry = words("0+1", 380);
-    await builder(store, async (r) => (requests.push(r), ok(requests.length === 1 ? words("0+1", 700) : retry)), logs).run(new AbortController().signal);
-    expect(requests).toHaveLength(2);
-    // The first ask states the budget; the retry gives the reply's size and the same budget again.
-    expect(requests[0]!.input.find((m) => m.role === "user")!.content[0]!.text).toContain(`at most ${TARGET_BYTES} bytes`);
-    expect(requests[1]!.input.at(-1)!.content[0]!.text).toMatch(/^Too long: your line is \d+ bytes, over the 576-byte limit\. Write the whole line again for the same <input> in at most 448 bytes/);
-    expect(nodes.get(key(0, 0))).toEqual({ text: retry, how: "model", tries: 2 });
-    expect(logs).toEqual([]);
-  });
-
-  it("cuts the shorter of two replies still over budget at a multi-byte word boundary, with [cut], and logs it", async () => {
-    const { store, nodes } = memoryStore(long(1));
-    const logs: string[] = [];
-    let calls = 0;
-    const first = words("0+1", 900, "日本");
-    const second = words("0+1", 640, "café");
-    await builder(store, async () => ok(++calls === 1 ? first : second), logs).run(new AbortController().signal);
-    expect(calls).toBe(2);
-    const node = nodes.get(key(0, 0))!;
-    expect(node).toMatchObject({ how: "model", tries: 2 });
-    expect(bytes(node.text)).toBeLessThanOrEqual(LIMIT);
-    expect(node.text).not.toContain("�");
-    expect(node.text.endsWith(` café${CUT}`)).toBe(true);
-    expect(cutFrom(node.text, second)).toBe(true);
-    expect(logs).toEqual([`Memory line 0+1 cut to 576 bytes: its shortest reply in 2 tries was ${bytes(second)} bytes.`]);
-  });
-
   it("leaves no path that saves a line over 576 bytes, or cut without [cut]", async () => {
     // One script per exit of a call: a refused, timed-out or empty retry after a reply over
     // budget, two replies over budget, three empty replies (the fallback, D500), and plain ones.

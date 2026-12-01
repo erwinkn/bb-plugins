@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { addAbortListener } from "node:events";
 import { dirname, join } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
@@ -53,7 +54,7 @@ export default function plugin(bb: BbPluginApi) {
     thread: async (threadId): Promise<ThreadFacts | null> => {
       try {
         const t = await bb.sdk.threads.get({ threadId });
-        return { providerId: t.providerId, title: t.title ?? null, originPluginId: t.originPluginId ?? null, archived: !!(t.archivedAt || t.deletedAt) };
+        return { providerId: t.providerId, title: t.title ?? null, originPluginId: t.originPluginId ?? null, archived: !!(t.archivedAt || t.deletedAt), archivedAt: t.archivedAt };
       } catch (error) {
         if (notFound(error)) return null;
         throw error;
@@ -89,11 +90,11 @@ export default function plugin(bb: BbPluginApi) {
       if (caller.kind !== "plugin") throw new MemoryError("A memory's priority is set by the plugin that owns it.");
       return { scope: memory.prioritize(`${caller.pluginId}:${key}`, priority) };
     },
-    read: ({ threadId }) => memory.read(memory.scopeOf(threadId).id),
-    zoom: ({ threadId, id, n, offset, attachment }) => memory.zoomText(memory.scopeOf(threadId).id, id, n, offset, attachment),
+    read: async ({ threadId }) => memory.read(await memory.currentScope(threadId)),
+    zoom: async ({ threadId, id, n, offset, attachment }) => memory.zoomText(await memory.currentScope(threadId), id, n, offset, attachment),
     status: async ({ threadId }) => {
       const scope = store.scopeOf(threadId);
-      return scope ? memory.status(scope.id) : null;
+      return scope ? memory.status(scope.id, threadId) : null;
     },
     // D452: only the user changes a memory (on or off, a Regular scope's compaction limit), from this plugin's app. Plugins are refused here;
     // agents have no tool or CLI that writes. BB gives a client RPC no finer identity, so a local
@@ -128,14 +129,14 @@ export default function plugin(bb: BbPluginApi) {
     name: "memory_read",
     description: "Read your memory view: the whole chat as one-line summaries \"id+n|text\", oldest first. Open a line with memory_zoom.",
     parameters: z.object({}).strict(),
-    execute: async (_input, { threadId }) => JSON.stringify(memory.read(memory.scopeOf(threadId).id)),
+    execute: async (_input, { threadId }) => JSON.stringify(memory.read(await memory.currentScope(threadId))),
   });
   bb.agents.registerTool({
     ...ALWAYS_LOAD,
     name: "memory_zoom",
     description: "Open line id+n of your memory view into the two lines it was made from; n:1 retrieves the canonical semantic message in bounded pages, with source reference and next offset. Use offset for continuation and attachment for an attachment index. Each line starts with the time of its first message.",
     parameters: zoomToolSchema,
-    execute: async ({ id, n, offset, attachment }, { threadId }) => memory.evidence(memory.scopeOf(threadId).id, id, n, offset, attachment),
+    execute: async ({ id, n, offset, attachment }, { threadId }) => memory.evidence(await memory.currentScope(threadId), id, n, offset, attachment),
   });
   // Sessions built while Initiatives owned memory still call initiative_zoom and initiative_read
   // {view:"memory"}: Initiatives keeps both as aliases over this plugin's read and zoom RPCs.
@@ -179,7 +180,6 @@ export default function plugin(bb: BbPluginApi) {
     ingest(thread.id);
     compact(thread.id);
   });
-  bb.events.on("experimental_thread.events", ({ thread }) => ingest(thread.id));
   bb.events.on("thread.failed", ({ thread }) => ingest(thread.id));
   // W568: an archived thread's final copy is logged, but its tree rests until it comes back or starts a turn.
   bb.events.on("thread.archived", ({ thread }) => { memory.threadArchived(thread.id, true); ingest(thread.id); });
@@ -217,6 +217,19 @@ export default function plugin(bb: BbPluginApi) {
     },
   });
 
+  bb.background.service("chat-memory-retention", {
+    async start(signal) {
+      while (!signal.aborted) {
+        const busy = store.reclaimExpired();
+        try {
+          await delay(busy ? 250 : SWEEP_INTERVAL_MS, undefined, { signal });
+        } catch (error) {
+          if (!signal.aborted) throw error;
+        }
+      }
+    },
+  });
+
   bb.background.service("chat-memory-acp-providers", {
     async start(signal) {
       while (!signal.aborted) {
@@ -247,11 +260,11 @@ export default function plugin(bb: BbPluginApi) {
       const [action, ...rest] = args;
       const usage = `Usage: bb ${PLUGIN_ID} status [thread-id] | read [thread-id] | zoom <id> <n> [thread-id]. Only the user changes a memory, from the thread's Memory panel.`;
       try {
-        const scopeOf = (threadId: string | undefined) => memory.scopeOf(threadId ?? ctx.threadId);
+        const threadId = (action === "zoom" ? rest[2] : rest[0]) ?? ctx.threadId ?? "";
         let result: unknown;
-        if (action === "status" && rest.length <= 1) result = await memory.status(scopeOf(rest[0]).id);
-        else if (action === "read" && rest.length <= 1) result = memory.read(scopeOf(rest[0]).id);
-        else if (action === "zoom" && rest.length >= 2 && rest.length <= 3) result = await memory.zoomText(scopeOf(rest[2]).id, Number(rest[0]), Number(rest[1]));
+        if (action === "status" && rest.length <= 1) result = await memory.status(memory.scopeOf(threadId).id, threadId);
+        else if (action === "read" && rest.length <= 1) result = memory.read(await memory.currentScope(threadId));
+        else if (action === "zoom" && rest.length >= 2 && rest.length <= 3) result = await memory.zoomText(await memory.currentScope(threadId), Number(rest[0]), Number(rest[1]));
         else return { exitCode: 2, stderr: usage };
         return { exitCode: 0, stdout: typeof result === "string" ? result : JSON.stringify(result, null, 2) };
       } catch (error) {
