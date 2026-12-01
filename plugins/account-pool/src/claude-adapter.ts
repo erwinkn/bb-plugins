@@ -136,6 +136,7 @@ export function createClaudeAdapter(options: {
         request,
         (account.kind === "api-key" ? account.baseUrl : undefined) ??
           settings.anthropicUpstreamBaseUrl,
+        "claude/",
       ),
     requestHeaders(inbound, _account, secret) {
       const headers = filterRequestHeaders(

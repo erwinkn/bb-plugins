@@ -716,25 +716,28 @@ export function readSeedRows(
   return [...natives, ...refreshes].sort((left, right) => left.at - right.at);
 }
 
-// Quota rows with the last pre-range observation per account for charts. Omit since to replay
-// all retained history when accounting needs each window's high-water baseline.
+// Accounting replays all retained observations for its high-water baseline. Charts need only
+// the most recent observation per account in the preceding quota week and changes in range.
 export function readQuotaRows(
   db: Database.Database,
-  since?: number,
+  range?: { from: number; to: number },
 ): IterableIterator<UsageQuotaRow> {
-  if (since === undefined)
+  if (range === undefined)
     return db
       .prepare("SELECT * FROM usage_quota ORDER BY at, rowid")
       .iterate() as IterableIterator<UsageQuotaRow>;
   return db
     .prepare(
-      `SELECT * FROM usage_quota WHERE at >= COALESCE(
-        (SELECT MIN(last) FROM (
-          SELECT MAX(at) AS last FROM usage_quota WHERE at < ? GROUP BY account_id
-        )), ?)
+      `SELECT * FROM usage_quota WHERE rowid IN (
+         SELECT (SELECT rowid FROM usage_quota q
+                  WHERE q.account_id = recent.account_id AND q.at < @from
+                  ORDER BY q.at DESC, q.rowid DESC LIMIT 1)
+         FROM (SELECT DISTINCT account_id FROM usage_quota
+               WHERE at >= @lookback AND at < @from) recent
+       ) OR (at >= @from AND at < @to)
        ORDER BY at, rowid`,
     )
-    .iterate(since, since) as IterableIterator<UsageQuotaRow>;
+    .iterate({ ...range, lookback: range.from - 7 * DAY_MS }) as IterableIterator<UsageQuotaRow>;
 }
 
 const settingsRowSchema = z.object({ at: z.number(), settings_json: z.string() });

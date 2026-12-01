@@ -297,11 +297,11 @@ export class PoolOperations {
     return { threadId, bypassed };
   }
 
-  async hasUsableEnabledAccount(provider: PoolProvider): Promise<boolean> {
+  async hasUsableEnabledAccount(provider: PoolProvider, kind?: Account["kind"]): Promise<boolean> {
     for (const account of await this.accounts.list()) {
-      if (!account.enabled || account.provider !== provider) continue;
+      if (!account.enabled || account.provider !== provider || (kind && account.kind !== kind)) continue;
       try {
-        await this.accounts.readSecret(account.id);
+        await this.accounts.readSecret(account.id, true);
         return true;
       } catch {
         continue;

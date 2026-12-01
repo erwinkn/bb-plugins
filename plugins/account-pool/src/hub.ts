@@ -387,7 +387,7 @@ export class AccountPoolHub {
     try {
       body = await readBoundedBytes(request.body, ADVISOR_MAX_BODY_BYTES);
     } catch (error) {
-      if (!request.signal.aborted) throw error;
+      if (!requestBodyAborted(request, error)) throw error;
       return adapter.errorResponse(499, "Account Pooler request was canceled.");
     }
     if (body === null)
@@ -562,12 +562,14 @@ export class AccountPoolHub {
         503,
         "Account Pooler is not accepting requests.",
       );
-    return this.forward(
-      request,
-      await readRequestBytes(request),
-      adapter,
-      caller,
-    );
+    let body: Uint8Array;
+    try {
+      body = await readRequestBytes(request);
+    } catch (error) {
+      if (!requestBodyAborted(request, error)) throw error;
+      return adapter.errorResponse(499, "Account Pooler request was canceled.");
+    }
+    return this.forward(request, body, adapter, caller);
   }
 
   async refreshUsage(accountId?: string, force = false): Promise<void> {
@@ -2748,6 +2750,19 @@ async function readBounded(
   } catch {
     return null;
   }
+}
+
+function requestBodyAborted(request: Request, error: unknown): boolean {
+  if (request.signal.aborted) return true;
+  let cause = error;
+  for (let depth = 0; depth < 6 && cause instanceof Error; depth++) {
+    if (cause.name === "AbortError") return true;
+    if ("code" in cause && (
+      cause.code === "ECONNRESET" || cause.code === "ABORT_ERR" || cause.code === "ERR_STREAM_PREMATURE_CLOSE"
+    )) return true;
+    cause = cause.cause;
+  }
+  return false;
 }
 
 // The request body, copied into one buffer chunk by chunk as it arrives. Request.arrayBuffer()

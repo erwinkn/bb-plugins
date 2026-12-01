@@ -435,6 +435,7 @@ describe("queryUsageQuota", () => {
 
   it("returns each account's changes in range with the last one before it", () => {
     const db = database();
+    quota(db, T0 - 90 * DAY, "retired", 0.9, T0 - 89 * DAY);
     quota(db, T0 - 3 * HOUR, "a", 0.1, T0);
     quota(db, T0 - 2 * HOUR, "a", 0.2, T0);
     quota(db, T0 + HOUR, "a", 0.05, T0 + 5 * HOUR);

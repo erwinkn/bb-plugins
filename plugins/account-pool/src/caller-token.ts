@@ -18,8 +18,8 @@ const PROJECT_MARK = ";project=";
 const ID = /^[A-Za-z0-9_-]{1,128}$/u;
 
 // The token for a thread of `projectId`; the bare host token when the id cannot be carried.
-export function callerToken(hostToken: string, projectId: string): string {
-  return ID.test(projectId) ? `${hostToken}${PROJECT_MARK}${projectId}` : hostToken;
+export function callerToken(hostToken: string, projectId: string | null | undefined): string {
+  return projectId != null && ID.test(projectId) ? `${hostToken}${PROJECT_MARK}${projectId}` : hostToken;
 }
 
 // The host token to authenticate, and the project the caller names. A malformed project leaves the

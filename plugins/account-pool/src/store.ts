@@ -56,6 +56,8 @@ export type RoutedThread = z.infer<typeof routedThreadSchema> & {
 };
 
 export class AccountStore {
+  private accountList: Promise<Account[]> | undefined;
+  private readonly secrets = new Map<string, Promise<AccountSecret>>();
   private mutationLock: Promise<void> | null = null;
 
   constructor(
@@ -69,9 +71,23 @@ export class AccountStore {
   }
 
   async list(): Promise<Account[]> {
-    const value = await this.kv.get(ACCOUNTS_KEY);
-    if (value === undefined) return [];
-    return accountsSchema.parse(value);
+    const reading = this.accountList ??= this.kv.get(ACCOUNTS_KEY).then(
+      (value) => value === undefined ? [] : accountsSchema.parse(value),
+    );
+    try {
+      return (await reading).map((account) => ({
+        ...account,
+        ...(account.projects && { projects: [...account.projects] }),
+      }));
+    } catch (error) {
+      if (this.accountList === reading) this.accountList = undefined;
+      throw error;
+    }
+  }
+
+  private async saveAccounts(accounts: Account[]): Promise<void> {
+    await this.kv.set(ACCOUNTS_KEY, accounts);
+    this.accountList = undefined;
   }
 
   async get(id: string): Promise<Account | null> {
@@ -90,11 +106,11 @@ export class AccountStore {
         lastUsedAt: null,
         lastUsedHostId: null,
       });
-      await this.writeSecret(account.id, secret);
+      await this.persistSecret(account.id, secret);
       try {
         const accounts = await this.list();
         accounts.push(account);
-        await this.kv.set(ACCOUNTS_KEY, accounts);
+        await this.saveAccounts(accounts);
       } catch (error) {
         await fs.rm(this.accountSecretPath(account.id), { force: true });
         throw error;
@@ -108,8 +124,9 @@ export class AccountStore {
       const accounts = await this.list();
       const next = accounts.filter((account) => account.id !== id);
       if (next.length === accounts.length) return false;
-      await this.kv.set(ACCOUNTS_KEY, next);
+      await this.saveAccounts(next);
       await fs.rm(this.accountSecretPath(id), { force: true });
+      this.secrets.delete(id);
       return true;
     });
   }
@@ -144,8 +161,7 @@ export class AccountStore {
           "Include every account for this provider exactly once. Refresh the account list and try again.",
         );
       }
-      await this.kv.set(
-        ACCOUNTS_KEY,
+      await this.saveAccounts(
         accounts.map((account) => {
           const position = positions.get(account.id);
           return position === undefined
@@ -178,7 +194,7 @@ export class AccountStore {
         lastUsedAt,
         lastUsedHostId,
       });
-      await this.kv.set(ACCOUNTS_KEY, accounts);
+      await this.saveAccounts(accounts);
       return true;
     });
   }
@@ -201,25 +217,41 @@ export class AccountStore {
       if (index < 0 || current === undefined) return null;
       const updated = accountSchema.parse(change(current));
       accounts[index] = updated;
-      await this.kv.set(ACCOUNTS_KEY, accounts);
+      await this.saveAccounts(accounts);
       return updated;
     });
   }
 
-  async readSecret(id: string): Promise<AccountSecret> {
-    const parsed = JSON.parse(
-      await fs.readFile(this.accountSecretPath(id), "utf8"),
-    );
-    return accountSecretSchema.parse(parsed);
+  async readSecret(id: string, verifyFile = false): Promise<AccountSecret> {
+    let reading = this.secrets.get(id);
+    if (!reading || verifyFile) {
+      reading = fs.readFile(this.accountSecretPath(id), "utf8")
+        .then((text) => accountSecretSchema.parse(JSON.parse(text)));
+      this.secrets.set(id, reading);
+    }
+    try {
+      return { ...await reading };
+    } catch (error) {
+      if (this.secrets.get(id) === reading) this.secrets.delete(id);
+      throw error;
+    }
   }
 
   async writeSecret(id: string, secret: AccountSecret): Promise<void> {
+    await this.serialized(async () => {
+      if (!(await this.get(id))) throw new Error("Cannot refresh a removed account.");
+      await this.persistSecret(id, secret);
+    });
+  }
+
+  private async persistSecret(id: string, secret: AccountSecret): Promise<void> {
     await this.initialize();
     const value = `${JSON.stringify(accountSecretSchema.parse(secret))}\n`;
     const destination = this.accountSecretPath(id);
     const temporary = `${destination}.${randomUUID()}.tmp`;
     await fs.writeFile(temporary, value, { encoding: "utf8", mode: 0o600 });
     await fs.rename(temporary, destination);
+    this.secrets.delete(id);
     await fs.chmod(destination, 0o600);
   }
 

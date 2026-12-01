@@ -5,7 +5,7 @@ import { mkdtemp } from "node:fs/promises";
 import Database from "better-sqlite3";
 import type { PluginKvStorage } from "@get-bb/plugin-sdk";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Account } from "./contracts.js";
 import { accountStatus, isQuotaExhausted, usableAt } from "./quota.js";
 import { AccountStore, QUOTA_MIGRATIONS, QuotaStore } from "./store.js";
@@ -61,6 +61,39 @@ describe("AccountStore", () => {
     expect(await store.list()).toEqual([
       expect.objectContaining({ accountUuid: null }),
     ]);
+  });
+
+  it("reuses parsed accounts and secrets until the store changes them", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "bb-account-store-"));
+    const host = createFakePluginHost({ pluginId: "account-pool-local", dataDir });
+    const store = new AccountStore(host.bb.storage.kv, path.join(dataDir, "secrets"));
+    cleanups.push(async () => {
+      await host.harness.lifecycle.dispose();
+      await fs.rm(dataDir, { recursive: true, force: true });
+    });
+    const account = await store.add({
+      provider: "claude", kind: "api-key", label: "first", email: null, accountUuid: null,
+      subscriptionType: null, rateLimitTier: null, enabled: true, priority: 1,
+    }, { kind: "api-key", apiKey: "initial" });
+    const get = vi.spyOn(host.bb.storage.kv, "get");
+    const read = vi.spyOn(fs, "readFile");
+    try {
+      await Promise.all([store.list(), store.list(), store.readSecret(account.id), store.readSecret(account.id)]);
+      await store.list();
+      expect(await store.readSecret(account.id)).toEqual({ kind: "api-key", apiKey: "initial" });
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(read).toHaveBeenCalledTimes(1);
+      await store.setEnabled(account.id, false);
+      expect(await store.get(account.id)).toMatchObject({ enabled: false });
+      await store.writeSecret(account.id, { kind: "api-key", apiKey: "rotated" });
+      expect(await store.readSecret(account.id)).toEqual({ kind: "api-key", apiKey: "rotated" });
+      await store.remove(account.id);
+      expect(await store.list()).toEqual([]);
+      await expect(store.readSecret(account.id)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      read.mockRestore();
+      get.mockRestore();
+    }
   });
 
   it("preserves both accounts added concurrently", async () => {

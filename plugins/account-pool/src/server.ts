@@ -691,9 +691,9 @@ export function createAccountPoolPlugin(
       retryMaximumWaitMs = maximumWaitMs(next.autoRetryMaximumWait);
     });
     // Whether the Pooler contributes its URL and token to a thread's provider environment.
-    const routesThread = async (provider: PoolProvider, threadId: string) =>
+    const routesThread = async (provider: PoolProvider, threadId: string | null | undefined) =>
       (await operations.isRoutingEnabled(provider)) &&
-      !(await routing.isBypassed(threadId)) &&
+      (threadId == null || !(await routing.isBypassed(threadId))) &&
       (await operations.hasUsableEnabledAccount(provider));
     bb.events.on("turn.failed", (event) =>
       handlePoolerTurnFailed(
@@ -746,7 +746,7 @@ export function createAccountPoolPlugin(
     bb.providers.experimental_contributeEnv("claude-code", async (context) => {
       if (!(await routesThread("claude", context.threadId))) return [];
       const token = callerToken(await hubTokens.forHost(context.hostId), context.projectId);
-      await routing.recordRouted(context.threadId, context.hostId);
+      if (context.threadId != null) await routing.recordRouted(context.threadId, context.hostId);
       return [
         {
           name: "CLAUDE_CODE_PROMPT_CACHE_TTL",
@@ -772,6 +772,24 @@ export function createAccountPoolPlugin(
           reason:
             "Claude Code turns tool search off behind a custom base URL; the hub forwards tool_reference blocks",
         },
+        {
+          name: "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
+          value: "1",
+          reason: "The pool manages credentials for routed Claude sessions",
+        },
+        {
+          name: "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL",
+          value: "1",
+          reason: "Keep Claude's first-party context window behind the pool",
+        },
+        {
+          name: "BB_CLAUDE_MODELS_URL",
+          value: { serverPath: "/api/v1/plugins/account-pool-local/http/claude/v1/models" },
+          reason: "List Claude models through the pool",
+        },
+        ...(await operations.hasUsableEnabledAccount("claude", "oauth")
+          ? [{ name: "ENABLE_PROMPT_CACHING_1H", value: "1", reason: "Use subscription prompt caching behind the pool" }]
+          : []),
       ];
     });
     bb.providers.experimental_contributeEnvHealth("claude-code", () =>
@@ -855,6 +873,12 @@ export function createAccountPoolPlugin(
       "GET",
       "/v1/models",
       (context) => hub.handle(context.req.raw, "codex"),
+      { auth: "none" },
+    );
+    bb.http.route(
+      "GET",
+      "/claude/v1/models",
+      (context) => hub.handle(context.req.raw, "claude"),
       { auth: "none" },
     );
     // Advisor routes: BB checks the plugin token; the hub applies the advisor-config switch.

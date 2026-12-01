@@ -380,8 +380,8 @@ subagent frontmatter, global one-hour flag, then automatic defaults. In particul
 - This fork's main environment entry overrides an inherited main environment
   value and the `promptCacheTtl` setting once BB resolves it into the session.
 - `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` and `subagentPromptCacheTtl` remain
-  separate. This fork sets neither and changes neither global force flag.
-- `ENABLE_PROMPT_CACHING_1H=1` can still affect the separate helper bucket. A main `5m` entry takes
+  separate. The pool leaves both to the client.
+- The pool contributes `ENABLE_PROMPT_CACHING_1H=1` when a Claude subscription is available. This can affect the helper bucket. A main `5m` entry takes
   precedence for the main bucket.
 - Disabled caching, unsupported clients/providers and other plugins' environment
   contributions can prevent the intended result. BB keeps the first contributor
@@ -932,8 +932,7 @@ that are not JSON and for non-canonical numbers.
 
 ## Source and identity
 
-[UPSTREAM.json](UPSTREAM.json) records the installed artifact hashes, original
-source hashes and vendored UI hashes. The pinned upstream is
+The pinned upstream is
 [get-bb/bb at 267938526dfcbc0edb228ce827b5bec202c1af97](https://github.com/get-bb/bb/tree/267938526dfcbc0edb228ce827b5bec202c1af97/plugins/account-pool).
 All backend source-map contents match that release exactly before local edits.
 The release is MIT, copyright 2026 Michael Yong. [LICENSE](LICENSE) preserves it.
@@ -948,8 +947,7 @@ instead of native 7.28.0 because npm audit reports advisories fixed in newer
 7.x releases, including [this maintainer advisory](https://github.com/nodejs/undici/security/advisories/GHSA-w293-vg96-wgc3).
 This is an explicit dependency delta; exploitability of the native pool was not
 established. Transport source and HTTP/1.1 policy stay native; all six native transport tests
-pass with 7.30.0. [UPSTREAM.json](UPSTREAM.json) records all 15 npm advisory IDs,
-GHSA IDs, affected 7.x ranges and patched versions. In particular,
+pass with 7.30.0. In particular,
 [WebSocket decompression](https://github.com/nodejs/undici/security/advisories/GHSA-3wwx-pv8p-q78v)
 and [WebSocket handshake](https://github.com/nodejs/undici/security/advisories/GHSA-rfgv-xxqx-mfg5)
 are patched in 7.29.1. This HTTP/1.1 dispatcher does not instantiate WebSocket,

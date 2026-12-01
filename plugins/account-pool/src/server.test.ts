@@ -1565,6 +1565,31 @@ describe("Account Pool plugin", () => {
     );
   });
 
+  it("serves the Claude catalog on 0.50.1 without recording a thread or naming a project", async () => {
+    const urls: string[] = [];
+    const fixture = await createOAuthRequestFixture("claude", async (input) => {
+      urls.push(String(input));
+      return Response.json({ data: [] });
+    }, Date.now);
+    const entries = await fixture.host.harness.behavior.resolveProviderEnv("claude-code", {
+      // @ts-expect-error The pinned 0.45 SDK only declares thread-bound calls.
+      threadId: null,
+      // @ts-expect-error BB 0.50.1 sends null for catalog requests.
+      projectId: null,
+      hostId: "host-one",
+    });
+    const token = entries.find((entry) => entry.name === "ANTHROPIC_AUTH_TOKEN")?.value;
+    expect(token).toBe(fixture.key.split(";")[0]);
+    expect(await fixture.host.bb.storage.kv.get("routed:null")).toBeUndefined();
+    expect(entries).toContainEqual(expect.objectContaining({ name: "ENABLE_PROMPT_CACHING_1H", value: "1" }));
+    const response = await fixture.host.harness.behavior.fetchHttp("GET", "/claude/v1/models", {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ data: [] });
+    expect(urls).toContain("https://upstream.example/v1/models");
+  });
+
   it("resolves distinct secret machine tokens and honors per-thread bypass", async () => {
     const upstream = await startUpstream(async (request, response) => {
       await readRequestBody(request);
@@ -1604,6 +1629,12 @@ describe("Account Pool plugin", () => {
         reason:
           "Claude Code turns tool search off behind a custom base URL; the hub forwards tool_reference blocks",
       },
+      expect.objectContaining({ name: "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST", value: "1" }),
+      expect.objectContaining({ name: "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL", value: "1" }),
+      expect.objectContaining({
+        name: "BB_CLAUDE_MODELS_URL",
+        value: { serverPath: "/api/v1/plugins/account-pool-local/http/claude/v1/models" },
+      }),
     ]);
     await expect(
       fixture.host.harness.behavior.resolveProviderEnvHealth("claude-code", {

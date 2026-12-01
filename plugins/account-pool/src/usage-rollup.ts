@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import { z } from "zod";
-import { readQuotaRows, type UsageQuotaRow, type UsageRequestRow } from "./ledger.js";
+import { readQuotaRows, type UsageRequestRow } from "./ledger.js";
 import {
   INPUT_EQUIVALENT_WEIGHTS,
   quotaWindows,
@@ -642,15 +642,12 @@ export type UsageQuota = z.infer<typeof usageQuotaSchema>;
 
 export function queryUsageQuota(db: Database.Database, input: UsageQuotaInput): UsageQuota {
   const byAccount = new Map<string, UsageQuota["accounts"][number]["points"]>();
-  for (const row of readQuotaRows(db, input.from) as Iterable<UsageQuotaRow>) {
-    if (row.at >= input.to) break;
+  for (const row of readQuotaRows(db, input)) {
     let points = byAccount.get(row.account_id);
     if (points === undefined) {
       points = [];
       byAccount.set(row.account_id, points);
     }
-    // Only the latest row before from is the account's baseline.
-    if (row.at < input.from && points.length > 0) points.length = 0;
     points.push({ at: row.at, windows: Object.fromEntries(quotaWindows(row)) });
   }
   return {

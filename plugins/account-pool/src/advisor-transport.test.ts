@@ -668,6 +668,24 @@ describe("native joining an advisor flight (A166 J1-J4)", () => {
   });
 });
 
+it("returns 499 when the native request body reports a reset before the abort signal", async () => {
+  const env = makeHub({});
+  const body = new ReadableStream({
+    start(stream) {
+      const cause = Object.assign(new Error("socket closed"), { code: "ECONNRESET" });
+      stream.error(new Error("request body failed", { cause }));
+    },
+  });
+  const request = new Request(`${ROUTE}/v1/messages`, {
+    method: "POST",
+    headers: { authorization: "Bearer hub" },
+    body,
+    duplex: "half",
+  } as RequestInit);
+  expect((await env.hub.handle(request, "claude")).status).toBe(499);
+  expect(env.sent).toHaveLength(0);
+});
+
 describe("advisor body read", () => {
   it("a caller abort before the body is read is a 499 stamped none", async () => {
     const env = makeHub({});

@@ -53,10 +53,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./ui/components/ui/dropdown-menu";
+import { COARSE_POINTER_HOVER_REVEAL_VISIBLE_CLASS } from "./ui/components/ui/coarse-pointer-visibility";
 import { Icon } from "./ui/components/ui/icon";
 import { Input } from "./ui/components/ui/input";
 import { cn } from "./ui/lib/utils";
-import { ResourceRowDetailChevron } from "./ui/components/ui/resource-list";
 import { Switch } from "./ui/components/ui/switch";
 import { ConfigFieldRow, SettingsSection } from "./ui/settings-layout";
 import { AdvisorRoutesSection, CacheWarmingSection } from "./feature-settings";
@@ -504,7 +504,21 @@ function AccountRow({
           aria-label={`Open ${account.label} details`}
           onClick={onOpen}
         >
-          <ResourceRowDetailChevron />
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={cn(
+              "size-3.5 text-subtle-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100",
+              COARSE_POINTER_HOVER_REVEAL_VISIBLE_CLASS,
+            )}
+          >
+            <path d="M9.00005 6C9.00005 6 15 10.4189 15 12C15 13.5812 9 18 9 18" />
+          </svg>
         </button>
       </div>
     </div>
