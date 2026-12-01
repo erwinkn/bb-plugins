@@ -2,7 +2,7 @@ import type Database from "better-sqlite3";
 
 // Append only. Extra columns hold dedupe and delivery evidence in these five tables.
 export const LIVE_RUNTIME_MIGRATIONS = [
-  `CREATE TABLE voice_operations (
+  `CREATE TABLE IF NOT EXISTS voice_operations (
     id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, call_nonce TEXT NOT NULL,
     utterance_id TEXT NOT NULL, utterance_version INTEGER NOT NULL, utterance_text TEXT,
     response_origin TEXT NOT NULL, tool TEXT NOT NULL, args_json TEXT NOT NULL,
@@ -12,21 +12,21 @@ export const LIVE_RUNTIME_MIGRATIONS = [
     dispatched_at INTEGER, completed_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
     UNIQUE(conversation_id, utterance_id, utterance_version, tool, args_hash, occurrence)
   )`,
-  `CREATE UNIQUE INDEX voice_operation_utterance ON voice_operations(conversation_id, utterance_id, utterance_version) WHERE utterance_text IS NOT NULL`,
-  `CREATE TABLE voice_watches (
+  `CREATE UNIQUE INDEX IF NOT EXISTS voice_operation_utterance ON voice_operations(conversation_id, utterance_id, utterance_version) WHERE utterance_text IS NOT NULL`,
+  `CREATE TABLE IF NOT EXISTS voice_watches (
     conversation_id TEXT NOT NULL, thread_id TEXT NOT NULL, root_thread_id TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('active','disabled')), cursor_seq INTEGER NOT NULL DEFAULT 0,
     last_status TEXT, last_text TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
     PRIMARY KEY(conversation_id, thread_id)
   )`,
-  `CREATE INDEX voice_watch_root ON voice_watches(root_thread_id, state)`,
-  `CREATE TABLE voice_tasks (
+  `CREATE INDEX IF NOT EXISTS voice_watch_root ON voice_watches(root_thread_id, state)`,
+  `CREATE TABLE IF NOT EXISTS voice_tasks (
     op_id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, thread_id TEXT, kind TEXT NOT NULL CHECK(kind IN ('worker','thread')),
     profile TEXT, title TEXT NOT NULL,
     status TEXT NOT NULL CHECK(status IN ('spawning','running','turn_ended','failed','stopped','unknown')),
     last_text TEXT, follow_ups_queued INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
   )`,
-  `CREATE TABLE voice_inbox (
+  `CREATE TABLE IF NOT EXISTS voice_inbox (
     id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, thread_id TEXT NOT NULL, root_thread_id TEXT NOT NULL,
     kind TEXT NOT NULL CHECK(kind IN ('result','milestone','question','approval','failed','archived')),
     interaction_id TEXT, summary TEXT NOT NULL, detail TEXT NOT NULL,
@@ -35,15 +35,15 @@ export const LIVE_RUNTIME_MIGRATIONS = [
     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
     UNIQUE(conversation_id, thread_id, event_key)
   )`,
-  `CREATE TABLE voice_offers (
+  `CREATE TABLE IF NOT EXISTS voice_offers (
     id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, call_nonce TEXT NOT NULL, response_id TEXT,
     item_ids_json TEXT NOT NULL,
     outcome TEXT NOT NULL CHECK(outcome IN ('pending','delivered','not_delivered','deferred','dismissed')),
     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
   )`,
-  `CREATE UNIQUE INDEX voice_open_offer ON voice_offers(conversation_id) WHERE outcome = 'pending'`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS voice_open_offer ON voice_offers(conversation_id) WHERE outcome = 'pending'`,
   // Target IDs the model saw in a call. Persisted so a plugin reload mid-call keeps its authorizations.
-  `CREATE TABLE voice_call_targets (call_nonce TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(call_nonce, id))`,
+  `CREATE TABLE IF NOT EXISTS voice_call_targets (call_nonce TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(call_nonce, id))`,
 ];
 
 export type OperationStatus = "accepted" | "queued" | "running" | "succeeded" | "failed" | "cancelled" | "unknown";

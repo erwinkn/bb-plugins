@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import plugin from "./server.ts";
 import { liveToolSchemas } from "./live-tools.ts";
-import { legacyMigrations } from "./test-fixtures/legacy-migrations";
+import { legacyMigrations } from "./test-fixtures/original-five-migrations";
 
 test("audio diagnostics remain stored but never appear as voice sessions", async () => {
   const { bb, harness } = createFakePluginHost({ pluginId: "voice-mode" });
@@ -160,6 +160,11 @@ test("upgrade from the original five migrations preserves saved prompts and adds
     const historicalPayload = JSON.stringify({ text: "Original voice words", detail: "preserve exactly" });
     db.prepare("INSERT INTO session_events (session_id, ts, kind, payload) VALUES ('old-call', 10, 'user', ?)").run(historicalPayload);
     await plugin(bb);
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'voice_*' ORDER BY name").pluck().all();
+    assert.deepEqual(tables, [
+      "voice_call_control", "voice_call_targets", "voice_conversation_calls", "voice_conversation_control",
+      "voice_conversations", "voice_inbox", "voice_offers", "voice_operations", "voice_role_prompts", "voice_tasks", "voice_watches",
+    ]);
     const prompt=await harness.behavior.callRpc("getPrompt", null) as any;
     assert.equal(prompt.content, LIVE_PROMPT);
     assert.deepEqual(prompt.versions,[]);
@@ -267,14 +272,9 @@ test("resuming historical conversations never wakes or messages their old coordi
   try {
     await plugin(bb);const db=bb.storage.database();
     db.prepare("INSERT INTO voice_conversations(id,created_at,updated_at,status,coordinator_thread_id,state_json) VALUES ('history',1,1,'released','retired-thread','{}')").run();
-    db.prepare("INSERT INTO voice_requests(id,conversation_id,call_nonce,call_sequence,seq,status,envelope_json,created_at,updated_at) VALUES ('old-request','history','old',1,1,'accepted','{}',1,1)").run();
-    db.prepare("INSERT INTO voice_questions(id,conversation_id,coordinator_thread_id,question,status,created_at,updated_at) VALUES ('old-question','history','retired-thread','Proceed?','submitted',1,1)").run();
-    const requests=db.prepare("SELECT * FROM voice_requests").all(),questions=db.prepare("SELECT * FROM voice_questions").all();
     await harness.behavior.callRpc("claimCall",{nonce:"new",conversationId:"history"});
     assert.equal(harness.inspection.sdk.callsTo("threads.spawn").length,0);
     assert.equal(harness.inspection.sdk.callsTo("threads.send").length,0);
-    assert.deepEqual(db.prepare("SELECT * FROM voice_requests").all(),requests);
-    assert.deepEqual(db.prepare("SELECT * FROM voice_questions").all(),questions);
     for(const method of ["submitRequest","retryRequest","reserveUpdateBatch","reportReplyDelivery","pendingReplies","getCoordinatorStatus","answerQuestion","setWatch","sequence","pendingUiCommands","claimUiCommand","reportUiCommandResult","cancelQuickRequest","listCoordinatorProviders"])
       await assert.rejects(harness.behavior.callRpc(method as never,{} as never));
   }finally{await harness.lifecycle.dispose();}

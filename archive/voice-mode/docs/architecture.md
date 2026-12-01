@@ -139,8 +139,7 @@ a delivered offer. Clear, no audio, and hangup close an offer as not delivered.
 `remain_silent` defers or dismisses the offer. `finishUserExchange` runs once at
 the exchange boundary; a quiet timer cannot trigger it.
 
-`conversation-record.ts` owns current conversation and call records. The retired
-store under `coordinator/` reads historical rows only. Historical thread views use
+`conversation-record.ts` owns current conversation and call records. Historical thread views use
 BB's timeline presentation without a composer. The old executors, registrations,
 schedulers, event handlers, and write RPCs are removed.
 
@@ -164,9 +163,7 @@ This history read does not claim a call or change subscriptions. The view refres
 on session events and every ten seconds while visible. Task rows use the native
 open action when clicked. Historical coordinator timelines have no composer.
 
-`legacy-migrations.ts` retains shipped statements. Tests compare both deployed
-orders against the literal snapshots captured before this removal. The old tables
-and session records remain in place.
+Startup creates the current conversation, prompt and runtime schema. Existing databases keep their historical tables and session records.
 
 Verification uses fake WebRTC, SDK, database, and UI tests plus both entry point
 build checks. No physical audio, live call, installation, or reload is part of this
@@ -175,6 +172,4 @@ cutover. Earlier design documents are retained in `history/`.
 ## Rollback
 
 The old build cannot see tasks created by the new runtime. Their threads remain
-in BB; `bb thread list --include-hidden` shows them. The startup import preserves
-legacy worker and watch records in the new runtime, but it does not copy new tasks
-back to the old tables.
+in BB; `bb thread list --include-hidden` shows them.

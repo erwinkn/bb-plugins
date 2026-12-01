@@ -1,6 +1,34 @@
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 
+export const CONVERSATION_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS voice_conversations (
+    id TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    coordinator_thread_id TEXT,
+    create_started_at INTEGER,
+    coordinator_project_id TEXT,
+    coordinator_environment_id TEXT,
+    host_id TEXT,
+    provider_id TEXT,
+    model TEXT,
+    current_call_nonce TEXT,
+    current_call_sequence INTEGER,
+    call_started_at INTEGER,
+    resumed_at INTEGER,
+    revision INTEGER NOT NULL DEFAULT 0,
+    state_json TEXT NOT NULL DEFAULT '{}'
+  )`,
+  `CREATE TABLE IF NOT EXISTS voice_conversation_control (
+    slot INTEGER PRIMARY KEY CHECK (slot = 1),
+    current_conversation_id TEXT
+  )`,
+  `INSERT OR IGNORE INTO voice_conversation_control (slot, current_conversation_id) VALUES (1, NULL)`,
+  `CREATE TABLE IF NOT EXISTS voice_conversation_calls (call_id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL)`,
+];
+
 type Conversation = { id:string; status:string; currentCallNonce:string|null; callStartedAt:number|null };
 /** Active conversation and call ownership only. Historical work is never resumed here. */
 export class ConversationRecord {

@@ -14,11 +14,6 @@ export class VoiceSessions {
   rows(): VoiceSession[] {
     const conversations = this.db.prepare("SELECT id, created_at, updated_at, coordinator_thread_id, current_call_nonce FROM voice_conversations").all() as Array<{id:string;created_at:number;updated_at:number;coordinator_thread_id:string|null;current_call_nonce:string|null}>;
     const links = new Map((this.db.prepare("SELECT call_id, conversation_id FROM voice_conversation_calls").all() as Array<{call_id:string;conversation_id:string}>).map(r => [r.call_id,r.conversation_id]));
-    // Older releases logged the association without a dedicated relation.
-    for (const r of this.db.prepare("SELECT session_id, payload FROM session_events WHERE kind = 'coordinator.conversation' ORDER BY id").all() as Array<{session_id:string;payload:string}>) {
-      try { const p = JSON.parse(r.payload); if (!links.has(r.session_id) && typeof p.conversationId === "string") links.set(r.session_id,p.conversationId); } catch { /* historical malformed diagnostics */ }
-    }
-    for (const r of this.db.prepare("SELECT DISTINCT call_nonce, conversation_id FROM voice_requests").all() as Array<{call_nonce:string;conversation_id:string}>) if (!links.has(r.call_nonce)) links.set(r.call_nonce,r.conversation_id);
     const result = new Map<string, VoiceSession>(conversations.map(c => [c.id,{id:c.id,title:"Voice conversation",createdAt:c.created_at,updatedAt:c.updated_at,coordinatorThreadId:c.coordinator_thread_id,currentCallNonce:c.current_call_nonce,callIds:[],legacy:false}]));
     const calls = this.db.prepare("SELECT session_id, MIN(ts) started, MAX(ts) ended FROM session_events WHERE session_id != 'audio-diagnostics' GROUP BY session_id ORDER BY started").all() as Array<{session_id:string;started:number;ended:number}>;
     for (const call of calls) {

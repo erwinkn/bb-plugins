@@ -20,10 +20,6 @@
       "source": "./plugins/chat-memory"
     },
     {
-      "name": "voice-mode",
-      "source": "./plugins/voice-mode"
-    },
-    {
       "name": "usage-stats",
       "source": "./plugins/usage-stats"
     },

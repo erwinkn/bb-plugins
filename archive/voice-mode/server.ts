@@ -1,9 +1,7 @@
-import { importLegacyWatches } from "./legacy-watch-import.ts";
-import { ConversationRecord } from "./conversation-record.ts";
-import { CONVERSATION_HISTORY_MIGRATIONS, QUICK_ACTION_MIGRATIONS, UI_COMMAND_MIGRATIONS } from "./legacy-migrations.ts";
+import { ConversationRecord, CONVERSATION_SCHEMA } from "./conversation-record.ts";
+import { LIVE_RUNTIME_MIGRATIONS } from "./live-store.ts";
 import { liveToolSchemas } from "./live-tools.ts";
-import { PromptStore, promptDefault } from "./prompt-store.ts";
-import { voiceFeatureMigrations } from "./migration-order.ts";
+import { PromptStore, promptDefault, PROMPT_MIGRATIONS } from "./prompt-store.ts";
 import { LiveRuntime, liveRpcContract } from "./live-runtime.ts";
 import { conversationWorkSchema, readConversationWork } from "./conversation-work.ts";
 import { loadWorkerCatalog, workerCatalogSchema } from "./provider-catalog.ts";
@@ -375,11 +373,12 @@ export default async function plugin(bb: BbPluginApi) {
       content TEXT NOT NULL,
       reason TEXT NOT NULL
     )`,
-    ...CONVERSATION_HISTORY_MIGRATIONS,
-    ...UI_COMMAND_MIGRATIONS,
-    ...QUICK_ACTION_MIGRATIONS,
   ];
-  bb.storage.migrate(db, [...commonMigrations, ...voiceFeatureMigrations(db, commonMigrations.length)]);
+  // Later migration IDs belong to two historical schemas. Leave those IDs reserved.
+  bb.storage.migrate(db, commonMigrations);
+  db.transaction(() => {
+    for (const sql of [...CONVERSATION_SCHEMA, ...PROMPT_MIGRATIONS, ...LIVE_RUNTIME_MIGRATIONS]) db.exec(sql);
+  })();
   await migrateWorkerSettings(bb);
   const prompts = new PromptStore(db);
 
@@ -422,9 +421,6 @@ export default async function plugin(bb: BbPluginApi) {
   for (const name of ["thread.created", "thread.active", "thread.idle", "thread.failed", "thread.archived", "thread.unarchived", "interaction.pending", "message.dispatched", "message.cancelled"] as const) {
     bb.events.on(name, payload => liveRuntime.watches.event(name, payload).catch(error => bb.log.warn(`Live runtime event failed: ${error instanceof Error ? error.message : String(error)}`)));
   }
-  // Startup must not fail on a transient SDK error. The import keeps its marker unset and retries next start.
-  try { await importLegacyWatches(bb, liveRuntime.watches); }
-  catch (error) { bb.log.warn(`Legacy watch import deferred to the next start: ${error instanceof Error ? error.message : String(error)}`); }
   try { await liveRuntime.initialize(); }
   catch (error) { bb.log.warn(`Live runtime recovery failed at startup: ${error instanceof Error ? error.message : String(error)}`); }
   function forceStopCall(nonce: string, transferring = false) {

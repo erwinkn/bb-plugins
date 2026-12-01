@@ -1,5 +1,4 @@
 import test from "node:test";
-import Database from "better-sqlite3";
 import assert from "node:assert/strict";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { LiveRuntime, liveRpcContract } from "./live-runtime.ts";
@@ -10,14 +9,7 @@ import { liveToolArgs, liveToolSchemas, LIVE_EFFECTS } from "./live-tools.ts";
 import { defaultWorkerSettings, WORKER_PROFILE_KEY, readNamedWorkerSettings, NAMED_WORKER_PROFILE_KEY } from "./worker-profiles.ts";
 import { WORKER_BASE_PROMPT } from "./worker-prompt.ts";
 import plugin from "./server.ts";
-import { legacyMigrations } from "./test-fixtures/legacy-migrations.ts";
-import { voiceFeatureMigrations } from "./migration-order.ts";
-import { CONVERSATION_HISTORY_MIGRATIONS, QUICK_ACTION_MIGRATIONS } from "./legacy-migrations.ts";
-import { UI_COMMAND_MIGRATIONS } from "./legacy-migrations.ts";
-import { UTTERANCE_EFFECT_MIGRATIONS, LIVE_ACTION_MIGRATIONS } from "./legacy-migrations.ts";
-import { PROMPT_MIGRATIONS } from "./prompt-store.ts";
-import { SEQUENCE_MIGRATIONS } from "./legacy-migrations.ts";
-import { MESSAGE_SEND_MIGRATIONS } from "./legacy-migrations.ts";
+import { CONVERSATION_SCHEMA } from "./conversation-record.ts";
 
 type Any = any;
 async function fixture() {
@@ -461,39 +453,6 @@ test("call start returns bounded history and does not overwrite old worker setti
   assert.equal(context.truncated, false);
 });
 
-
-test("append-only migration upgrades a database copy with old tables and a running worker", async t => {
-  const { bb, harness } = createFakePluginHost({ pluginId: "voice-mode" }); t.after(() => harness.lifecycle.dispose());
-  const source = bb.storage.database();
-  const common = [...legacyMigrations,
-    `CREATE TABLE IF NOT EXISTS voice_call_control (
-      slot INTEGER PRIMARY KEY CHECK (slot = 1),
-      sequence INTEGER NOT NULL,
-      nonce TEXT
-    )`,
-    `INSERT OR IGNORE INTO voice_call_control (slot, sequence, nonce) VALUES (1, 0, NULL)`,
-    `CREATE TABLE IF NOT EXISTS prompt_proposals (
-      slot INTEGER PRIMARY KEY CHECK (slot = 1),
-      id TEXT NOT NULL,
-      content TEXT NOT NULL,
-      reason TEXT NOT NULL
-    )`, ...CONVERSATION_HISTORY_MIGRATIONS, ...UI_COMMAND_MIGRATIONS, ...QUICK_ACTION_MIGRATIONS];
-  const old = [...common, ...SEQUENCE_MIGRATIONS, ...MESSAGE_SEND_MIGRATIONS, ...LIVE_ACTION_MIGRATIONS, ...UTTERANCE_EFFECT_MIGRATIONS, ...PROMPT_MIGRATIONS];
-  bb.storage.migrate(source, old);
-  source.prepare("INSERT INTO session_events(session_id, ts, kind, payload) VALUES ('old-call', 1, 'user', ?)").run(JSON.stringify({text:"Keep this"}));
-  source.prepare("INSERT INTO prompt_versions(ts,source,content) VALUES (1,'user','Keep this prompt')").run();
-  source.prepare("INSERT INTO voice_workers(request_id,step,conversation_id,thread_id,project_id,host_id,role,model,title,status,created_at,updated_at) VALUES ('old-request',0,'old','old-worker','app','mac','review','saved-model','Running worker','running',1,1)").run();
-  const copy = new Database(source.serialize()); t.after(() => copy.close());
-  const tables = (source.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as {name:string}[]).map(r=>r.name);
-  const before = new Map(tables.map(name=>[name,source.prepare(`SELECT * FROM "${name}"`).all()]));
-  bb.storage.migrate(copy, [...common, ...voiceFeatureMigrations(copy, common.length)]);
-  for (const name of tables.filter(n=>n!=="_bb_migrations")) assert.deepEqual(copy.prepare(`SELECT * FROM "${name}"`).all(),before.get(name),name);
-  assert.deepEqual(copy.prepare("SELECT * FROM _bb_migrations WHERE id < ? ORDER BY id").all(old.length),before.get("_bb_migrations"));
-  for (const name of ["voice_operations","voice_watches","voice_tasks","voice_inbox","voice_offers"]) assert.ok(copy.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
-  bb.storage.migrate(copy, old);
-  assert.equal((copy.prepare("SELECT status FROM voice_workers").get() as Any).status,"running");
-  assert.equal(source.prepare("SELECT 1 FROM sqlite_master WHERE name='voice_operations'").get(),undefined,"source copy was not changed");
-});
 
 test("server registers live RPCs alongside legacy handlers", async t => {
   const { bb, harness } = createFakePluginHost({pluginId:"voice-mode",sdk:{threads:{list:async()=>[]}} as Any}); t.after(()=>harness.lifecycle.dispose());
@@ -945,64 +904,10 @@ test("call context returns saved state while watched-thread recovery is blocked"
   } finally { release(); await h.runtime.watches.serial("recovery", async () => {}); }
 });
 
-test("startup imports legacy watches and workers once without replay or coordinator subscriptions",async t=>{
-  const h=await fixture();t.after(h.close);
-  const {importLegacyWatches,LEGACY_WATCH_IMPORT_KEY}=await import("./legacy-watch-import.ts");
-  h.db.exec([...CONVERSATION_HISTORY_MIGRATIONS,...LIVE_ACTION_MIGRATIONS].join(";"));
-  h.db.prepare("INSERT INTO voice_conversations(id,created_at,updated_at,coordinator_thread_id) VALUES ('conversation',1,1,'coord-id')").run();
-  for(const [id,title,parentThreadId] of [["coord-id","Renamed coordinator",null],["coord-title","Voice coordinator old",null],["removed","Removed",null],["worker-active","Active worker","coord-id"],["worker-unknown","Unknown worker",null],["settled","Settled",null],["archived","Archived work",null]] as const)
-    h.world.threads.set(id,makeThreadResponse({id,title,parentThreadId,projectId:"app",status:"active"}));
-  h.world.threads.get("archived").archivedAt=5;
-  h.world.threads.get("build").status="idle";h.world.outputs.set("build","Old result");
-  h.world.events.set("build",[{seq:25,type:"turn/completed",createdAt:1,data:{status:"completed"}}]);
-  h.world.events.set("worker-active",[{seq:9,type:"turn/completed",createdAt:1,data:{status:"completed"}}]);
-  const addWatch=h.db.prepare("INSERT INTO voice_watch(conversation_id,thread_id,reason,added_at,removed_at) VALUES ('conversation',?,'legacy',1,?)");
-  for(const id of ["build","coord-id","coord-title","missing","worker-active","archived"])addWatch.run(id,null);
-  addWatch.run("removed",2);
-  const addWorker=h.db.prepare(`INSERT INTO voice_workers(request_id,step,conversation_id,thread_id,project_id,host_id,role,model,title,status,created_at,updated_at)
-    VALUES (?,0,'conversation',?,'app','mac','investigate','worker','Legacy work',?,1,1)`);
-  for(const [id,thread,status] of [["active","worker-active","active"],["creating",null,"creating"],["unknown","worker-unknown","unknown"],["missing","gone","active"],["settled","settled","settled"]])addWorker.run(id,thread,status);
-  const oldWatches=h.db.prepare("SELECT * FROM voice_watch").all(),oldWorkers=h.db.prepare("SELECT * FROM voice_workers").all();
-  const migrations=h.db.prepare("SELECT * FROM _bb_migrations").all();
-  await importLegacyWatches(h.bb,h.runtime.watches);
-  assert.equal(await h.bb.storage.kv.get(LEGACY_WATCH_IMPORT_KEY),true);
-  // A creating worker without a thread id is not imported: the new runtime could never resolve it and it would hold a slot.
-  assert.deepEqual(h.runtime.store.tasks().map(task=>[task.op_id,task.status]).sort(),[["legacy:active:0","running"],["legacy:unknown:0","unknown"]]);
-  const watched=h.runtime.store.watches();
-  assert.deepEqual(watched.map(w=>w.thread_id).sort(),["build","worker-active","worker-unknown"]);
-  assert.equal(watched.find(w=>w.thread_id==="build")!.cursor_seq,25);
-  assert.equal(watched.find(w=>w.thread_id==="build")!.last_status,"idle");
-  assert.equal(watched.find(w=>w.thread_id==="worker-active")!.root_thread_id,"worker-active");
-  assert.equal(watched.find(w=>w.thread_id==="worker-active")!.cursor_seq,9);
-  await h.runtime.watches.recover();assert.equal(h.runtime.store.inbox("conversation").length,0);
-  assert.deepEqual(h.db.prepare("SELECT * FROM voice_watch").all(),oldWatches);
-  assert.deepEqual(h.db.prepare("SELECT * FROM voice_workers").all(),oldWorkers);
-  assert.deepEqual(h.db.prepare("SELECT * FROM _bb_migrations").all(),migrations);
-  h.db.prepare("UPDATE voice_watches SET state='disabled' WHERE thread_id='build'").run();
-  const before=h.runtime.store.watches();let reads=0;
-  h.world.get=async()=>{reads++;throw new Error("Import ran twice");};
-  await importLegacyWatches(h.bb,h.runtime.watches);
-  assert.equal(reads,0);assert.deepEqual(h.runtime.store.watches(),before);
-});
-
-test("legacy import retries an SDK outage without marking completion",async t=>{
-  const h=await fixture();t.after(h.close);
-  const {importLegacyWatches,LEGACY_WATCH_IMPORT_KEY}=await import("./legacy-watch-import.ts");
-  h.db.exec(CONVERSATION_HISTORY_MIGRATIONS.join(";"));
-  h.db.prepare("INSERT INTO voice_watch(conversation_id,thread_id,reason,added_at) VALUES ('conversation','build','legacy',1)").run();
-  h.world.get=async()=>{throw new Error("Connection unavailable");};
-  await assert.rejects(importLegacyWatches(h.bb,h.runtime.watches),/Connection unavailable/);
-  assert.equal(await h.bb.storage.kv.get(LEGACY_WATCH_IMPORT_KEY),undefined);
-  assert.equal(h.runtime.store.watches().length,0);
-  h.world.get=null;await importLegacyWatches(h.bb,h.runtime.watches);
-  assert.equal(h.runtime.store.watches().length,1);
-  assert.equal(await h.bb.storage.kv.get(LEGACY_WATCH_IMPORT_KEY),true);
-});
-
 test("call resume preserves historical state and omits retired update counts",async t=>{
   const h=await fixture();t.after(h.close);
   const {ConversationRecord}=await import("./conversation-record.ts");
-  h.db.exec(CONVERSATION_HISTORY_MIGRATIONS.join(";"));
+  h.db.exec(CONVERSATION_SCHEMA.join(";"));
   const state='{"viewedThreadId":"old-view","topic":"Saved history"}';
   h.db.prepare("INSERT INTO voice_conversations(id,created_at,updated_at,call_started_at,state_json) VALUES ('conversation',1,1,1,?)").run(state);
   const record=new ConversationRecord(h.db,h.now);

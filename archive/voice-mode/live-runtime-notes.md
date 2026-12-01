@@ -46,11 +46,9 @@ correction-window, ordering, interruption, and continuation checks.
 
 ## Persistence and recovery
 
-`live-store.ts` declares exactly five new tables. Added columns store the first
+`live-store.ts` declares the live runtime tables. Added columns store the first
 utterance text, SDK delivery evidence, event keys, watch output evidence, and offer
-eligibility. All old SQL statements keep their order and contents. The feature
-migration function now also returns the existing utterance and prompt migrations,
-so the new statements follow their deployed indexes.
+eligibility and IDs of targets seen during a call.
 
 The ledger key includes the conversation, utterance ID and version, tool, canonical
 argument hash, and occurrence. The call nonce is evidence, not part of the unique

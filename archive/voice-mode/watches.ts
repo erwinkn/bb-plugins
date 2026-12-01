@@ -1,4 +1,4 @@
-import { isLegacyCoordinator } from "./legacy-watch-import.ts";
+import { isHistoricalAgentThread } from "./history-boundary.ts";
 import { randomUUID } from "node:crypto";
 import type { BbPluginApi, PluginThreadEventPayloads } from "@get-bb/plugin-sdk";
 import { critical, LiveStore, type InboxKind, type InboxRow, type OfferOutcome, type OfferRow, type OperationRow, type WatchRow } from "./live-store.ts";
@@ -52,7 +52,7 @@ export class Watches {
       if (seen.has(thread.id) || seen.size >= 100) throw new Error("Thread parent chain is cyclic or too deep");
       seen.add(thread.id);
       const parent = await this.bb.sdk.threads.get({ threadId: thread.parentThreadId });
-      if (isLegacyCoordinator(this, parent)) break;
+      if (isHistoricalAgentThread(this.store.db, parent.id) || (parent.title ?? parent.titleFallback ?? "").startsWith("Voice coordinator ")) break;
       thread = parent;
     }
     return thread.id;
