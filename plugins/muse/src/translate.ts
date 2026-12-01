@@ -605,6 +605,7 @@ export function questionPayload(
         multiSelect: question.selection?.mode === "multiple",
         ...(options.length > 0 ? { options } : {}),
         allowFreeText: true,
+        required: true,
       },
     ];
   });
@@ -696,6 +697,7 @@ export function availableModels(list: MspModelList): AvailableModel[] {
         description: notes.get(level) ?? REASONING_COPY[level],
       })),
       defaultReasoningEffort,
+      reasoningDiscovery: "known",
       isDefault: model.isDefault === true,
     });
   }

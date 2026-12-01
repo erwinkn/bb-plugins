@@ -48,6 +48,7 @@ it("passes the canonical protocol suite", async () => {
     "rpc/non-json-ignored": "pass",
     "rpc/response-not-request": "pass",
     "handshake/initialize": "pass",
+    "commands/list-declared": "pass",
     "skills/configure-declared": "pass",
     "session/start-identity": "pass",
     "session/start-identity-announced": "pass",

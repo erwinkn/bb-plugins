@@ -1,103 +1,26 @@
 # BB plugins
 
-A private GitHub collection of BB plugins.
+- [Account Pooler](plugins/account-pool) routes Claude and Codex requests across accounts.
+- [Chat memory](plugins/chat-memory) keeps a searchable message log and summary tree for a thread or an Initiative.
+- [Executor](plugins/executor) gives agents access to Erwin's Executor gateway and its connected services.
+- [Initiatives](plugins/initiatives) coordinates worker threads and tracks tasks and decisions across repositories.
+- [Machine load](plugins/machine-load) shows CPU, memory, and disk usage for enrolled machines.
+- [MCP servers](plugins/mcp-servers) connects remote MCP servers and makes their tools available to agents.
+- [Muse](plugins/muse) runs Meta's Muse Code as a BB provider.
+- [Plans](plugins/plans) lets users review, annotate, and approve agent plans.
+- [Antigravity](plugins/provider-antigravity) runs Google's Antigravity CLI as a BB provider.
+- [Questions](plugins/questions) collects structured answers inline or in a thread panel.
+- [Sidebar](plugins/sidebar) groups threads by Initiative, project, or status.
+- [Theme](plugins/theme) pairs BB interface palettes with code themes.
+- [Usage stats](plugins/usage-stats) breaks down token usage, cost, cache hits, and quota history from the Account Pooler's ledger.
 
-`bb-mcp` exposes BB through a code-mode MCP for trusted orchestrators:
-`bb_execute` runs JavaScript in an isolated worker whose `bb` global mirrors the
-complete BB SDK, `bb_read` serves the read-only subset,
-and `bb.ops`/`bb.approve` add durable dispatch receipts and remote approvals.
-The token is owner-level — filesystem, terminals and plugin administration are
-all reachable. See [BB MCP](plugins/bb-mcp/README.md).
-
-`mcp-servers` connects any remote MCP server by URL (no auth, a static header,
-or OAuth 2.1 with discovery and dynamic registration) and gives its tools to
-every agent with their own names, descriptions, schemas and the server's
-instructions; Streamable HTTP with 2026-07-28/2025 negotiation, legacy SSE.
-See [MCP servers](plugins/mcp-servers/README.md).
-
-`plans` provides plan review with a per-thread
-review panel, comments, revision history, and feedback to the original agent. See
-[Plans](plugins/plans/README.md) for installation, the agent workflow, and storage limits.
-
-`initiatives` adds an Initiative coordinator, durable tasks and decisions, native
-worker threads, shared context, and an editable Initiative overview. It was
-installed as `projects` until a one-time move; see [Initiatives](plugins/initiatives/README.md).
-
-`chat-memory` gives any thread (or a group of threads, such as an Initiative's
-coordinator) one chat that never ends: every message logged, a GPT-6 Luna summary
-tree, `memory_read` and `memory_zoom`, and a mode fixed by role (OptChat for Adventure
-coordinators, Regular otherwise; nobody switches it). See [Chat memory](plugins/chat-memory/README.md).
-
-`sidebar` replaces BB's thread list with one view: the Initiatives, one
-colored row per Initiative that opens its coordinator, with a + to start one,
-then every other thread, recent first or grouped by status (Needs Attention,
-Unread, Working, Draft, Done) or project. See
-[Sidebar](plugins/sidebar/README.md) for local installation and draft limits.
-
-`editor` adds a Pierre file editor: a Files panel with a file tree,
-BB-matched syntax colors, a code theme picker, and an editable Changes tab.
-Both tabs share file buffers and safe saves. See [Editor](plugins/editor/README.md).
-
-`theme` contributes unified BB themes: a colored app palette (tinted tool
-glyphs, fuller chat code colors, purple thread pills, heading accents) paired
-with each code theme, one pick for chrome and code. Its tests grep the installed
-BB bundle for every host selector the stylesheet relies on. See
-[Theme](plugins/theme/README.md).
-
-`voice-mode` adds one live voice model, background workers, task and subscription
-views, session history, and spoken thread updates. See [Voice Mode](plugins/voice-mode/README.md).
-
-`provider-usage-compact` supplies the compact usage popup; for providers the
-Account Pooler routes, it shows every pooled account's quota and which one is
-active. See [Provider usage compact](plugins/provider-usage-compact/README.md)
-for installation and rollback.
-
-`usage-stats` adds a Usage page: token consumption, cost, cache hit rates,
-warming savings and quota history from the Account Pooler's ledger, by hour or
-day, model, account, role, project, Initiative and thread. See
-[Usage stats](plugins/usage-stats/README.md).
-
-`machine-load` puts a live three-bar gauge (CPU, memory, fullest disk) in the
-sidebar footer beside Provider usage. Clicking it opens sparklines, per-core
-load, disks, throughput, and top processes for any enrolled machine. See
-[Machine load](plugins/machine-load/README.md).
-
-The theme hides plugin-row ellipsis buttons, including Automations.
-
-`executor` proxies Erwin's Executor MCP gateway into agent tools on every
-provider: `executor_execute` runs sandboxed TypeScript against his connected
-integrations, `executor_resume` continues paused runs, and artifact tools
-manage saved UIs. Auth is a plugin-secret OAuth token pair with automatic
-refresh, or a CF Access service token. See [Executor](plugins/executor/README.md).
-
-`muse` runs Meta's Muse Code as a provider over its session protocol (`muse
-serve`): one Muse session per thread that survives restarts, steering and
-interrupts, bb's tools served to Muse over a local MCP endpoint, bb permission
-modes mapped to Muse's profiles with prompts as bb approvals, and per-turn
-token and subscription usage. It runs on the thread's machine, where Muse must
-be signed in. See [Muse provider](plugins/muse/README.md).
-
-`provider-antigravity` runs Google's Antigravity CLI (`agy acp`, its own ACP
-server) as provider `acp-antigravity` on the shared ACP bridge below, with
-Antigravity's icon, Google sign-in/sign-out, and cached on-demand usage limits
-(`agy -p /usage`) in Settings → Antigravity. See
-[Antigravity provider](plugins/provider-antigravity/README.md).
-
-`provider-acp` (plugin id `provider-acp-local`) replaces BB's built-in ACP
-providers plugin (Cursor, OpenCode, omp, Grok, Hermes, custom agents) with a
-fork that runs on the shared ACP bridge, so Chat memory's UniiChat turns work on
-every ACP agent. Disable the built-in `provider-acp` before installing it: the
-two register the same provider ids. See
-[ACP providers (OptChat)](plugins/provider-acp/README.md).
-
-`lib/acp-bridge` is not a plugin: it is BB's ACP provider bridge ported onto the
-public SDK, plus OptChat's per-turn context hook (`turnContext`, protocol 4).
-`provider-acp` and `provider-antigravity` bundle it; their `npm ci` installs it.
-See [Shared ACP bridge](lib/acp-bridge/README.md).
+Voice mode is archived in [archive/voice-mode](archive/voice-mode).
 
 ## Install
 
-Use BB 0.43.1 or later. The bb server needs Git, npm, and GitHub access to this
+Run `npm install` at the repository root to install the plugin workspaces. Run checks in an individual plugin directory or with `npm test -w plugins/sidebar`. Initiatives still uses its own lockfile.
+
+Use BB 0.50.1 or later. The bb server needs Git, npm, and GitHub access to this
 private repository. Configure Git authentication on that machine; do not put a
 token in the repository URL.
 
@@ -137,8 +60,8 @@ directory, including its generated files, is retained at
 Use the local BB CLI, Node.js 22 or later, and npm:
 
 ```sh
-cd plugins/PLUGIN
 npm ci --include=dev
+cd plugins/PLUGIN
 npm run typecheck
 npm test
 npm run build
@@ -320,6 +243,8 @@ a guarantee.
 
 
 ## Desired upstream changes
+
+BB 0.50.1 should resolve each dependency’s `bb.pluginTailwindContent` from the plugin directory using normal Node package lookup. The builder currently checks only the plugin’s own `node_modules`. A hoisted UI package bundles successfully, but Tailwind omits its classes from the generated CSS.
 
 Record potential BB issues here for later review and filing. Never open
 issues, PRs, or comments on the BB repository or any other repo without the

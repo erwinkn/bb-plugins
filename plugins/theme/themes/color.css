@@ -153,6 +153,7 @@
 
 /* Delegation, background agents, parent changes: purple. */
 [data-timeline-row-id] [data-icon="UserRoundPlus"],
+[data-timeline-row-id] [data-icon="ChildThread"],
 [data-timeline-row-id] [data-icon="UserRound"] {
   color: var(--bbp-agent);
 }
@@ -244,6 +245,6 @@
 [data-sidebar-navigation-item] > .bb-sidebar-hover-actions {
   display: none !important;
 }
-[data-sidebar-navigation-item] > [data-plugin-nav-sidebar-accessory] {
+[data-sidebar-navigation-item] > .bb-sidebar-hover-actions-fade {
   opacity: 1 !important;
 }

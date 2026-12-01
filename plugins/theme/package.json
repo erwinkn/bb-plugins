@@ -4,8 +4,8 @@
   "type": "module",
   "private": true,
   "engines": {
-    "bb": ">=0.43.1",
-    "bbPluginSdk": ">=0.4.87"
+    "bb": ">=0.50.1",
+    "bbPluginSdk": ">=0.6.157"
   },
   "bb": {
     "name": "Theme",
@@ -368,8 +368,7 @@
     "sync": "node --experimental-strip-types scripts/sync-manifest.mjs"
   },
   "devDependencies": {
-    "@get-bb/plugin-sdk": "0.4.87",
-    "@testing-library/react": "^16.3.3",
+    "@get-bb/plugin-sdk": "0.6.157",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

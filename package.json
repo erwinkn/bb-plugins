@@ -1,0 +1,20 @@
+{
+  "name": "bb-plugins",
+  "private": true,
+  "workspaces": [
+    "plugins/*",
+    "!plugins/initiatives"
+  ],
+  "overrides": {
+    "jsdom@^26.1.0": {
+      "nwsapi": "2.2.25"
+    }
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "0.6.157",
+    "jsdom": "^26.1.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.2.0",
+    "zod": "^4.6.7"
+  }
+}

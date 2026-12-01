@@ -23,13 +23,13 @@ const props = { threadId: "coord", projectId: "p", isCompactViewport: false };
 
 describe("R3 the memory has no switch", () => {
   it("registers the Memory panel only: no thread header entry", async () => {
-    expect(registrations.threadHeaderActions).toEqual([]);
-    expect(registrations.threadPanelActions.map((a) => a.id)).toEqual(["memory"]);
+    expect(registrations.threadActions).toEqual([]);
+    expect(registrations.tabs.map((a) => a.id)).toEqual(["memory"]);
     expect("MemoryPill" in (await import("../app"))).toBe(false);
   });
 
   it("shows a coordinator's mode as a fact, with a problem flagged and no radio group or limit editor", async () => {
-    const s = renderSlot({ component: MemoryPanel }, { threadId: "coord", params: null }, { rpc: { status: async () => status({ mode: "optchat", compactTokens: 0, problems: ["UniiChat cannot run in \"Talk\" (codex)"] }) } });
+    const s = renderSlot({ component: MemoryPanel }, { threadId: "coord", environment: null, params: null }, { rpc: { status: async () => status({ mode: "optchat", compactTokens: 0, problems: ["UniiChat cannot run in \"Talk\" (codex)"] }) } });
     expect((await s.findByRole("status")).textContent).toContain("UniiChat cannot run");
     expect(s.getByText("UniiChat")).toBeTruthy();
     expect(s.container.textContent).toContain("providers that support it");
@@ -39,18 +39,18 @@ describe("R3 the memory has no switch", () => {
   });
 
   it("says a UniiChat memory's sessions never grow, except threads on a provider without UniiChat, which compact", async () => {
-    const plain = renderSlot({ component: MemoryPanel }, { threadId: "coord", params: null }, { rpc: { status: async () => status() } });
+    const plain = renderSlot({ component: MemoryPanel }, { threadId: "coord", environment: null, params: null }, { rpc: { status: async () => status() } });
     expect(await plain.findByText("off (UniiChat sessions never grow)")).toBeTruthy();
     const threads = [
       { threadId: "coord", title: "Coordinator", providerId: "claude-code", compactTokens: 0, compactedAt: null, compactError: null },
       { threadId: "agy", title: "Antigravity", providerId: "acp-antigravity", compactTokens: 300_000, compactedAt: null, compactError: null },
     ];
-    const agy = renderSlot({ component: MemoryPanel }, { threadId: "coord", params: null }, { rpc: { status: async () => status({ threads }) } });
+    const agy = renderSlot({ component: MemoryPanel }, { threadId: "coord", environment: null, params: null }, { rpc: { status: async () => status({ threads }) } });
     expect(await agy.findByText(/past 300k tokens for threads that keep a session/)).toBeTruthy();
   });
 
   it("a Regular memory keeps its compaction limit, and still no mode switch", async () => {
-    const s = renderSlot({ component: MemoryPanel }, { threadId: "coord", params: null }, { rpc: { status: async () => status({ scope: { id: "chat-memory:coord", owner: "chat-memory" }, mode: "regular" }) } });
+    const s = renderSlot({ component: MemoryPanel }, { threadId: "coord", environment: null, params: null }, { rpc: { status: async () => status({ scope: { id: "chat-memory:coord", owner: "chat-memory" }, mode: "regular" }) } });
     expect(await s.findByText("Compaction limit (tokens)")).toBeTruthy();
     expect(s.queryByRole("radiogroup")).toBeNull();
   });
@@ -60,7 +60,7 @@ describe("T145 the Memory panel", () => {
   it("turns memory on for a thread without any, and shows a memory's state", async () => {
     let saved: MemoryStatus | null = null;
     const configure = vi.fn(async () => (saved = status({ scope: { id: "chat-memory:coord", owner: "chat-memory" } })));
-    const s = renderSlot({ component: MemoryPanel }, { threadId: "coord", params: null }, { rpc: { status: async () => saved, configure } });
+    const s = renderSlot({ component: MemoryPanel }, { threadId: "coord", environment: null, params: null }, { rpc: { status: async () => saved, configure } });
     fireEvent.click(await s.findByRole("button", { name: "Turn memory on" }));
     await waitFor(() => expect(configure).toHaveBeenCalledWith({ threadId: "coord" }));
     expect(await s.findByText(/6,120 messages/)).toBeTruthy();

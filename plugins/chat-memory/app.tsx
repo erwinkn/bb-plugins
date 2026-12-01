@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { definePluginApp, useRealtime, useRpc, type PluginThreadPanelProps } from "@get-bb/plugin-sdk/app";
+import { definePluginApp, useRealtime, useRpc, type ExperimentalThreadActionTabProps } from "@get-bb/plugin-sdk/app";
 import type { chatMemoryContract } from "./lib/contract";
 import type { MemoryStatus } from "./lib/memory";
 import type { MemoryMode } from "./lib/store";
@@ -157,7 +157,7 @@ function MemoryDetails({ status: m, configure }: { status: MemoryStatus; configu
 }
 
 /** The thread's Memory panel: its memory, or a way to turn one on. */
-export function MemoryPanel({ threadId }: PluginThreadPanelProps) {
+export function MemoryPanel({ threadId }: ExperimentalThreadActionTabProps) {
   const { status, error, configure } = useMemory(threadId);
   const write = useWrite();
   if (status === undefined) return <p className="cm-muted">{error ?? "Loading…"}</p>;
@@ -185,5 +185,5 @@ export function MemoryPanel({ threadId }: PluginThreadPanelProps) {
 }
 
 export default definePluginApp((app) => {
-  app.slots.threadPanelAction({ id: PANEL, title: "Memory", icon: "Brain", component: MemoryPanel });
+  app.slots.experimental_tab({ context: { kind: "thread" }, availability: "action", id: PANEL, title: "Memory", icon: "Brain", component: MemoryPanel });
 });

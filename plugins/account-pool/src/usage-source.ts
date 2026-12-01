@@ -72,7 +72,7 @@ export function registerUsageSource(bb: BbPluginApi, hub: AccountPoolHub) {
           })),
         };
       },
-      async [usageFetchMethod]({ resourceId, refresh }) {
+      async [usageFetchMethod]({ resourceId, refresh }): Promise<UsageMeasurement> {
         if (
           !(await subscriptionAccounts(hub)).some(
             (account) => account.id === resourceId,
@@ -158,7 +158,6 @@ export function registerUsageSource(bb: BbPluginApi, hub: AccountPoolHub) {
         };
       },
     },
-    // @ts-expect-error BB 0.50 accepts discovery options; older hosts ignore this argument.
     {
       experimental_discoverable: true,
       experimental_description:

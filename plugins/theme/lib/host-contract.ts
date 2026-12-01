@@ -39,7 +39,8 @@ export const TIMELINE_GLYPHS: readonly { glyph: string; role: string; mapping: s
   { glyph: "Lock", role: "attention", mapping: "case`approval`:return`Lock`" },
   { glyph: "CircleQuestion", role: "attention", mapping: "case`question`:return`CircleQuestion`" },
   { glyph: "UserRoundPlus", role: "agent", mapping: "case`delegation`:return`UserRoundPlus`" },
-  { glyph: "UserRound", role: "agent", mapping: "`UserRound`:`UserRoundPlus`" },
+  { glyph: "UserRound", role: "agent", mapping: "`release`?`UserRound`" },
+  { glyph: "ChildThread", role: "agent", mapping: "`UserRound`:`ChildThread`" },
   { glyph: "AiBrain01", role: "thinking", mapping: "case`reasoning`:return`AiBrain01`" },
   { glyph: "AlertCircle", role: "error", mapping: "case`thread-interrupted`:return`AlertCircle`" },
 ];
@@ -61,7 +62,7 @@ export const HOST_ANCHORS: readonly HostAnchor[] = [
   {
     source: "plugins/navigation/app/Navigation.tsx",
     bundle: "navigation",
-    mustContain: ["data-sidebar-navigation-item", "bb-sidebar-hover-actions", "data-plugin-nav-sidebar-accessory"],
+    mustContain: ["data-sidebar-navigation-item", "bb-sidebar-hover-actions", "bb-sidebar-hover-actions-fade"],
     because: "The sidebar theme hides the plugin row menu and keeps the accessory visible.",
   },
   {
@@ -112,13 +113,13 @@ export const HOST_ANCHORS: readonly HostAnchor[] = [
   {
     source: "packages/thread-view/src/timeline-work-row-glyph.ts",
     bundle: "js",
-    mustContain: TIMELINE_GLYPHS.filter((entry) => !["AiBrain01", "UserRound", "AlertCircle"].includes(entry.glyph)).map((entry) => entry.mapping),
+    mustContain: TIMELINE_GLYPHS.filter((entry) => !["AiBrain01", "UserRound", "ChildThread", "AlertCircle"].includes(entry.glyph)).map((entry) => entry.mapping),
     because: "Work rows resolve their glyph per kind and exploration intent; the tints assume these names.",
   },
   {
     source: "apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx (systemOperationLeadingIcon)",
     bundle: "js",
-    mustContain: TIMELINE_GLYPHS.filter((entry) => ["AiBrain01", "UserRound", "AlertCircle"].includes(entry.glyph)).map((entry) => entry.mapping),
+    mustContain: TIMELINE_GLYPHS.filter((entry) => ["AiBrain01", "UserRound", "ChildThread", "AlertCircle"].includes(entry.glyph)).map((entry) => entry.mapping),
     because: "System rows (reasoning, parent change, interruption) resolve their glyph here.",
   },
   {

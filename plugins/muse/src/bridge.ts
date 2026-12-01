@@ -465,6 +465,7 @@ const handlers: Record<string, Handler> = {
         approvalEnforcedBy: "runtime",
         steerMode: "inject",
         skills: { configure: true },
+        commands: { list: false },
       },
     };
     return result;

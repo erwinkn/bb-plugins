@@ -4,8 +4,8 @@
   "type": "module",
   "private": true,
   "engines": {
-    "bb": ">=0.45",
-    "bbPluginSdk": ">=0.6.15"
+    "bb": ">=0.50.1",
+    "bbPluginSdk": ">=0.6.157"
   },
   "bb": {
     "name": "MCP servers",
@@ -30,10 +30,10 @@
     "@tanstack/query-sync-storage-persister": "^5.104.3",
     "@tanstack/react-query": "^5.104.3",
     "@tanstack/react-query-persist-client": "^5.104.3",
-    "zod": "^4.3.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@get-bb/plugin-sdk": "0.6.15",
+    "@get-bb/plugin-sdk": "0.6.157",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@modelcontextprotocol/server": "2.4.0",
     "@testing-library/react": "^16.3.0",

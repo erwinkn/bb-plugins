@@ -1573,9 +1573,7 @@ describe("Account Pool plugin", () => {
       return Response.json({ data: [] });
     }, Date.now);
     const entries = await fixture.host.harness.behavior.resolveProviderEnv("claude-code", {
-      // @ts-expect-error The pinned 0.45 SDK only declares thread-bound calls.
       threadId: null,
-      // @ts-expect-error BB 0.50.1 sends null for catalog requests.
       projectId: null,
       hostId: "host-one",
     });
