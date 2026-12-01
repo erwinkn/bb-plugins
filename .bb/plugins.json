@@ -4,10 +4,6 @@
   "name": "bb-plugins",
   "plugins": [
     {
-      "name": "bb-mcp",
-      "source": "./plugins/bb-mcp"
-    },
-    {
       "name": "mcp-servers",
       "source": "./plugins/mcp-servers"
     },
@@ -28,10 +24,6 @@
       "source": "./plugins/voice-mode"
     },
     {
-      "name": "provider-usage-compact",
-      "source": "./plugins/provider-usage-compact"
-    },
-    {
       "name": "usage-stats",
       "source": "./plugins/usage-stats"
     },
@@ -42,10 +34,6 @@
     {
       "name": "sidebar",
       "source": "./plugins/sidebar"
-    },
-    {
-      "name": "editor",
-      "source": "./plugins/editor"
     },
     {
       "name": "questions",
