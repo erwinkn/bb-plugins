@@ -1374,4 +1374,91 @@ describe("Projects sidebar mode", () => {
       expect.objectContaining({ method: "toThread", threadId: "c" }),
     );
   });
+  it("confirms archiving an Initiative from the context menu and removes it after refresh", async () => {
+    let archived = false;
+    const archiveCalls: unknown[] = [];
+    const slot = mount(true, {
+      treeData: richTree,
+      threads: richThreads,
+      rpc: {
+        projectMode: () => ({
+          available: true,
+          tree: archived
+            ? { ...richTree, projects: [secondProject] }
+            : richTree,
+          order: null,
+          orderError: null,
+        }),
+        archiveTreeProject: async (input: unknown) => {
+          archiveCalls.push(input);
+          archived = true;
+          return { id: "p1" };
+        },
+      },
+    });
+    const menu = await openContextMenu(slot, "Useful search");
+    expect(within(menu).getByRole("separator")).toBeTruthy();
+    const archiveItem = within(menu).getByRole("menuitem", {
+      name: "Archive initiative…",
+    });
+    expect(archiveItem.className).toContain("text-destructive");
+    fireEvent.click(archiveItem);
+    // Clicking the menu item never archives immediately; it opens a confirmation dialog.
+    expect(archiveCalls).toEqual([]);
+    const dialog = await slot.findByRole("dialog", { name: "Archive initiative" });
+    expect(dialog.textContent).toContain("Useful search");
+    expect(dialog.textContent).toContain("threads stay in BB");
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(document.activeElement).toBe(cancel));
+    // Canceling closes without calling the RPC.
+    fireEvent.click(cancel);
+    await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
+    expect(archiveCalls).toEqual([]);
+
+    // Reopen and confirm.
+    const menuAgain = await openContextMenu(slot, "Useful search");
+    fireEvent.click(
+      within(menuAgain).getByRole("menuitem", { name: "Archive initiative…" }),
+    );
+    const dialogAgain = await slot.findByRole("dialog", {
+      name: "Archive initiative",
+    });
+    fireEvent.click(
+      within(dialogAgain).getByRole("button", { name: "Archive initiative" }),
+    );
+    await waitFor(() => expect(archiveCalls).toEqual([{ projectId: "p1" }]));
+    await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(slot.queryByRole("link", { name: "Open Useful search" })).toBeNull(),
+    );
+    expect(slot.getByRole("link", { name: "Open Second push" })).toBeTruthy();
+  });
+  it("shows an inline error and keeps the dialog open when archiving fails", async () => {
+    const slot = mount(true, {
+      treeData: richTree,
+      threads: richThreads,
+      rpc: {
+        archiveTreeProject: async () => {
+          throw new Error("The Adventures plugin is not running.");
+        },
+      },
+    });
+    const menu = await openContextMenu(slot, "Useful search");
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: "Archive initiative…" }),
+    );
+    const dialog = await slot.findByRole("dialog", { name: "Archive initiative" });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Archive initiative" }),
+    );
+    expect((await within(dialog).findByRole("alert")).textContent).toBe(
+      "The Adventures plugin is not running.",
+    );
+    // Dialog remains open and the row stays in the list.
+    expect(slot.getByRole("dialog", { name: "Archive initiative" })).toBeTruthy();
+    expect(rowOrder(slot)).toEqual(["p1", "p2"]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
+    expect(slot.getByRole("link", { name: "Open Useful search" })).toBeTruthy();
+  });
 });

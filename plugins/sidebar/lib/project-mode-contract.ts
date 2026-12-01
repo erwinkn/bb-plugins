@@ -168,6 +168,12 @@ export const projectModeContract = defineRpcContract({
     }),
     output: z.unknown(),
   },
+  // Archiving delegates to the Initiatives plugin's `command` RPC ("archive"),
+  // removing the Initiative from active lists while keeping its threads in BB.
+  archiveTreeProject: {
+    input: z.object({ projectId }),
+    output: z.unknown(),
+  },
   /**
    * Starts an Adventure through the Adventures plugin's user-scoped `command`
    * RPC ("create"), with a new coordinator on the first member's default

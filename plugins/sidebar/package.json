@@ -11,7 +11,7 @@
     "name": "Sidebar",
     "description": "Initiatives above your threads; each thread shows whether it needs you, is working, or has an unread reply.",
     "branding": {
-      "icon": "Activity"
+      "icon": "PanelLeft"
     },
     "server": "./server.ts",
     "app": "./app.tsx",

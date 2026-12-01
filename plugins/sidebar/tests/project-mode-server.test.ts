@@ -350,3 +350,48 @@ it("refuses to create while Adventures is not running", async () => {
     await h.harness.dispose();
   }
 });
+
+it("archives an Initiative through the Initiatives command RPC and publishes a change signal", async () => {
+  const calls: { pluginId: string; method: string; input: unknown }[] = [];
+  const h = createFakePluginHost({
+    sdk: {
+      plugins: {
+        list: running,
+        callRpc: async ({ pluginId, method, input }: { pluginId: string; method: string; input?: unknown }) => {
+          calls.push({ pluginId, method, input });
+          if (method === "command") return { id: "p1" };
+          return { version: 1, projects: [] };
+        },
+      },
+    },
+  });
+  registerProjectMode(h.bb);
+  try {
+    expect(await h.harness.callRpc("archiveTreeProject", { projectId: "p1" })).toEqual({ id: "p1" });
+    expect(calls.find((call) => call.method === "command")).toEqual({
+      pluginId: "initiatives",
+      method: "command",
+      input: { projectId: "p1", command: { action: "archive" } },
+    });
+    expect(h.harness.inspection.realtimeSignals).toContainEqual({
+      channel: "initiatives-changed",
+      payload: { projectId: "p1" },
+    });
+  } finally {
+    await h.harness.dispose();
+  }
+});
+
+it("refuses to archive while Initiatives is not running", async () => {
+  const h = createFakePluginHost({
+    sdk: { plugins: { list: async () => ({ plugins: [] }), callRpc: refused } },
+  });
+  registerProjectMode(h.bb);
+  try {
+    await expect(
+      h.harness.callRpc("archiveTreeProject", { projectId: "p1" }),
+    ).rejects.toThrow(/not running/);
+  } finally {
+    await h.harness.dispose();
+  }
+});

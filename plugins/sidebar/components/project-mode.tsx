@@ -54,6 +54,7 @@ import { ThreadDragOverlay } from "./thread-drag-overlay";
 import { menuItemClass, WorkerListingMenu } from "./menus";
 import { SectionHeader, sectionActionClass } from "./section-header";
 import { CreateInitiativeDialog } from "./create-initiative";
+import { ArchiveInitiativeDialog } from "./archive-initiative";
 import {
   dismissNotice,
   dismissSubmission,
@@ -335,6 +336,15 @@ export function AdventuresSection(props: {
       api.call("setTreeProjectAppearance", { projectId, ...patch }),
     onSuccess: () => refresh(client, queryKeys.tree),
   }).mutateAsync;
+  const [archiving, setArchiving] = useState<{ id: string; name: string } | null>(null);
+  const archiveProject = useMutation({
+    mutationFn: (projectId: string) =>
+      api.call("archiveTreeProject", { projectId }),
+    onSuccess: () => {
+      refresh(client, queryKeys.tree);
+      refresh(client, queryKeys.threadIds);
+    },
+  }).mutateAsync;
   const dnd = useReorderDnd(
     {
       onDragStart: (event) => {
@@ -480,6 +490,7 @@ export function AdventuresSection(props: {
                   onOverview={props.onNavigate}
                   onRename={async (name) => { await renameProject({ projectId: p.id, name }); }}
                   onAppearance={async (patch) => { await restyleProject({ projectId: p.id, patch }); }}
+                  onArchive={() => setArchiving({ id: p.id, name: p.name })}
                   onIntent={() => prefetchWorkers(p.id)}
                   onNewThread={props.onNavigate}
                   onMenuOpen={() => {
@@ -557,6 +568,13 @@ export function AdventuresSection(props: {
           projects={memberChoices}
           onSubmit={submit}
           onClose={() => setEditing(null)}
+        />
+        <ArchiveInitiativeDialog
+          project={archiving}
+          onConfirm={async (projectId) => {
+            await archiveProject(projectId);
+          }}
+          onClose={() => setArchiving(null)}
         />
       </section>
       {selection === OTHER_THREADS ? (
@@ -650,6 +668,7 @@ function ProjectRow({
   onOverview,
   onRename,
   onAppearance,
+  onArchive,
   onNewThread,
   onMenuOpen,
   onIntent,
@@ -669,6 +688,7 @@ function ProjectRow({
   onOverview: () => void;
   onRename: (name: string) => Promise<void>;
   onAppearance: (patch: AppearancePatch) => Promise<void>;
+  onArchive: () => void;
   onNewThread: () => void;
   onMenuOpen: () => void;
   /** The pointer rested on the row, or it took focus: a pick is likely. */
@@ -968,6 +988,16 @@ function ProjectRow({
                 >
                   Adventure overview
                 </a>
+              </ContextMenu.Item>
+              <ContextMenu.Separator className="my-1 h-px bg-border" />
+              <ContextMenu.Item
+                className={`${menuItemClass} text-destructive data-[highlighted]:text-destructive`}
+                onSelect={() => {
+                  focusEditor.current = true;
+                  onArchive();
+                }}
+              >
+                Archive initiative…
               </ContextMenu.Item>
             </ContextMenu.Content>
           </ContextMenu.Portal>

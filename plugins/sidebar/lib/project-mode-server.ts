@@ -285,6 +285,19 @@ export function registerProjectMode(bb: BbPluginApi) {
       invalidateMode();
       return result;
     },
+    archiveTreeProject: async ({ projectId }) => {
+      await requireRunning(bb);
+      const result = await bb.sdk.plugins.callRpc({
+        pluginId: INITIATIVES_PLUGIN_ID,
+        method: "command",
+        input: { projectId, command: { action: "archive" } },
+        outputSchema: z.unknown(),
+      });
+      invalidateMode();
+      bb.realtime.publish(INITIATIVES_CHANGED, { projectId });
+      refreshSnapshot(true);
+      return result;
+    },
     createInitiative: async ({ name, objective, memberProjectIds, key }) => {
       await requireRunning(bb);
       const reply = await bb.sdk.plugins.callRpc({

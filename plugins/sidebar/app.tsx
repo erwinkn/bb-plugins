@@ -45,6 +45,7 @@ import {
 import { withQueries } from "./lib/queries";
 import { isSleeping, isWoke, type SnoozeEntry } from "./lib/snooze-schema";
 import { SnoozeSettings } from "./components/snooze-settings";
+import { SidebarDisplaySettings } from "./components/sidebar-display-settings";
 import { useUiPreferences } from "./lib/use-ui-preferences";
 import { ListingMenu } from "./components/menus";
 import { sectionActionClass } from "./components/section-header";
@@ -1134,7 +1135,16 @@ export default definePluginApp((app) => {
   app.slots.settingsSection({
     id: "snooze",
     title: "Snooze presets",
+    description:
+      "Offered in thread row snooze menus and by bb sidebar snooze --until <name>.",
     component: withQueries(SnoozeSettings),
+  });
+  app.slots.settingsSection({
+    id: "display",
+    title: "Display",
+    description:
+      "Grouping, ordering, and visibility for Other threads and Adventure workers.",
+    component: SidebarDisplaySettings,
   });
   app.slots.experimental_threadList({
     id: "sidebar",

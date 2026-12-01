@@ -7,9 +7,11 @@ import {
   normalizePresets,
   type SnoozePresetsDoc,
 } from "../lib/snooze-presets";
+import { parseState, updateState } from "../lib/client-state";
 
 const app = await loadPluginApp(() => import("../app"));
 const section = app.settingsSections.find((item) => item.id === "snooze")!;
+const displaySection = app.settingsSections.find((item) => item.id === "display")!;
 
 function server(start: SnoozePresetsDoc = { revision: 0, presets: [...DEFAULT_SNOOZE_PRESETS] }) {
   let doc = start;
@@ -37,6 +39,7 @@ const tick = () =>
   });
 beforeEach(() => {
   window.localStorage.clear();
+  updateState(() => parseState(null));
   vi.clearAllMocks();
 });
 afterEach(async () => {
@@ -111,5 +114,91 @@ describe("snooze presets settings", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Save presets" }));
     await waitFor(() => expect(fake.rpc.saveSnoozePresets).toHaveBeenCalledTimes(1));
     expect(fake.doc().presets.map((preset) => preset.id)).toEqual(["3h", "1h", "tomorrow"]);
+  });
+
+  it("shows an empty state when all presets are removed and displays save errors", async () => {
+    const fake = server({
+      revision: 1,
+      presets: [{ id: "later", label: "Later", rule: { type: "duration", minutes: 15 } }],
+    });
+    fake.rpc.saveSnoozePresets.mockRejectedValueOnce(new Error("Storage unavailable"));
+    const slot = mount(fake);
+    await tick();
+    const form = slot.getByRole("form", { name: "Snooze presets" });
+    fireEvent.click(within(form).getByRole("button", { name: "Remove preset 1" }));
+    expect(within(form).getByText(/No snooze presets configured/)).toBeTruthy();
+    fireEvent.click(within(form).getByRole("button", { name: "Save presets" }));
+    await waitFor(() =>
+      expect(within(form).getByRole("alert").textContent).toBe("Storage unavailable"),
+    );
+  });
+});
+
+describe("sidebar display settings", () => {
+  it("is registered as a settings section and updates live client preferences", () => {
+    expect(displaySection.title).toBe("Display");
+    const slot = renderSlot(displaySection, {}, {});
+    mounted.push(slot);
+
+    const reset = slot.getByRole("button", { name: "Reset display defaults" });
+    expect(reset.hasAttribute("disabled")).toBe(true);
+
+    const groupBy = slot.getByRole("radiogroup", { name: "Group other threads by" });
+    fireEvent.click(within(groupBy).getByRole("radio", { name: "Status" }));
+    expect(
+      within(groupBy).getByRole("radio", { name: "Status" }).getAttribute("aria-checked"),
+    ).toBe("true");
+
+    const sortBy = slot.getByRole("radiogroup", { name: "Sort other threads by" });
+    fireEvent.click(within(sortBy).getByRole("radio", { name: "Date created" }));
+
+    const direction = slot.getByRole("radiogroup", { name: "Sort direction" });
+    fireEvent.click(within(direction).getByRole("radio", { name: "Oldest first" }));
+
+    const workerGroup = slot.getByRole("radiogroup", { name: "Group Adventure workers by" });
+    fireEvent.click(within(workerGroup).getByRole("radio", { name: "None" }));
+
+    const workerOrder = slot.getByRole("radiogroup", { name: "Order Adventure workers by" });
+    fireEvent.click(within(workerOrder).getByRole("radio", { name: "Newest worker" }));
+
+    const donePill = slot.getByRole("button", { name: "Done" });
+    expect(donePill.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(donePill);
+    expect(donePill.getAttribute("aria-pressed")).toBe("false");
+
+    const archivedPill = slot.getByRole("button", { name: "Archived" });
+    expect(archivedPill.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(archivedPill);
+    expect(archivedPill.getAttribute("aria-pressed")).toBe("true");
+
+    const persisted = parseState(window.localStorage.getItem("bb-plugin-sidebar:v1"));
+    expect(persisted.listing).toEqual({
+      groupBy: "status",
+      sortBy: "created",
+      sortDirection: "ascending",
+    });
+    expect(persisted.workerListing).toEqual({
+      groupBy: "none",
+      sortBy: "worker",
+    });
+    expect(persisted.hidden).toEqual(["done"]);
+    expect(persisted.showArchives).toBe(true);
+    expect(reset.hasAttribute("disabled")).toBe(false);
+
+    fireEvent.click(reset);
+    const restored = parseState(window.localStorage.getItem("bb-plugin-sidebar:v1"));
+    expect(restored.listing).toEqual({
+      groupBy: "none",
+      sortBy: "updated",
+      sortDirection: "descending",
+    });
+    expect(restored.workerListing).toEqual({
+      groupBy: "state",
+      sortBy: "updated",
+    });
+    expect(restored.hidden).toEqual([]);
+    expect(restored.showSnoozed).toBe(true);
+    expect(restored.showArchives).toBe(false);
+    expect(reset.hasAttribute("disabled")).toBe(true);
   });
 });
