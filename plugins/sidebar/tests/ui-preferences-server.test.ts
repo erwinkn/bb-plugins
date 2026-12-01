@@ -14,27 +14,10 @@ const hostPreferences = {
   "sidebar.threadListProvider": entry("sidebar/sidebar"),
 };
 
-function host(
-  set = async (args: {
-    key: string;
-    value: unknown;
-    expectedRevision: number;
-  }) => ({
-    key: args.key,
-    revision: args.expectedRevision + 1,
-    value: args.value,
-  }),
-) {
+function host(preferences: Record<string, unknown> = hostPreferences) {
   return createFakePluginHost({
-    sdk: {
-      system: {
-        uiPreferences: {
-          list: async () => ({ preferences: hostPreferences }),
-          set,
-        },
-      },
-    },
-  } as never);
+    sdk: { system: { uiPreferences: { list: async () => ({ preferences }) } } },
+  });
 }
 
 describe("synced UI preferences API", () => {
@@ -50,6 +33,42 @@ describe("synced UI preferences API", () => {
       });
     } finally {
       await h.harness.lifecycle.dispose();
+    }
+  });
+
+  it("seeds missing keys at revision zero and accepts one writer per revision", async () => {
+    const h = host({});
+    plugin(h.bb);
+    try {
+      expect(await h.harness.callRpc("uiPreferences.read", null)).toEqual({
+        "sidebar.collapsedSections": entry([], 0),
+        "sidebar.collapsedProjects": entry([], 0),
+      });
+      const write = (value: string[]) => h.harness.callRpc("uiPreferences.write", {
+        key: "sidebar.collapsedProjects", expectedRevision: 0, value,
+      });
+      const attempts = await Promise.allSettled([write(["p1"]), write(["p2"])]);
+      expect(attempts.map(a => a.status)).toEqual(["fulfilled", "rejected"]);
+      expect(h.harness.inspection.realtimeSignals).toHaveLength(1);
+    } finally {
+      await h.harness.dispose();
+    }
+  });
+
+  it("starts empty when the legacy preference route is unavailable", async () => {
+    const h = createFakePluginHost({
+      sdk: { system: { uiPreferences: { list: async () => {
+        throw Object.assign(new Error("Missing route"), { status: 404 });
+      } } } },
+    });
+    plugin(h.bb);
+    try {
+      expect(await h.harness.callRpc("uiPreferences.read", null)).toEqual({
+        "sidebar.collapsedSections": entry([], 0),
+        "sidebar.collapsedProjects": entry([], 0),
+      });
+    } finally {
+      await h.harness.dispose();
     }
   });
 
@@ -69,15 +88,11 @@ describe("synced UI preferences API", () => {
       });
       expect(
         h.harness.inspection.sdk.callsTo("system.uiPreferences.set"),
-      ).toEqual([
-        [
-          {
-            key: "sidebar.collapsedProjects",
-            value: ["project-2", "project-1"],
-            expectedRevision: 1,
-          },
-        ],
-      ]);
+      ).toEqual([]);
+      expect(await h.harness.callRpc("uiPreferences.read", null)).toMatchObject({
+        "sidebar.collapsedProjects": entry(["project-2", "project-1"], 2),
+      });
+      expect(h.harness.sdk.callsTo("system.uiPreferences.list")).toHaveLength(1);
       expect(h.harness.inspection.realtimeSignals).toEqual([
         { channel: "ui-preferences-changed", payload: written },
       ]);
@@ -120,9 +135,7 @@ describe("synced UI preferences API", () => {
   });
 
   it("surfaces a stale revision to the caller without publishing", async () => {
-    const h = host(async () => {
-      throw new Error("Revision conflict");
-    });
+    const h = host();
     plugin(h.bb);
     try {
       await expect(

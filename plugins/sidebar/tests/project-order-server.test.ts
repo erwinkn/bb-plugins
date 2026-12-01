@@ -72,9 +72,10 @@ describe("project order", () => {
       ]);
       // A reordered tree must not move already-known projects.
       ids = ["b", "a"];
+      await h.harness.callRpc("initiativesChanged", {});
       const next = await readMode(h);
       expect(next.order).toEqual(first.order);
-      expect(h.harness.inspection.realtimeSignals).toHaveLength(1);
+      expect(h.harness.inspection.realtimeSignals.filter(s => s.channel === PROJECT_ORDER_CHANNEL)).toHaveLength(1);
     } finally {
       await h.harness.dispose();
     }
@@ -87,6 +88,7 @@ describe("project order", () => {
     try {
       await readMode(h);
       ids = ["c", "b"]; // a archived, c new
+      await h.harness.callRpc("initiativesChanged", {});
       const next = await readMode(h);
       expect(next.order).toEqual({ revision: 2, order: ["a", "b", "c"] });
     } finally {
@@ -216,11 +218,13 @@ describe("project order", () => {
       expect((await readMode(h)).order!.revision).toBe(seed.revision);
       // A same-set shuffle is not an eviction excuse.
       current = [ids[256], ...ids.slice(0, 256)];
+      await h.harness.callRpc("initiativesChanged", {});
       const shuffled = await readMode(h);
       expect(shuffled.order!.revision).toBe(seed.revision);
       expect(shuffled.order!.order).toEqual(seed.order);
       // Shuffling back is equally inert.
       current = ids;
+      await h.harness.callRpc("initiativesChanged", {});
       const restored = await readMode(h);
       expect(restored.order!.revision).toBe(seed.revision);
       expect(restored.order!.order).toEqual(seed.order);
@@ -331,87 +335,6 @@ describe("project order", () => {
         h.harness.callRpc("renameTreeProject", {
           projectId: "p1",
           name: "x",
-        }),
-      ).rejects.toThrow(/not running/);
-    } finally {
-      await h.harness.dispose();
-    }
-  });
-
-  it("forwards thread creation to the Projects plugin's command RPC", async () => {
-    const calls: { method: string; input: unknown }[] = [];
-    const h = createFakePluginHost({
-      sdk: {
-        plugins: {
-          list: async () => ({
-            plugins: [{ id: "initiatives", enabled: true, status: "running" }],
-          }),
-          callRpc: async (args: { method: string; input?: unknown }) => {
-            calls.push({ method: args.method, input: args.input });
-            return { threadId: "t-1", state: "active", note: null };
-          },
-        },
-      },
-    });
-    registerProjectMode(h.bb);
-    try {
-      const out = await h.harness.callRpc("createProjectThread", {
-        projectId: "p1",
-        bbProjectId: "repo-2",
-        prompt: "Investigate the queue",
-      });
-      expect(out).toEqual({
-        threadId: "t-1",
-        state: "active",
-        note: null,
-      });
-      expect(calls).toEqual([
-        {
-          method: "command",
-          input: {
-            projectId: "p1",
-            command: {
-              action: "thread-create",
-              bbProjectId: "repo-2",
-              prompt: "Investigate the queue",
-            },
-          },
-        },
-      ]);
-      // A single-member caller may omit bbProjectId entirely.
-      await h.harness.callRpc("createProjectThread", {
-        projectId: "p1",
-        prompt: "hi",
-      });
-      expect(calls[1]).toEqual({
-        method: "command",
-        input: {
-          projectId: "p1",
-          command: { action: "thread-create", prompt: "hi" },
-        },
-      });
-      // An empty first message never reaches Projects.
-      await expect(
-        h.harness.callRpc("createProjectThread", {
-          projectId: "p1",
-          prompt: "  ",
-        }),
-      ).rejects.toThrow();
-    } finally {
-      await h.harness.dispose();
-    }
-  });
-
-  it("rejects thread creation when the Projects plugin is not running", async () => {
-    const h = createFakePluginHost({
-      sdk: { plugins: { list: async () => ({ plugins: [] }) } },
-    });
-    registerProjectMode(h.bb);
-    try {
-      await expect(
-        h.harness.callRpc("createProjectThread", {
-          projectId: "p1",
-          prompt: "hi",
         }),
       ).rejects.toThrow(/not running/);
     } finally {

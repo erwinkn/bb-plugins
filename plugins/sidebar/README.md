@@ -222,8 +222,7 @@ Links go through the `initiatives` plugin. Composer links target
 `/plugins/initiatives/initiatives/<encoded-initiative-id>/compose`. The plugin
 calls `initiativesChanged` to refresh the view.
 The public `toPluginPanel` helper is scoped to the calling plugin, so Sidebar
-uses the SDK's `UrlLink` to open Initiatives through native internal navigation. The old `createProjectThread` server RPC
-remains for already-loaded Sidebar bundles; the new UI does not call it.
+uses the SDK's `UrlLink` to open Initiatives through native internal navigation.
 
 The order persists in the plugin's server-side key-value storage, so every
 client signed in to the same BB host shares it and reloads keep it. New
@@ -399,22 +398,18 @@ threads in their group. Groups can collapse. There is no thread search field.
 Old saved project filters and space selections are ignored.
 Sorting and grouping do not change thread state.
 
-The collapsed state of the Pinned group and of each project group follows
-BB's synced sidebar preferences, so it matches the native sidebar and every
-other client:
+The Sidebar plugin stores collapsed Pinned and project groups in its own KV,
+shared across clients. On first use it imports the two preferences and their
+revisions from older BB hosts. Missing keys start empty at revision zero.
 
-| Plugin setting | BB preference |
+| Plugin setting | Preference |
 | --- | --- |
 | Pinned group collapsed | `pinned` in `sidebar.collapsedSections` |
 | Project group collapsed | the project id in `sidebar.collapsedProjects` |
 
-BB's grouping and sort preferences (`sidebar.organizationMode`,
-`sidebar.chronologicalSort`, `sidebar.sortDirection`) are neither read nor
-written: the list's grouping and order are this client's own. The plugin reads the preferences when the list mounts, when the
-connection returns, and when the window regains focus, because BB's own
-clients write them without a signal that reaches a plugin. Each change here is
-written through with BB's per-key revision; a write that races another client
-is retried once against the fresh value, and a second failure is reported.
+Clients receive each saved entry over realtime and reread preferences on
+mount, focus, and reconnect. A write that races another client retries once
+against the fresh revision, and a second failure is reported.
 Entries the plugin does not show, such as other collapsed projects or the
 Threads section, are preserved. Grouping, order, hidden statuses, collapsed
 status groups, archive visibility, and expanded archives stay on this

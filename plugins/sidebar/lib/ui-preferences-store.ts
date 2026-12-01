@@ -3,35 +3,53 @@ import { uiPreferencesContract } from "./ui-preferences-contract";
 import {
   SYNCED_KEYS,
   UI_PREFERENCES_CHANNEL,
+  syncedPreferenceEntrySchema,
   syncedPreferencesSchema,
-  type SyncedPreferenceEntry,
   type SyncedPreferences,
 } from "./ui-preferences-schema";
 
-// BB's synced UI preferences are only reachable from the backend SDK, and the
-// core `ui-preferences-changed` realtime notification does not reach plugin
-// frontends. These RPCs expose the represented keys; the frontend re-reads on
-// focus and reconnect for changes made outside the plugin.
+const STORE_KEY = "ui-preferences";
+
+async function legacyPreferences(bb: BbPluginApi): Promise<Record<string, unknown>> {
+  try {
+    return (await bb.sdk.system?.uiPreferences?.list?.())?.preferences ?? {};
+  } catch (error) {
+    // Older SDKs can expose the method even when the host lacks the route.
+    if (error instanceof Error && "status" in error &&
+        (error.status === 404 || error.status === 405 || error.status === 501)) return {};
+    throw error;
+  }
+}
+
 export function registerUiPreferences(bb: BbPluginApi) {
+  // Initialization and compare-and-swap share a queue across both RPCs.
+  let queue: Promise<unknown> = Promise.resolve();
+  const serialize = <T>(work: () => Promise<T>) => {
+    const next = queue.then(work, work);
+    queue = next.catch(() => undefined);
+    return next;
+  };
+  const read = async (): Promise<SyncedPreferences> => {
+    const stored = await bb.storage.kv.get(STORE_KEY);
+    if (stored != null) return syncedPreferencesSchema.parse(stored);
+    const preferences = await legacyPreferences(bb);
+    const initial = syncedPreferencesSchema.parse(Object.fromEntries(
+      SYNCED_KEYS.map(key => [key, preferences[key] ?? { revision: 0, value: [] }]),
+    ));
+    await bb.storage.kv.set(STORE_KEY, initial);
+    return initial;
+  };
   bb.rpc.register(uiPreferencesContract, {
-    "uiPreferences.read": async (): Promise<SyncedPreferences> => {
-      const { preferences } = await bb.sdk.system.uiPreferences.list();
-      const picked = Object.fromEntries(
-        SYNCED_KEYS.map((key) => [key, preferences[key]]),
-      );
-      return syncedPreferencesSchema.parse(picked);
-    },
-    "uiPreferences.write": async (input): Promise<SyncedPreferenceEntry> => {
-      const result = await bb.sdk.system.uiPreferences.set(input);
-      const entry = {
-        key: result.key,
-        revision: result.revision,
-        value: result.value,
-      } as SyncedPreferenceEntry;
-      // Other clients of this plugin follow immediately; BB's own clients
-      // already receive the core notification.
+    "uiPreferences.read": () => serialize(read),
+    "uiPreferences.write": (input) => serialize(async () => {
+      const current = await read();
+      const { key, expectedRevision, value } = input;
+      if (current[key].revision !== expectedRevision) throw new Error("Revision conflict");
+      const revision = expectedRevision + 1;
+      await bb.storage.kv.set(STORE_KEY, { ...current, [key]: { revision, value } });
+      const entry = syncedPreferenceEntrySchema.parse({ key, revision, value });
       bb.realtime.publish(UI_PREFERENCES_CHANNEL, entry);
       return entry;
-    },
+    }),
   });
 }

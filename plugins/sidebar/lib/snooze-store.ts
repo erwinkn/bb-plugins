@@ -81,6 +81,9 @@ export function createSnoozeStore(bb: BbPluginApi) {
           bb.sdk.threads.pin({ threadId: entry.threadId }),
         )
       : Promise.resolve();
+  // The boot sweep loads the document. Only this queue writes it, so events
+  // can inspect the committed entries without another KV read.
+  let committed: SnoozeDoc | undefined;
   // `change` returns the same entries reference to skip the write and signal.
   const write = (
     change: (entries: SnoozeEntry[]) => SnoozeEntry[],
@@ -90,11 +93,12 @@ export function createSnoozeStore(bb: BbPluginApi) {
     ) => Promise<unknown> = () => Promise.resolve(),
   ): Promise<SnoozeDoc> =>
     serialized(async () => {
-      const current = await read();
+      const current = committed ??= await read();
       const entries = change(current.entries);
       if (entries === current.entries) return current;
       const next: SnoozeDoc = { revision: current.revision + 1, entries };
       await bb.storage.kv.set(SNOOZE_KEY, next);
+      committed = next;
       // The payload is the document, so clients need no follow-up fetch.
       bb.realtime.publish(SNOOZE_CHANNEL, next);
       await effects(current.entries, entries);

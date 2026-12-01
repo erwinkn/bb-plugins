@@ -1,6 +1,7 @@
-import { expect, it } from "vitest";
+import { READ_TIMEOUT_MS } from "../lib/read-timeout";
+import { expect, it, vi } from "vitest";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
-import { registerProjectMode } from "../lib/project-mode-server";
+import { MODE_TTL_MS, registerProjectMode } from "../lib/project-mode-server";
 // BB refuses an RPC to a plugin that is missing or not running.
 const refused = async () => { throw new Error('unknown plugin "initiatives"'); };
 
@@ -40,9 +41,49 @@ it("W196 reads the tree without listing every plugin, and lists them only when t
     expect(h.harness.sdk.callsTo("plugins.list")).toEqual([]);
     // A running Initiatives that fails is an error, not "unavailable".
     failing = true;
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + MODE_TTL_MS + 1);
     await expect(h.harness.callRpc("projectMode", null)).rejects.toThrow(/tree exploded/);
     expect(h.harness.sdk.callsTo("plugins.list")).toHaveLength(1);
   } finally {
+    vi.restoreAllMocks();
+    await h.harness.dispose();
+  }
+});
+
+it("releases a stalled tree read at the deadline and retries on the next request", async () => {
+  vi.useFakeTimers();
+  let stalled = true;
+  const h = createFakePluginHost({
+    sdk: { plugins: { callRpc: async () => stalled ? new Promise(() => {}) : { version: 1, projects: [] } } },
+  });
+  registerProjectMode(h.bb);
+  try {
+    const first = expect(h.harness.callRpc("projectMode", null)).rejects.toThrow(/connection slow/);
+    await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
+    await first;
+    stalled = false;
+    expect(await h.harness.callRpc("projectMode", null)).toMatchObject({ available: true });
+  } finally {
+    vi.useRealTimers();
+    await h.harness.dispose();
+  }
+});
+
+it("still serves the tree when the project order misses the deadline", async () => {
+  vi.useFakeTimers();
+  const h = createFakePluginHost({
+    sdk: { plugins: { callRpc: async () => ({ version: 1, projects: [] }) } },
+  });
+  vi.spyOn(h.bb.storage.kv, "get").mockImplementation(() => new Promise(() => {}));
+  registerProjectMode(h.bb);
+  try {
+    const first = h.harness.callRpc("projectMode", null);
+    await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
+    expect(await first).toMatchObject({
+      available: true, tree: { projects: [] }, order: null, orderError: "Reading the project order took too long.",
+    });
+  } finally {
+    vi.useRealTimers();
     await h.harness.dispose();
   }
 });
@@ -98,12 +139,16 @@ it("T112 answers an unchanged tree with its revision instead of resending it", a
   type Mode = { tree: { projects: { name: string }[] } | null; revision?: string | null; unchanged?: boolean };
   const read = (known: string | null) => h.harness.callRpc("projectMode", { known }) as Promise<Mode>;
   try {
-    const first = await read(null);
+    const get = vi.spyOn(h.bb.storage.kv, "get");
+    const [first] = await Promise.all([read(null), read(null)]);
     expect(first.tree?.projects.map((p) => p.name)).toEqual(["One"]);
     expect(first.unchanged).toBe(false);
     const same = await read(first.revision!);
     expect(same).toMatchObject({ tree: null, unchanged: true, revision: first.revision });
+    expect(h.harness.sdk.callsTo("plugins.callRpc")).toHaveLength(1);
+    expect(get.mock.calls.filter(([key]) => key === "project-order")).toHaveLength(1);
     names = ["One", "Two"];
+    await h.harness.callRpc("initiativesChanged", {});
     const changed = await read(first.revision!);
     expect(changed.unchanged).toBe(false);
     expect(changed.tree?.projects.map((p) => p.name)).toEqual(["One", "Two"]);
@@ -135,13 +180,16 @@ it("T120 serves the tree from the initiatives plugin only, and is unavailable wh
     // The former `projects` ID is never asked, even when something runs under it.
     plugins = [{ id: "projects", enabled: true, status: "running" }];
     expect(await mode()).toMatchObject({ available: false });
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + MODE_TTL_MS + 1);
     plugins = [{ id: "initiatives", enabled: true, status: "running" }];
     expect(await mode()).toMatchObject({ available: true });
     expect(new Set(asked())).toEqual(new Set(["initiatives"]));
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + MODE_TTL_MS + 1);
     plugins = [{ id: "initiatives", enabled: true, status: "starting" }];
     expect(await mode()).toMatchObject({ available: false });
     await expect(h.harness.callRpc("renameTreeProject", { projectId: "p1", name: "New" })).rejects.toThrow(/not running/);
   } finally {
+    vi.restoreAllMocks();
     await h.harness.dispose();
   }
 });

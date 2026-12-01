@@ -8,14 +8,6 @@ const projectId = z.string().min(1).max(80);
 /** The most parent links one `threadAncestry` read returns. */
 export const MAX_ANCESTRY = 32;
 
-// Mirrors the Initiatives `command`/`thread-create` reply; also validates the
-// remote response when the sidebar server forwards the call.
-export const threadCreateResultSchema = z.object({
-  threadId: z.string().nullable(),
-  state: z.enum(["active", "uncertain"]),
-  note: z.string().nullable(),
-});
-
 /**
  * What the tab looked like when a tree read gave up: evidence for whether the
  * device slept, the tab was frozen, or the connection went stale.
@@ -175,19 +167,6 @@ export const projectModeContract = defineRpcContract({
       color: z.enum(PROJECT_COLORS).nullable().optional(),
     }),
     output: z.unknown(),
-  },
-  // Thread creation runs through the Initiatives plugin's user-scoped `command`
-  // RPC ("thread-create"); the sidebar chooses the member BB project and a
-  // required first message — BB rejects an idle spawn. `uncertain` means
-  // spawn did not confirm — the plugin reconciles it, so a null threadId
-  // must never be retried blindly or navigated to.
-  createProjectThread: {
-    input: z.object({
-      projectId,
-      bbProjectId: projectId.optional(),
-      prompt: z.string().trim().min(1).max(4000),
-    }),
-    output: threadCreateResultSchema,
   },
   /**
    * Starts an Adventure through the Adventures plugin's user-scoped `command`

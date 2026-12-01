@@ -38,12 +38,11 @@
 - `components/menus.tsx`: grouping, date sorting, order, and status visibility
   controls for Other threads; worker grouping and order for the picked
   Adventure.
-- `lib/ui-preferences-schema.ts`: the two BB sidebar preferences the plugin
-  mirrors (collapsed Pinned and project groups), shared by server and frontend.
+- `lib/ui-preferences-schema.ts`: the two shared Sidebar preferences (collapsed Pinned and project groups), shared by server and frontend.
 - `lib/ui-preferences-contract.ts`, `lib/ui-preferences-store.ts`: read and
-  compare-and-swap write RPCs over `bb.sdk.system.uiPreferences`, with a
+  compare-and-swap write RPCs over plugin KV, with a
   realtime signal per write.
-- `lib/use-ui-preferences.ts`: applies BB's preferences to client state on
+- `lib/use-ui-preferences.ts`: applies the shared preferences to client state on
   mount, focus, and reconnect, and writes local changes through.
 - `components/project-forms.tsx`: inline rename and remove forms.
 - `components/inline-form.tsx`: shared inline form (focus, Escape, errors).

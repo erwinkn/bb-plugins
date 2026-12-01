@@ -43,6 +43,12 @@ describe("snooze RPC", () => {
     const h = host();
     plugin(h.bb);
     try {
+      const get = vi.spyOn(h.bb.storage.kv, "get");
+      await h.harness.behavior.runSchedule("snooze-wake");
+      get.mockClear();
+      for (let i = 0; i < 3; i++)
+        await h.harness.emitThreadEvent("thread.active", { thread: makeThreadResponse({ id: "idle" }) });
+      expect(get.mock.calls.filter(([key]) => key === "snoozes")).toHaveLength(0);
       expect(h.harness.registrations.schedules).toEqual([
         expect.objectContaining({ name: "snooze-wake", cron: "* * * * *" }),
       ]);
@@ -288,7 +294,10 @@ describe("pinned threads", () => {
         threads: {
           get: async ({ threadId }: { threadId: string }) =>
             makeThreadResponse({ id: threadId, pinnedAt }),
-          pin: async () => ({}),
+          pin: async () => {
+            pinnedAt = Date.now();
+            return {};
+          },
           unpin: async () => {
             pinnedAt = null;
             return {};
@@ -313,13 +322,13 @@ describe("pinned threads", () => {
       await behavior.callRpc("unsnooze", { threadId: "pinned" });
       expect(calls(h, "threads.pin")).toEqual([{ threadId: "pinned" }]);
       // Waking restores the pin as well, next to the unread mark.
-      await h.bb.storage.kv.set("snoozes", {
-        revision: 9,
-        entries: [
-          { threadId: "pinned", until: now - 1, createdAt: now - HOUR, wokeAt: null, wasPinned: true },
-        ],
-      });
-      await behavior.runSchedule("snooze-wake");
+      await behavior.callRpc("snooze", { threadId: "pinned", until: now + HOUR });
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now + HOUR + 1);
+      try {
+        await behavior.runSchedule("snooze-wake");
+      } finally {
+        clock.mockRestore();
+      }
       expect(calls(h, "threads.pin")).toEqual([{ threadId: "pinned" }, { threadId: "pinned" }]);
       expect(calls(h, "threads.markUnread")).toEqual([{ threadId: "pinned" }]);
       // A woke entry already restored its pin; unsnoozing it pins nothing.

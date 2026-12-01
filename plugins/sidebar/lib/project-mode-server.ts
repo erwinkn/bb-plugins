@@ -14,7 +14,6 @@ import {
   createReplySchema,
   MAX_ANCESTRY,
   projectModeContract,
-  threadCreateResultSchema,
 } from "./project-mode-contract";
 
 /** The Initiatives plugin, which serves the tree. */
@@ -51,6 +50,8 @@ const snapshotKey = (s: ThreadIdsSnapshot) =>
 // A walk reads the tree and the thread list, so walks start at least this far
 // apart however often the snapshot is read.
 export const MIN_WALK_INTERVAL_MS = 30_000;
+
+export const MODE_TTL_MS = 3_000;
 
 export function registerProjectMode(bb: BbPluginApi) {
   const order = createProjectOrderStore(bb);
@@ -157,37 +158,63 @@ export function registerProjectMode(bb: BbPluginApi) {
   };
   // The Adventures the last tree read listed; null before the first one.
   let listed: ReadonlySet<string> | null = null;
+  const loadMode = async () => {
+    // A caller can wait for an obsolete read and then a fresh one. Both
+    // snapshots must fit inside the client deadline.
+    const budget = READ_TIMEOUT_MS / 2;
+    const deadline = Date.now() + budget;
+    const tree = await withReadTimeout(readTree(bb), budget);
+    if (!tree) return null;
+    const ids = tree.projects.map(project => project.id);
+    listed = new Set(ids);
+    workerFacts.retain(listed);
+    const revision = revisionOf(JSON.stringify(tree));
+    try {
+      const doc = await withReadTimeout(
+        order.sync(ids), Math.max(0, deadline - Date.now()), "Reading the project order took too long.",
+      );
+      return { tree, revision, order: doc, orderError: null };
+    } catch (cause) {
+      const orderError = cause instanceof Error ? cause.message : String(cause);
+      bb.log.warn(`Could not sync the project order: ${orderError}`);
+      return { tree, revision, order: null, orderError };
+    }
+  };
+  type Mode = Awaited<ReturnType<typeof loadMode>>;
+  let cached: { mode: Mode; expires: number } | null = null;
+  let pending: { generation: number; read: Promise<Mode> } | null = null;
+  let generation = 0;
+  const invalidateMode = () => {
+    generation++;
+    cached = null;
+  };
+  const readMode = async (required = generation): Promise<Mode> => {
+    if (cached && Date.now() < cached.expires) return cached.mode;
+    if (pending) {
+      if (pending.generation >= required) return pending.read;
+      // This caller saw a change after the outstanding read started.
+      await pending.read.catch(() => undefined);
+      return readMode(required);
+    }
+    const started = generation;
+    const read = loadMode();
+    pending = { generation: started, read };
+    try {
+      const mode = await read;
+      if (generation === started) cached = { mode, expires: Date.now() + MODE_TTL_MS };
+      return mode;
+    } finally {
+      pending = null;
+    }
+  };
   bb.rpc.register(projectModeContract, {
     projectMode: async (input) => {
-      const fresh = await readTree(bb);
-      if (!fresh)
-        return { available: false, tree: null, order: null, orderError: null };
-      listed = new Set(fresh.projects.map((project) => project.id));
-      workerFacts.retain(listed);
-      const revision = input ? revisionOf(JSON.stringify(fresh)) : null;
-      const unchanged = !!input?.known && input.known === revision;
-      const tree = unchanged ? null : fresh;
-      // A doc read failure must not take the tree down with it; the error is
-      // reported so an unreadable store is visible instead of silently reset.
-      let doc = null;
-      let orderError = null;
-      try {
-        doc = await order.sync(
-          fresh.projects.map((project) => project.id),
-        );
-      } catch (cause: unknown) {
-        const message =
-          cause instanceof Error ? cause.message : String(cause);
-        bb.log.warn(`Could not sync the project order: ${message}`);
-        orderError = message;
-      }
-      return {
-        available: true,
-        tree,
-        ...(input ? { revision, unchanged } : {}),
-        order: doc,
-        orderError,
-      };
+      const mode = await readMode();
+      if (!mode) return { available: false, tree: null, order: null, orderError: null };
+      const { revision, ...result } = mode;
+      if (!input) return { available: true, ...result };
+      const unchanged = input.known === revision;
+      return { available: true, ...result, tree: unchanged ? null : mode.tree, revision, unchanged };
     },
     // An Adventure the last tree no longer lists is never read.
     adventureWorkers: ({ projectId }) => ({
@@ -224,20 +251,25 @@ export function registerProjectMode(bb: BbPluginApi) {
       }
       return { links };
     },
-    saveProjectOrder: ({ expectedRevision, order: ids }) =>
-      order.save(expectedRevision, ids),
+    saveProjectOrder: async ({ expectedRevision, order: ids }) => {
+      const saved = await order.save(expectedRevision, ids);
+      invalidateMode();
+      return saved;
+    },
     renameTreeProject: async ({ projectId, name }) => {
       await requireRunning(bb);
-      return bb.sdk.plugins.callRpc({
+      const result = await bb.sdk.plugins.callRpc({
         pluginId: INITIATIVES_PLUGIN_ID,
         method: "command",
         input: { projectId, command: { action: "edit", name } },
         outputSchema: z.unknown(),
       });
+      invalidateMode();
+      return result;
     },
     setTreeProjectAppearance: async ({ projectId, icon, color }) => {
       await requireRunning(bb);
-      return bb.sdk.plugins.callRpc({
+      const result = await bb.sdk.plugins.callRpc({
         pluginId: INITIATIVES_PLUGIN_ID,
         method: "command",
         input: {
@@ -250,22 +282,8 @@ export function registerProjectMode(bb: BbPluginApi) {
         },
         outputSchema: z.unknown(),
       });
-    },
-    createProjectThread: async ({ projectId, bbProjectId, prompt }) => {
-      await requireRunning(bb);
-      return bb.sdk.plugins.callRpc({
-        pluginId: INITIATIVES_PLUGIN_ID,
-        method: "command",
-        input: {
-          projectId,
-          command: {
-            action: "thread-create",
-            ...(bbProjectId ? { bbProjectId } : {}),
-            prompt,
-          },
-        },
-        outputSchema: threadCreateResultSchema,
-      });
+      invalidateMode();
+      return result;
     },
     createInitiative: async ({ name, objective, memberProjectIds, key }) => {
       await requireRunning(bb);
@@ -295,6 +313,7 @@ export function registerProjectMode(bb: BbPluginApi) {
       const created = "write" in reply ? reply.answer : reply;
       // The Adventures plugin announces the new Adventure itself; this
       // also covers a reply that lands before its signal.
+      invalidateMode();
       bb.realtime.publish(INITIATIVES_CHANGED, {});
       refreshSnapshot(true);
       return {
@@ -305,6 +324,7 @@ export function registerProjectMode(bb: BbPluginApi) {
       };
     },
     initiativesChanged: (payload) => {
+      invalidateMode();
       bb.realtime.publish(INITIATIVES_CHANGED, payload);
       refreshSnapshot(true);
       workerFacts.changed(payload.projectId);
