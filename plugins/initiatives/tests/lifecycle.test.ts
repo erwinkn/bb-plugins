@@ -1,0 +1,123 @@
+import { expect, test } from "vitest";
+import { harness } from "./helpers";
+import { parseReport } from "../shared/types";
+test("spawn, steer, file a report, continue, retire and replace", async () => {
+  const h = harness();
+  try {
+    const id = await h.create();
+    const t = h.life.task(id, { action: "create", title: "Implement" });
+    const w = await h.life.spawn(
+      id,
+      { label: "Worker", text: "A brief", purpose: "Test", kind: "ui", tasks: [t.task] },
+      "lead",
+    );
+    expect(h.threads.spawn).toHaveBeenCalledWith(
+      expect.objectContaining({ parentNotifications: "off", model: "claude-opus-5-5" }),
+    );
+    expect(h.rpc).toHaveBeenCalledWith(
+      expect.objectContaining({ input: { threadId: w.threadId, key: id + ":worker:1" } }),
+    );
+    await h.life.message(id, { to: w.worker, text: "A correction" }, "lead");
+    expect(h.db.prepare("select count(*) from assignments").pluck().get()).toBe(1);
+    h.threads.send.mockRejectedValueOnce(Error("offline"));
+    await expect(
+      h.life.report(id, { outcome: "done", summary: "Shipped", report: "Details" }, w.threadId),
+    ).resolves.toMatchObject({ notice: "pending" });
+    expect(h.db.prepare("select open from report_notices").pluck().get()).toBe(1);
+    await h.life.flushReports();
+    expect(h.db.prepare("select open from report_notices").pluck().get()).toBe(0);
+    expect(parseReport(h.db.prepare("select report from assignments").pluck().get() as string)).toMatchObject({
+      outcome: "done",
+      report: "Details",
+    });
+    await h.life.message(id, { to: w.worker, text: "More work", work: true }, "lead");
+    expect(h.db.prepare("select count(*) from assignments").pluck().get()).toBe(2);
+    await h.life.worker(id, { worker: w.worker, action: "retire" });
+    expect(h.life.member(w.threadId)).toBeUndefined();
+    await h.life.manage(id, { action: "handover", note: "Continue here" });
+    expect(h.life.member("lead")).toBeUndefined();
+    expect(h.rpc).toHaveBeenCalledWith(expect.objectContaining({ input: { threadId: "thr_2", key: id } }));
+  } finally {
+    h.db.close();
+  }
+});
+test("failure before create leaves its key reusable, optional memory and brief errors remain isolated", async () => {
+  const h = harness();
+  try {
+    const c = {
+      action: "create",
+      name: "Test",
+      objective: "Ship",
+      memberProjectIds: ["repo"],
+      coordinator: { kind: "adopt", threadId: "lead" },
+    } as const;
+    h.threads.get.mockRejectedValueOnce(Error("offline"));
+    const create = () => h.life.create({ ...c, memberProjectIds: [...c.memberProjectIds] }, "fixed-key");
+    await expect(create()).rejects.toThrow("offline");
+    expect(h.reads.tree().projects).toHaveLength(0);
+    h.rpc.mockRejectedValueOnce(Error("memory unavailable"));
+    const {
+      project: { id },
+    } = await create();
+    const [a, b] = await Promise.all([create(), create()]);
+    expect(a).toEqual(b);
+    h.threads.send.mockRejectedValueOnce(Error("brief refused"));
+    await expect(h.life.spawn(id, { label: "Build", purpose: "Test", text: "Ship" }, "lead")).rejects.toThrow(
+      "brief refused",
+    );
+    expect(h.db.prepare("select state from assignments").pluck().get()).toBe("cancelled");
+    await h.life.message(id, { to: "W1", text: "Continue", work: true }, "lead");
+    expect(h.reads.tree().projects[0].inFlight).toBe(1);
+    h.life.retire(id, 1, "thr_1", "deleted");
+    expect(h.reads.tree().projects[0].inFlight).toBe(0);
+    expect(h.db.prepare("select ended_at from generations where worker_num=1").pluck().get()).toBeTypeOf("number");
+  } finally {
+    h.db.close();
+  }
+});
+test("a failed report notice cannot strand the next notice", async () => {
+  const h = harness();
+  try {
+    const id = await h.create();
+    for (let n = 1; n <= 2; n++) {
+      const w = await h.life.spawn(id, { label: "Worker", text: "Build", purpose: "Test" }, "lead");
+      h.threads.send.mockRejectedValueOnce(Error("offline"));
+      await h.life.report(id, { outcome: "done", summary: "Done", report: "Details" }, w.threadId);
+    }
+    const notices = h.db.prepare("select attempts,open from report_notices order by assignment_num").all();
+    expect(notices).toEqual([
+      { attempts: 2, open: 1 },
+      { attempts: 1, open: 0 },
+    ]);
+  } finally {
+    h.db.close();
+  }
+});
+test("reconciliation recovers a brief accepted while the plugin was offline", async () => {
+  const h = harness();
+  try {
+    const id = await h.create();
+    await h.life.spawn(id, { label: "Worker", text: "Build", purpose: "Test" }, "lead");
+    const op = h.db.prepare("select op_id from assignments").pluck().get();
+    const content = [{ type: "text", text: "Build\n\n[initiatives:" + op + "]", mentions: [] }];
+    Object.assign(h.life.sdk.threads, { queuedMessages: { list: async () => [{ id: "queued-1", content }] } });
+    h.db.prepare("update assignments set state='dispatching',updated_at=0,brief_delivered=0").run();
+    await h.life.reconcileDeliveries();
+    expect(h.db.prepare("select state,queued_message_id from assignments").get()).toEqual({
+      state: "queued",
+      queued_message_id: "queued-1",
+    });
+    Object.assign(h.life.sdk.threads, {
+      queuedMessages: { list: async () => [] },
+      events: { list: async () => [{ createdAt: Date.now(), data: { input: content } }] },
+    });
+    h.db.prepare("update assignments set updated_at=0").run();
+    await h.life.reconcileDeliveries();
+    expect(h.db.prepare("select state,queued_message_id from assignments").get()).toEqual({
+      state: "running",
+      queued_message_id: null,
+    });
+  } finally {
+    h.db.close();
+  }
+});

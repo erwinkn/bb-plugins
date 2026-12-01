@@ -1,0 +1,236 @@
+.initiatives {
+  position: relative;
+  container-type: inline-size;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 76rem;
+  margin-inline: auto;
+  padding: clamp(0.65rem, 2vw, 1.5rem);
+  color: var(--foreground);
+  background: var(--background);
+}
+.initiatives *,
+.initiatives *::before {
+  box-sizing: border-box;
+}
+.initiatives :is(h2, h3, h4, p) {
+  margin: 0.4rem 0;
+  overflow-wrap: anywhere;
+}
+.initiatives h2 {
+  font-size: 1.15rem;
+}
+.initiatives :is(header, footer) {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+.initiatives .title {
+  flex-wrap: nowrap;
+}
+.initiatives .title h2 {
+  flex: 1;
+  min-width: 0;
+}
+.initiatives nav {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: 0.4rem 0 0.85rem;
+  border-bottom: 1px solid var(--border);
+}
+.initiatives button {
+  cursor: pointer;
+  padding: 0.3rem 0.5rem;
+  border-radius: 0.35rem;
+}
+.initiatives button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.initiatives button:hover,
+.initiatives button[aria-selected="true"] {
+  background: var(--accent);
+}
+.initiatives nav button {
+  min-width: 0;
+  padding: 0.4rem 0.1rem;
+  border-radius: 0;
+}
+.initiatives nav button[aria-selected="true"] {
+  border-bottom: 2px solid currentColor;
+}
+.initiatives .menu {
+  position: absolute;
+  top: 2.6rem;
+  right: 0.7rem;
+  z-index: 2;
+  display: grid;
+  padding: 0.25rem;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}
+.initiatives :is(article, fieldset, details, section) {
+  min-width: 0;
+}
+.initiatives fieldset,
+.initiatives article {
+  margin: 0.55rem 0;
+  padding: 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+}
+.initiatives :is(label, small, .row, textarea) {
+  display: block;
+}
+.initiatives small {
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.initiatives .row {
+  text-align: left;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.initiatives h4 {
+  text-transform: capitalize;
+}
+.initiatives summary {
+  cursor: pointer;
+  padding: 0.35rem 0;
+}
+.initiatives :is(input, textarea, select) {
+  max-width: 100%;
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  background: var(--background);
+  padding: 0.3rem;
+}
+.initiatives textarea {
+  width: 100%;
+  min-height: 4rem;
+  resize: vertical;
+}
+.initiatives pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.initiatives dialog {
+  width: min(32rem, 95vw);
+  max-height: 85vh;
+  overflow: auto;
+  background: var(--background);
+  color: var(--foreground);
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  margin: auto;
+}
+.initiatives dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+.initiatives footer {
+  justify-content: flex-end;
+  margin-top: 0.8rem;
+}
+.initiatives dialog form {
+  display: grid;
+  gap: 0.5rem;
+}
+@container (min-width:52rem) {
+  .initiatives nav {
+    max-width: 32rem;
+  }
+  .initiatives article {
+    max-width: 58rem;
+  }
+}
+.initiative-settings {
+  display: grid;
+  gap: 1.25rem;
+  align-content: start;
+  max-width: 64rem;
+}
+.initiative-settings form,
+.initiative-settings fieldset {
+  margin: 0;
+  padding: 0 0 1.2rem;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+.initiative-settings form {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+}
+.initiative-settings form label {
+  width: 100%;
+  font-weight: 500;
+}
+.initiative-settings form :is(textarea, input:not([type="checkbox"])) {
+  display: block;
+  width: 100%;
+  margin-top: 0.35rem;
+  padding: 0.6rem;
+  font-weight: 400;
+}
+.initiative-settings form textarea {
+  min-height: 6rem;
+  line-height: 1.5;
+}
+.initiative-settings form fieldset {
+  width: 100%;
+  padding-bottom: 0.5rem;
+  border: 0;
+}
+.initiative-settings legend {
+  font-weight: 600;
+  padding: 0 0 0.65rem;
+}
+.initiative-settings .profiles section + section {
+  border-top: 1px solid var(--border);
+}
+.initiative-settings .profile-label {
+  width: 100%;
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: minmax(8rem, 1fr) minmax(0, 2fr) auto;
+  gap: 0.22rem 0.75rem;
+  padding: 0.65rem 0.15rem;
+  text-align: start;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.initiative-settings .profile-label:hover {
+  background: var(--accent);
+}
+.initiative-settings .profile-label span {
+  font-size: 0.77rem;
+  color: var(--muted-foreground);
+}
+.initiative-settings .profile-editor {
+  padding: 0.25rem 0.25rem 0.8rem;
+}
+.initiative-settings .control-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+@container (max-width:32rem) {
+  .initiative-settings .profile-label {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .initiative-settings .profile-label small {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .initiative-settings .profile-label span {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}

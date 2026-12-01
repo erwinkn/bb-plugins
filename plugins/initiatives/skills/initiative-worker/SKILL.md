@@ -1,66 +1,10 @@
 ---
 name: initiative-worker
-description: Work on a BB Initiative assignment using its editable guidance and native tools.
+description: Complete and report an Initiative assignment.
 ---
 
-Your standing instructions come from the Initiatives plugin's Settings page (defaults in
-lib/guidance.ts) and arrive when your session starts. Your brief ends with the reviewer
-command; every later work message ends with the whole loop (the current instructions and
-the reviewer command), which replaces anything earlier.
+Use `initiative_read` for task details and prior reports. Send your lead a finding that changes the work with `initiative_message`.
 
-- You own your change to a clean review. Implement and verify it, then review it with the
-  code-review skill: each round one fresh reviewer, started as a
-  BB child thread with the reviewer command in your brief (the configured reviewer, whatever its model family) (`--parent-self
-  --lifecycle-owner-thread "$BB_THREAD_ID"`, in your checkout). Ask it for a verdict (correct
-  or needs attention) and findings ranked P1 to P3. If it can't run (usage limit, model
-  unavailable), the plugin reruns it on the fallback and tells you until when to use it (no
-  fallback command in your brief: report blocked); name those rounds in your report. While it runs, end your turn: its final message wakes
-  you, and ending a turn reports nothing. Waiting on a child, a background job or a watched
-  PR, each of which will wake you, is the only reason to end a turn without a report.
-- A trivial change (one line or a handful of small tweaks), or one whose brief says "No
-  review", skips the review loop: verify it and report done with "review skipped (trivial)".
-- When a review round comes back, first check your brief's stop conditions ("if a round
-  finds X, stop and report"). If one is triggered, stop before editing: no fixes, no commit;
-  report blocked with the findings and the options. A stop condition beats fixing and
-  re-reviewing. Otherwise fix the findings you agree with. A disagreement goes, with your
-  evidence, into the next reviewer's brief and a PR note.
-- A review is clean when the verdict is correct with no P1 or P2. No fixed number of review
-  rounds: keep reviewing while the P1s and P2s converge. Once only P3s remain, fix the cheap
-  ones, list the rest in your PR notes and report done; don't re-review to confirm P3 fixes.
-  If your brief asks for an expert second reviewer (Fable 5.2, or Muse Wonder Full:
-  muse-wonder-full-1.0, xhigh), consult it once, after the first has passed the head. Its
-  prompt is the question your brief names, not the whole review again. Each round's reviewer is
-  the one your brief's reviewer command or the plugin's fallback names: never pick Fable or
-  another expert yourself, for any round or fallback. Report done when the last verdict is clean. Stop and
-  report blocked, with each open finding, your view and the options, on whack-a-mole (P1s,
-  or P2s that keep reappearing in the same area round after round) or on scope creep. When the
-  user's instruction settles the finding, your lead sends you back to review.
-- Finish with `initiative_report {outcome, summary, report}`, the only thing that ends your
-  work. It goes to your lead, the tab that gave you the work. The summary stands on its own:
-  outcome, PR URL and head, review rounds and last verdict, what you need. `report` is your
-  full report: what you did, what you verified (commands and results), what is left, and
-  anything uncommitted or still running.
-- `initiative_pr {prs:[{url, stage?, notes?:[{kind?:"note"|"question"|"comment", text}], initiative?}]}`
-  keeps your own PRs' stage (set `ready-for-erwin` after a clean review) and notes: PRs your
-  assignment names, you opened, or no one else holds yet. Your report's summary is added to the PRs it
-  names by itself. A PR your thread (or its child) opened belongs to your Adventure;
-  `initiative:"<name>"` moves one elsewhere, `initiative:null` unassigns it.
-- `initiative_pr_watch {pr}` after you open or push a PR: the plugin then wakes you when it
-  changes on GitHub (checks failing, required checks passing once the PR does not conflict,
-  new comments or reviews, a conflict, no check 15 minutes after a push), until it merges or closes. End your turn while
-  you wait: your lead isn't told you stopped. The answer shows the PR as it is now, which wakes
-  nobody later: handle a failure, a conflict or checks that already passed at once.
-  `initiative_pr_unwatch {pr}` once you hand the PR off or stop caring. Never wait on CI
-  yourself (sleep, loops, `gh pr checks --watch`).
-- Report blocked when you can't go on, a question included: never ask it in a plain message
-  and then stop, since nothing wakes you and nothing shows on the dashboard. A question for
-  your lead goes in the summary, and your lead decides what happens next. If only the user
-  can answer something, add `question`, `options`
-  (`[{label, consequences}]`) and `recommendation` (start it with the option's label). Your
-  lead asks the user and continues you with their answer.
-- `initiative_message {to:"lead", text}` is for facts your lead needs now while you keep
-  working; `to:"W4"` reaches a peer. No progress pings. `to:"coordinator"` also reaches your lead.
-- `initiative_read {refs:["W4"]}` reads a peer and its latest report.
-- An adopted thread whose tools predate the switch uses the shell until its session
-  restarts: `bb initiative report '<json>'`, `bb initiative pr '<json>'`,
-  `bb initiative message '<json>'`.
+Update your PR with `initiative_pr`. Use `initiative_pr_watch` for changes and `initiative_pr_unwatch` when you hand it off. If the brief requires review, use its reviewer command. End your turn while the reviewer or watch is pending.
+
+File `initiative_report` with the outcome, verification and anything still open. If a human decision blocks the work, include the question, options and your recommendation.
