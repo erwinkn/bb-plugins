@@ -34,7 +34,7 @@
 .bb-projects .cr :where(button:hover:not(:disabled)) { background: var(--accent); color: var(--foreground); }
 .bb-projects .cr button:disabled { cursor: not-allowed; opacity: .4; }
 .cr-sticky { position: sticky; top: 0; z-index: 3; background: var(--background); border-bottom: 1px solid var(--border); }
-.cr-head { display: flex; align-items: center; gap: 8px; padding: 10px var(--cr-pad) 4px; min-height: 44px; }
+.cr-head { --cr-head-height: 44px; display: flex; align-items: center; gap: 8px; padding: 10px var(--cr-pad) 4px; min-height: var(--cr-head-height); }
 /* One header row: the name opens the Initiative menu, the chip the coordinator's. */
 .bb-projects .cr-head-name { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; margin-left: -4px; border: 0; background: transparent; color: var(--foreground); font-size: 14.5px; font-weight: 650; letter-spacing: -.01em; }
 .cr-head > .cr-menu-wrap { min-width: 0; }
@@ -60,6 +60,8 @@
 .cr-archived { display: grid; gap: 6px; padding: 18px 14px; font-size: 13px; }
 .cr-archived p { margin: 0; }
 .cr-menu { position: absolute; right: 0; top: calc(100% + 4px); width: min(260px, calc(100cqw - 28px)); display: grid; gap: 4px; padding: 8px; border: 1px solid var(--border); background: var(--cr-surface); border-radius: 9px; box-shadow: 0 6px 18px #0003; z-index: 5; }
+/* The header sticks when the page scrolls. A tall menu must scroll inside the panel. */
+.cr-head .cr-menu { max-height: calc(100cqh - var(--cr-head-height) - 4px); overflow-y: auto; }
 .cr-menu--start { left: 0; right: auto; }
 .cr-menu button { text-align: left; width: 100%; }
 .bb-projects .cr-menu button[aria-current="true"] { color: var(--foreground); font-weight: 600; }

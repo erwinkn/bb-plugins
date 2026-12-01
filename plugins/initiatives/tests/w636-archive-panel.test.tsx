@@ -1,4 +1,9 @@
 // @vitest-environment jsdom
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
@@ -64,6 +69,60 @@ describe("W636 archiving from the Initiative panel", () => {
     expect(overview.mock.calls.length).toBe(overviewReads);
     expect(mergeQueue.mock.calls.length).toBe(queueReads);
   });
+
+  it("lets a pointer reach Confirm in a 252 px tall thread panel", async (ctx) => {
+    // jsdom dispatches clicks to offscreen buttons. Use Chrome's layout and hit testing
+    // on the open panel rendered by React, with the same scrollport BB gives the slot.
+    const { f, project } = await projectFixture();
+    const summary = await f.overview(project.id);
+    const slot = renderSlot({ component: ProjectPanel }, { threadId: "coordinator", params: {} }, {
+      rpc: { panel: () => ({ membership: { projectId: project.id }, summary }), mergeQueue: () => null },
+    });
+    slots.push(slot);
+    fireEvent.click(await slot.findByRole("button", { name: /Initiative menu/ }));
+    fireEvent.click(slot.getByRole("button", { name: "Archive initiative" }));
+    const confirm = slot.getByRole("button", { name: "Confirm archive initiative" });
+    const cancel = slot.getByRole("button", { name: "Cancel" });
+    expect(document.activeElement).toBe(cancel);
+    cancel.dataset.archiveCancel = "";
+    confirm.dataset.archiveConfirm = "";
+    const css = ["app.css", "control-room.css"].map(file => readFileSync(resolve(__dirname, "..", file), "utf8")).join("\n");
+    const html = `<!doctype html><style>${css}</style><div style="width:309px;height:252px;overflow:hidden">
+      ${confirm.closest(".project-page")!.outerHTML}</div>
+      <script>
+        const confirmButton = document.querySelector("[data-archive-confirm]");
+        document.querySelector("[data-archive-cancel]").focus();
+        const {x, y, width, height} = confirmButton.getBoundingClientRect();
+        const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+        document.title = confirmButton.contains(hit) ? "reachable" : "clipped";
+      </script>`;
+    const dir = mkdtempSync(resolve(tmpdir(), "archive-panel-"));
+    ctx.onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const path = resolve(dir, "panel.html");
+    writeFileSync(path, html);
+    const browsers = process.env.CHROME_BIN ? [process.env.CHROME_BIN] : [
+      "google-chrome", "chromium", "chromium-browser", "google-chrome-stable",
+      ...(process.platform === "darwin" ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"] : []),
+      ...(process.platform === "win32" && process.env.ProgramFiles
+        ? [resolve(process.env.ProgramFiles, "Google/Chrome/Application/chrome.exe")] : []),
+    ];
+    for (const browser of browsers) {
+      try {
+        const dom = execFileSync(browser, ["--headless", "--disable-gpu", "--dump-dom", pathToFileURL(path).href], {
+          encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "pipe"],
+        });
+        expect(dom.match(/<title>(.*?)<\/title>/)?.[1]).toBe("reachable");
+        return;
+      } catch (error) {
+        if (process.env.CHROME_BIN) throw error;
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        if (/No usable sandbox|Running as root without --no-sandbox/i.test(String(error)))
+          return ctx.skip("Chrome requires a working browser sandbox");
+        throw error;
+      }
+    }
+    ctx.skip("Set CHROME_BIN to run the layout test");
+  }, 15_000);
 
   it("still shows an archive answered after the 30 s write deadline", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

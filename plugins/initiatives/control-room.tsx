@@ -235,7 +235,7 @@ function ReasonAction({
             ) : (
               <button disabled>Confirm {label.toLowerCase()}</button>
             )}
-            <button onClick={() => setOpen(false)}>Cancel</button>
+            <button autoFocus={!needsReason} onClick={() => setOpen(false)}>Cancel</button>
           </div>
         </>
       ) : (

@@ -43,6 +43,10 @@
   overflow: auto;
   container-type: inline-size;
 }
+/* BB's flush thread panel supplies the height used to size its header menus. */
+.project-page:has(> .bb-projects--panel) {
+  container-type: size;
+}
 .project-eyebrow {
   text-transform: uppercase;
   letter-spacing: 0.12em;
