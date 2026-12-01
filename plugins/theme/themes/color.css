@@ -58,7 +58,6 @@
   --bbp-brand-cursor: var(--ink); /* monochrome brand */
   --bbp-brand-grok: var(--ink); /* monochrome brand */
   --bbp-brand-opencode: var(--ink); /* monochrome brand */
-  --bbp-brand-devin: var(--ink); /* monochrome brand */
 }
 
 .dark {
@@ -78,7 +77,6 @@
   --bbp-brand-cursor: var(--ink);
   --bbp-brand-grok: var(--ink);
   --bbp-brand-opencode: var(--ink);
-  --bbp-brand-devin: var(--ink);
 }
 
 /* ---------------------------------------------------------------------------
@@ -240,4 +238,12 @@
 [data-markdown-preview] h1,
 [data-markdown-preview] h2 {
   color: color-mix(in oklch, var(--ink) 76%, var(--bbp-file));
+}
+
+/* Source: BB navigation plugin rows (plugins/navigation/app/Navigation.tsx). */
+[data-sidebar-navigation-item] > .bb-sidebar-hover-actions {
+  display: none !important;
+}
+[data-sidebar-navigation-item] > [data-plugin-nav-sidebar-accessory] {
+  opacity: 1 !important;
 }

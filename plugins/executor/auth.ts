@@ -1,3 +1,5 @@
+import { SHARED_TIMEOUT_MS, waitForShared } from "./shared";
+
 // Credential handling for the Executor MCP gateway. Two credential types are
 // supported and sent on every request:
 //
@@ -103,10 +105,11 @@ export class ExecutorAuth {
   /** Run the refresh_token grant once (deduplicated across concurrent calls).
    *  Returns true when a new access token was obtained and persisted. */
   async refresh(signal?: AbortSignal): Promise<boolean> {
-    this.refreshing ??= this.doRefresh(signal).finally(() => {
+    signal?.throwIfAborted();
+    this.refreshing ??= this.doRefresh(AbortSignal.timeout(SHARED_TIMEOUT_MS)).finally(() => {
       this.refreshing = null;
     });
-    return this.refreshing;
+    return waitForShared(this.refreshing, signal);
   }
 
   private async expired(): Promise<boolean> {

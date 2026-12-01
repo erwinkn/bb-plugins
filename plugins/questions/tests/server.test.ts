@@ -36,7 +36,7 @@ async function setup(beforePlugin?: (host: ReturnType<typeof createFakePluginHos
         },
       },
       environments: {
-        get: async ({ environmentId }) => ({ id: environmentId, hostId: `host_${environmentId}` }),
+        get: async ({ environmentId }) => ({ id: environmentId, path: "/workspace", hostId: `host_${environmentId}` }),
         paths: async () => ({ paths: [{ path: "src/app.ts", name: "app.ts", kind: "file" }], truncated: false }),
       },
       files: { read: async () => ({ content: JSON.stringify({ questions: [{ title: "Remote JSON?" }] }), contentEncoding: "utf8" }) },
@@ -607,11 +607,12 @@ describe("Questions backend", () => {
     await h.rpc("questions_submit", { threadId: "other", submissionId: uuid("remote"), items: [{ questionId: q.id, expectedVersion: 1 }] });
     const result = await call;
     expect(result.exitCode).toBe(0);
-    expect(h.harness.inspection.sdk.callsTo("files.read")[0]![0]).toMatchObject({ hostId: "host_env_caller", path: "/workspace/questions.json" });
+    expect(h.harness.inspection.sdk.callsTo("files.read")[0]![0]).toMatchObject({ hostId: "host_env_caller", rootPath: "/workspace", path: "/workspace/questions.json" });
     expect((await h.state("other")).rounds[0]!.questions[0]!.title).toBe("Remote JSON?");
     const missing = await h.harness.behavior.runCli(["ask", "--thread", "other", "--file", "/questions.json"]);
     expect(missing.exitCode).toBe(1);
-    expect(missing.stderr).toContain("--host");
+    expect(missing.stderr).toContain("inside the thread");
+    expect(h.harness.inspection.sdk.callsTo("files.read")).toHaveLength(1);
   });
 
   it("does not hide corrupt persisted answers", async () => {

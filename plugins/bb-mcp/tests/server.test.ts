@@ -225,6 +225,7 @@ describe("MCP transport", () => {
     const tools = await client.listTools();
     expect(tools.tools.map(tool => tool.name).sort()).toEqual(["bb_execute", "bb_read"]);
     await expect(client.callTool({ name: "bb_list_projects", arguments: {} })).rejects.toThrow("not found");
+    expect(tools.tools.find(tool => tool.name === "bb_read")?.annotations?.readOnlyHint).not.toBe(true);
     const readOnly = await client.callTool({ name: "bb_read", arguments: { code: `async () => bb.projects.list()` } });
     expect(readOnly.isError).toBeFalsy();
     const blocked = await client.callTool({ name: "bb_read", arguments: { code: `async () => bb.threads.spawn({})` } });

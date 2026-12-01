@@ -52,10 +52,6 @@
       "source": "./plugins/questions"
     },
     {
-      "name": "remove-plugin-ellipsis",
-      "source": "./plugins/remove-plugin-ellipsis"
-    },
-    {
       "name": "executor",
       "source": "./plugins/executor"
     },

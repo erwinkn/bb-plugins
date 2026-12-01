@@ -13,7 +13,7 @@ const MAX_LOG_BYTES = 8000;
 const MAX_LOG_LINES = 100;
 const MAX_RESULT_BYTES = 256 * 1024;
 
-// bb_read only serves non-mutating methods: clients can auto-approve it.
+// Restrict SDK dispatch for bb_read. Caller JavaScript still requires trust.
 const READ_VERBS = new Set([
   "get", "list", "count", "search", "output", "wait", "read", "status", "paths", "pathsExist",
   "catalog", "detail", "entries", "models", "version", "usageLimits", "providerStates",
@@ -150,12 +150,11 @@ export function makeDispatch(sdk: unknown, store: Store, log: (path: string) => 
 
 // Runs inside the worker thread. Plain CommonJS; the only bridge back to the
 // host is parentPort. Dotted tool paths become nested `bb` members.
-const WORKER_SRC = `"use strict";
-const { parentPort, workerData } = require("node:worker_threads");
-const vm = require("node:vm");
-const { Buffer } = require("node:buffer");
-const { webcrypto } = require("node:crypto");
-const { code, paths, maxCalls, maxLogBytes, maxLogLines, maxResultBytes } = workerData;
+const CONTEXT_SRC = `(function(port, limits) {
+"use strict";
+const { paths, maxCalls, maxLogBytes, maxLogLines, maxResultBytes } = limits;
+delete globalThis.port;
+const post = port.postMessage.bind(port);
 const pending = new Map();
 let seq = 0, calls = 0, logBytes = 0;
 const logs = [];
@@ -165,35 +164,40 @@ const record = (...values) => {
   logBytes += line.length;
   logs.push(line);
 };
-parentPort.on("message", m => {
+port.onmessage = ({ data: m }) => {
   const p = pending.get(m.id);
   if (!p) return;
   pending.delete(m.id);
   if (m.ok) p.resolve(m.result);
   else p.reject(Object.assign(new Error(m.error && m.error.message ? m.error.message : "Call failed."), { code: m.error && m.error.code }));
-});
+};
+port.start();
 const invoke = (path, args) => {
   if (++calls > maxCalls) return Promise.reject(new Error("More than " + maxCalls + " bb calls in one execution."));
   return new Promise((resolve, reject) => {
     const id = ++seq;
     pending.set(id, { resolve, reject });
-    try { parentPort.postMessage({ call: true, id, path, args: args === undefined ? {} : args }); }
+    try { post({ call: true, id, path, args: args === undefined ? {} : args }); }
     catch { pending.delete(id); reject(Object.assign(new Error("Call arguments must be structured-cloneable data."), { code: "invalid_arguments" })); }
   });
 };
-const bb = {};
+const bb = Object.create(null);
 for (const path of paths) {
   const parts = path.split(".");
   let node = bb;
-  for (const p of parts.slice(0, -1)) node = node[p] || (node[p] = {});
+  for (const p of parts.slice(0, -1)) node = node[p] || (node[p] = Object.create(null));
   node[parts[parts.length - 1]] = args => invoke(path, args);
 }
-const context = vm.createContext({
-  bb,
-  console: { log: record, info: record, warn: record, error: record, debug: record },
-  setTimeout, clearTimeout,
-  Buffer, btoa, atob, TextEncoder, TextDecoder, crypto: webcrypto,
-});
+globalThis.bb = bb;
+globalThis.console = { log: record, info: record, warn: record, error: record, debug: record };
+function utf8Size(text) {
+  let bytes = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0);
+    bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
+  }
+  return bytes;
+}
 const finish = msg => {
   if (msg.done) {
     // Serialize in the worker: the result crossing the bridge is already valid
@@ -201,12 +205,30 @@ const finish = msg => {
     let json;
     try { json = JSON.stringify(msg.result === undefined ? null : msg.result); }
     catch { return finish({ failed: true, message: "The returned value cannot be serialized as JSON (BigInt, circular reference). Reduce it inside the sandbox." }); }
-    if (Buffer.byteLength(json, "utf8") > maxResultBytes) return finish({ failed: true, message: "Result exceeds " + maxResultBytes + " bytes. Filter, page or aggregate inside the sandbox before returning." });
+    if (json.length > maxResultBytes || (json.length * 3 > maxResultBytes && utf8Size(json) > maxResultBytes)) return finish({ failed: true, message: "Result exceeds " + maxResultBytes + " bytes. Filter, page or aggregate inside the sandbox before returning." });
     msg = { done: true, resultJson: json };
   }
-  try { parentPort.postMessage({ ...msg, logs }); }
-  catch { try { parentPort.postMessage({ failed: true, message: "The returned value could not be serialized.", logs }); } catch {} }
+  try { post({ ...msg, logs }); }
+  catch { try { post({ failed: true, message: "The returned value could not be serialized.", logs }); } catch {} }
 };
+return {
+  async complete(value) {
+    try { finish({ done: true, result: await (typeof value === "function" ? value() : value) }); }
+    catch (e) { finish({ failed: true, message: String(e?.message ?? e) }); }
+  },
+  fail(message) { finish({ failed: true, message }); }
+};
+})`;
+
+// Move the message channel into the context so SDK replies, promises, and
+// method wrappers all use its own realm. The worker retains the VM deadline.
+const WORKER_SRC = `"use strict";
+const { parentPort, workerData, moveMessagePortToContext } = require("node:worker_threads");
+const vm = require("node:vm");
+const { code, ...limits } = workerData;
+const context = vm.createContext(Object.create(null));
+context.port = moveMessagePortToContext(parentPort, context);
+const runtime = vm.runInContext(${JSON.stringify(CONTEXT_SRC)} + "(port, " + JSON.stringify(limits) + ")", context);
 let compiled, firstErr;
 // Compile the code as an expression first: compilation never executes, so a
 // program is never run twice and a bare call returns its result instead of
@@ -220,15 +242,13 @@ for (const source of stripped === code ? [code] : [code, stripped]) {
 }
 if (!compiled) {
   try { compiled = new vm.Script("(async function __main__() {\\n" + code + "\\n})"); }
-  catch (e) { finish({ failed: true, message: firstErr && firstErr.message ? firstErr.message : String(e) }); }
+  catch (e) { runtime.fail(firstErr && firstErr.message ? firstErr.message : String(e)); }
 }
 if (compiled) {
   try {
     const value = compiled.runInContext(context, { timeout: 5000 });
-    Promise.resolve(typeof value === "function" ? value() : value).then(
-      result => finish({ done: true, result }),
-      e => finish({ failed: true, message: e && e.message ? e.message : String(e) }));
-  } catch (e) { finish({ failed: true, message: e && e.message ? e.message : String(e) }); }
+    runtime.complete(value);
+  } catch (e) { runtime.fail(String(e && e.message || e)); }
 }`;
 
 const MAX_CONCURRENT = 8;
@@ -296,7 +316,15 @@ export async function runCode(opts: { code: string; paths: string[]; dispatch: D
             },
             (e: unknown) => { try { worker.postMessage({ id: m.id, ok: false, error: errorView(e) }); } catch { /* worker gone */ } },
           );
-        } else if (m.done) finish(() => resolve({ result: m.resultJson === undefined ? null : JSON.parse(m.resultJson), logs: m.logs ?? [] }));
+        } else if (m.done) finish(() => {
+          try {
+            const json = m.resultJson ?? "null";
+            if (Buffer.byteLength(json) > MAX_RESULT_BYTES) throw new Error("Result exceeds the byte limit.");
+            resolve({ result: JSON.parse(json), logs: m.logs ?? [] });
+          } catch {
+            reject(new ToolError("execution_failed", "The worker returned invalid or oversized JSON."));
+          }
+        });
         else if (m.failed) finish(() => reject(new ToolError("execution_failed", String(m.message).slice(0, 1000))));
       });
       worker.on("error", e => finish(() => reject(new ToolError("execution_failed", e.message.slice(0, 500)))));
@@ -330,9 +358,7 @@ interface ApproveArgs {
   /** allow_* only; allow_for_session defaults to the request's sessionGrant. */
   grantedPermissions?: { fileSystem?: { read: string[]; write: string[] } | null; network?: { enabled: boolean | null } | null } | null;
 }
-declare const bb: BbSdk & { ops: BbOps; approve(args: ApproveArgs): Promise<unknown> };
-declare function setTimeout(fn: () => void, ms: number): unknown;
-declare function clearTimeout(handle: unknown): void;`;
+declare const bb: BbSdk & { ops: BbOps; approve(args: ApproveArgs): Promise<unknown> };`;
 
 // Overloads (theme.set) declare one path twice; the sandbox exposes it once.
 export const SDK_PATHS = [...new Set(SDK_API.split("\n")
@@ -358,7 +384,7 @@ The SDK has no durable dispatch, so \`bb.ops\` adds it:
 
 \`bb.approve({ threadId, interactionId, decision, grantedPermissions? })\` resolves a pending permission approval — the code-mode equivalent of \`bb thread approve\` / \`bb thread grant --scope session\`. It verifies the interaction is still a pending approval — including its \`status\` and \`expiresAt\` when present — checks the decision is in its \`availableDecisions\`, and builds the resolution BB expects (\`grantedPermissions\` is a required-but-nullable key on allow_*; omitting it fails with "Invalid discriminator value"; deny takes none). \`allow_for_session\` defaults \`grantedPermissions\` to the request's offered \`sessionGrant\`. For user_question and plugin-form interactions use \`threads.interactions.resolve\` directly with \`{ kind: "user_answer", answers }\` or \`{ kind: "request_answer", value }\` — inspect the interaction first for its contract.
 
-console.* output returns in \`logs\`. Provided globals: setTimeout/clearTimeout, Buffer, btoa/atob, TextEncoder/TextDecoder, crypto.randomUUID/getRandomValues. No module imports. Limits: ${DEFAULT_TIMEOUT_MS} ms default timeout (${MAX_TIMEOUT_MS} ms max via timeoutMs), ${MAX_CALLS} bb calls, ${MAX_LOG_BYTES} B of logs, ${MAX_RESULT_BYTES} B returned result (UTF-8 JSON). A terminated or disconnected execution does not stop work BB already accepted.
+console.* output returns in \`logs\`. No module imports. Limits: ${DEFAULT_TIMEOUT_MS} ms default timeout (${MAX_TIMEOUT_MS} ms max via timeoutMs), ${MAX_CALLS} bb calls, ${MAX_LOG_BYTES} B of logs, ${MAX_RESULT_BYTES} B returned result (UTF-8 JSON). A terminated or disconnected execution does not stop work BB already accepted.
 
 Results are the SDK's raw shapes: list methods return bare arrays, reads return their documented objects — there is no per-call envelope beyond \`{data:{result,logs}}\`. Large SDK responses (e.g. providers.models) stay inside the sandbox fine; only the returned value crosses the wire, so filter/aggregate before returning.
 
@@ -438,7 +464,7 @@ async () => {
 }
 \`\`\``;
 
-export const READ_DESCRIPTION = `Read-only variant of ${EXECUTE_TOOL}: identical sandbox and \`bb\` global, restricted to non-mutating methods (get/list/wait/status/search/diff/timeline/context/getPluginMetadata/uiPreferences.list and similar). Annotated read-only so MCP clients can auto-approve it; a mutating call fails with not_read_method — use ${EXECUTE_TOOL} for those. Credential-bearing reads (plugins.token, plugins.getSettings, system.config, hosts.experimental_getEnrollmentCommand) stay execute-only. Prefer this tool for monitoring, discovery and reporting flows.
+export const READ_DESCRIPTION = `Read-only variant of ${EXECUTE_TOOL}: identical sandbox and \`bb\` global, restricted to non-mutating methods (get/list/wait/status/search/diff/timeline/context/getPluginMetadata/uiPreferences.list and similar). A mutating call fails with not_read_method — use ${EXECUTE_TOOL} for those. Credential-bearing reads (plugins.token, plugins.getSettings, system.config, hosts.experimental_getEnrollmentCommand) stay execute-only. Prefer this tool for monitoring, discovery and reporting flows.
 
 \`\`\`ts
 ${SDK_API}

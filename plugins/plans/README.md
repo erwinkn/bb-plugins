@@ -264,12 +264,6 @@ npm test
 npm run build
 ```
 
-Run `npm run preview` for the standalone browser preview on port 5199.
-It uses the plugin UI and backend with a simulated agent.
-Preview plans use a temporary database that resets when the preview server restarts.
-The preview thread is `preview-thread-1`.
-No real agent receives its messages.
-
 Follow the repository's branch installation workflow.
 Build and test the plugin before opening a draft PR.
 Verify the installed commit and review flow in BB.
@@ -278,7 +272,7 @@ Leave the tested branch installed until the user merges.
 Check message delivery, prompt release, handoff, live updates, version comparisons, and approval in BB.
 Also check a cancelled queued message, an unarchived thread, and the metadata pointer.
 Check both desktop and phone layouts.
-Automated tests and the preview do not prove live provider delivery or native touch selection.
+Automated tests do not prove live provider delivery or native touch selection.
 See `VERIFICATION.md` for historical checks.
 
 Use the WebKit probe to inspect selection and highlight behavior:

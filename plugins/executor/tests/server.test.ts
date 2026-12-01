@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fileURLToPath } from "node:url";
 import {
   createFakePluginHost,
@@ -94,6 +94,20 @@ describe("executor plugin", () => {
       "tools/call",
     ]);
     await h.harness.lifecycle.dispose();
+  });
+
+  it("uses the execute timeout for the request and forwards it to the gateway", async () => {
+    const calls: Array<{ url: string; body: { method: string } }> = [];
+    const h = await makeHost({ accessToken: "tok" }, gatewayFetch(calls));
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    try {
+      await h.harness.behavior.callAgentTool("executor_execute", { code: "return 1", timeoutMs: 234_000 });
+      expect(timeout).toHaveBeenCalledWith(234_000);
+      expect(calls.at(-1)?.body).toMatchObject({ params: { arguments: { timeoutMs: 234_000 } } });
+    } finally {
+      timeout.mockRestore();
+      await h.harness.lifecycle.dispose();
+    }
   });
 
   it("executor_tools returns the upstream tools/list", async () => {

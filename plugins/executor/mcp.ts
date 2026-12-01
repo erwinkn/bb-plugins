@@ -1,3 +1,5 @@
+import { SHARED_TIMEOUT_MS, waitForShared } from "./shared";
+
 // Minimal MCP "streamable HTTP" client for the Executor gateway. One POST per
 // JSON-RPC message to the endpoint; the server answers either
 // `application/json` or `text/event-stream` (one or more SSE `data:` events,
@@ -104,10 +106,11 @@ export class ExecutorMcpClient {
 
   private async ensureSession(signal?: AbortSignal): Promise<void> {
     if (this.ready) return;
-    this.initializing ??= this.initialize(signal).finally(() => {
+    signal?.throwIfAborted();
+    this.initializing ??= this.initialize(AbortSignal.timeout(SHARED_TIMEOUT_MS)).finally(() => {
       this.initializing = null;
     });
-    await this.initializing;
+    await waitForShared(this.initializing, signal);
   }
 
   private async initialize(signal?: AbortSignal): Promise<void> {
@@ -192,6 +195,7 @@ export class ExecutorMcpClient {
     let res = await post();
     if (res.status === 401) {
       const refreshed = await this.opts.auth.refresh(signal).catch(() => false);
+      signal?.throwIfAborted();
       if (refreshed) res = await post();
     }
     if (res.status === 401) {

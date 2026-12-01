@@ -13,7 +13,7 @@ export interface HostAnchor {
   /** BB source file (repo-relative) that owns the fact. */
   source: string;
   /** Which bundle files to search: frontend chunks, or the bundled provider plugins' server bundles. */
-  bundle: "js" | "css" | "provider-plugins";
+  bundle: "js" | "css" | "provider-plugins" | "navigation";
   /** Substrings that must all appear somewhere in those bundle files. */
   mustContain: readonly string[];
   /** What color.css paints from this fact. */
@@ -53,12 +53,17 @@ export const PLAN_STEP_GLYPHS: readonly { status: string; glyph: string }[] = [
 
 /**
  * Agent provider ids `app.tsx` registers marks for that BB itself declares
- * (bundled provider plugins and the ACP presets). `acp-devin` is ours
- * (`plugins/devin`) and is not pinned here.
+ * (bundled provider plugins and the ACP presets).
  */
 export const BB_PROVIDER_IDS: readonly string[] = ["claude-code", "codex", "pi", "acp-cursor", "acp-grok", "acp-opencode", "acp-hermes-agent", "acp-omp"];
 
 export const HOST_ANCHORS: readonly HostAnchor[] = [
+  {
+    source: "plugins/navigation/app/Navigation.tsx",
+    bundle: "navigation",
+    mustContain: ["data-sidebar-navigation-item", "bb-sidebar-hover-actions", "data-plugin-nav-sidebar-accessory"],
+    because: "The sidebar theme hides the plugin row menu and keeps the accessory visible.",
+  },
   {
     source: "apps/app/src/components/plugin/ProviderIcon.tsx",
     bundle: "js",

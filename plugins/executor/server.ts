@@ -207,8 +207,11 @@ export async function createExecutorPlugin(bb: BbPluginApi, fetchImpl: typeof fe
         label: tool.labels,
         suppress: tool.suppress,
       },
-      execute: (params, ctx) =>
-        callUpstream(tool.upstream, tool.map(params as z.output<S>), ctx, tool.timeoutMs ?? QUICK_CALL_TIMEOUT_MS),
+      execute: (params, ctx) => {
+        const args = tool.map(params as z.output<S>);
+        const timeout = typeof args.timeoutMs === "number" ? args.timeoutMs : tool.timeoutMs ?? QUICK_CALL_TIMEOUT_MS;
+        return callUpstream(tool.upstream, args, ctx, timeout);
+      },
     });
   }
 
@@ -227,7 +230,7 @@ export async function createExecutorPlugin(bb: BbPluginApi, fetchImpl: typeof fe
       timeoutMs: z.number().int().min(1_000).max(300_000).optional().describe("How long to wait for the gateway, in ms (default 120000)."),
     }),
     upstream: "execute",
-    map: ({ code }) => ({ code }),
+    map: ({ code, timeoutMs }) => ({ code, timeoutMs }),
     timeoutMs: DEFAULT_CALL_TIMEOUT_MS,
     labels: { pending: "Running code on Executor", completed: "Ran code on Executor" },
   });

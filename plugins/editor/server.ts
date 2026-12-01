@@ -1,7 +1,7 @@
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { lstat, readFile, readlink } from "node:fs/promises";
+import { lstat, readFile, readlink, realpath } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
@@ -518,7 +518,7 @@ export default async function plugin(bb: BbPluginApi) {
   // batch of changes goes out as one realtime signal that names the root.
   const watchHost = bb.hosts.experimental_client({ contract: watchContract, experimental_signals: watchSignals });
   const watches = new WatchRegistry();
-  const syncingHosts = new Map<string, Promise<void>>();
+  const syncingHosts = new Map<string, { run: Promise<void>; dirty: boolean }>();
   const checkoutDefaultBranches = new Map<string, { branch: CheckoutDefaultBranch | null; expiresAt: number }>();
   const CHECKOUT_DEFAULT_BRANCH_TTL_MS = 60 * 1000;
   /** Hosts whose live watches died with their worker; the next successful sync republishes a rescan. */
@@ -551,20 +551,35 @@ export default async function plugin(bb: BbPluginApi) {
   /** Make one host's watches match the registry, coalescing concurrent asks. */
   function syncHost(hostId: string): Promise<void> {
     const pending = syncingHosts.get(hostId);
-    if (pending !== undefined) return pending;
-    const run = (async () => {
-      const roots = watches.rootsOn(hostId);
-      const result = await watchHost.call("syncWatches", { roots }, { hostId });
-      watches.markWatching(hostId, result.watching);
-      for (const failure of result.failed) bb.log.warn(`file watch failed for ${failure.rootPath}: ${failure.message}`);
-      if (recoveringHosts.delete(hostId)) {
-        for (const entry of watches.entriesOn(hostId)) {
-          if (entry.watching) publishChange({ root: entry.key, kind: "rescan", changes: [] });
-        }
+    if (pending) {
+      pending.dirty = true;
+      return pending.run;
+    }
+    const state = { run: Promise.resolve(), dirty: false };
+    syncingHosts.set(hostId, state);
+    state.run = (async () => {
+      try {
+        do {
+          state.dirty = false;
+          const roots = watches.rootsOn(hostId);
+          const result = await watchHost.call("syncWatches", { roots }, { hostId, timeoutMs: 5_000 }).catch((error: unknown) => {
+            if (!state.dirty) throw error;
+            return null;
+          });
+          if (result === null) continue;
+          watches.markWatching(hostId, result.watching);
+          for (const failure of result.failed) bb.log.warn(`file watch failed for ${failure.rootPath}: ${failure.message}`);
+          if (recoveringHosts.delete(hostId)) {
+            for (const entry of watches.entriesOn(hostId)) {
+              if (entry.watching) publishChange({ root: entry.key, kind: "rescan", changes: [] });
+            }
+          }
+        } while (state.dirty);
+      } finally {
+        syncingHosts.delete(hostId);
       }
-    })().finally(() => syncingHosts.delete(hostId));
-    syncingHosts.set(hostId, run);
-    return run;
+    })();
+    return state.run;
   }
 
   /** Drops registrations nobody renewed and lets their hosts stop watching. */
@@ -699,8 +714,8 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   /** The host that holds a resolved target's root, or null when none can watch it. */
-  async function hostOf(target: { rootPath: string; hostId?: string; rootHostId?: string }): Promise<string | null> {
-    return target.rootHostId ?? target.hostId ?? primaryHost();
+  async function hostOf(target: { rootPath: string; hostId?: string }): Promise<string | null> {
+    return target.hostId ?? primaryHost();
   }
 
   /** The name BB gives a host, for errors the daemon leaves anonymous. */
@@ -717,7 +732,7 @@ export default async function plugin(bb: BbPluginApi) {
    * naming no host. Translate it so the workbench can show which host and
    * recognize the state; any other failure passes through unchanged.
    */
-  async function hostError(error: unknown, target: { rootPath: string; hostId?: string; rootHostId?: string }): Promise<Error> {
+  async function hostError(error: unknown, target: { rootPath: string; hostId?: string }): Promise<Error> {
     const message = error instanceof Error ? error.message : String(error);
     if (!isHostOfflineMessage(message)) return error instanceof Error ? error : new Error(message);
     try {
@@ -729,7 +744,7 @@ export default async function plugin(bb: BbPluginApi) {
   }
 
   /** A daemon file call whose host-offline failure names its host. */
-  async function hostCall<T>(call: Promise<T>, target: { rootPath: string; hostId?: string; rootHostId?: string }): Promise<T> {
+  async function hostCall<T>(call: Promise<T>, target: { rootPath: string; hostId?: string }): Promise<T> {
     try {
       return await call;
     } catch (error) {
@@ -743,8 +758,11 @@ export default async function plugin(bb: BbPluginApi) {
    * exists here. Anything else is read through BB's daemon.
    */
   /** The target of a symbolic link at `absolute` that resolves to nothing; null for any other path. */
-  async function brokenLinkTarget(absolute: string): Promise<string | null> {
+  async function brokenLinkTarget(absolute: string, rootPath: string): Promise<string | null> {
     try {
+      const parent = await realpath(path.dirname(absolute));
+      if (!isInsideRoot(await realpath(rootPath), parent)) return null;
+      absolute = path.join(parent, path.basename(absolute));
       if (!(await lstat(absolute)).isSymbolicLink()) return null;
       if (existsSync(absolute)) return null;
       return await readlink(absolute);
@@ -753,8 +771,8 @@ export default async function plugin(bb: BbPluginApi) {
     }
   }
 
-  async function isLocalWorkspace(target: { rootPath: string; hostId?: string; rootHostId?: string }): Promise<boolean> {
-    const rootHost = target.rootHostId ?? target.hostId;
+  async function isLocalWorkspace(target: { rootPath: string; hostId?: string }): Promise<boolean> {
+    const rootHost = target.hostId;
     if (rootHost !== undefined && rootHost !== (await primaryHost())) return false;
     try {
       return statSync(target.rootPath).isDirectory();
@@ -778,11 +796,7 @@ export default async function plugin(bb: BbPluginApi) {
   async function resolveTarget(
     source: FileSource,
     filePath: string,
-  ): Promise<{ path: string; rootPath: string; hostId?: string; rootHostId?: string }> {
-    // Host files are addressed by absolute path. Every other kind takes a
-    // workspace-relative path, but an absolute path still resolves verbatim:
-    // a file link may name a path outside the workspace, and opening it must
-    // not move the workspace's tree.
+  ): Promise<{ path: string; rootPath: string; hostId?: string }> {
     const absolute = pathApiFor(filePath).isAbsolute(filePath);
     if (source.kind === "thread-storage") {
       assertInsideWorkspace(filePath);
@@ -790,7 +804,16 @@ export default async function plugin(bb: BbPluginApi) {
       const rootPath = path.join(await threadStorageRoot(), source.threadId);
       return { path: path.join(rootPath, filePath), rootPath };
     }
-    if (source.kind === "workspace" && !absolute) assertInsideWorkspace(filePath);
+    if (!absolute) assertInsideWorkspace(filePath);
+    function workspacePath(root: string) {
+      const api = pathApiFor(root);
+      if (absolute && (pathApiFor(filePath) !== api || /(^|[\\/])\.\.([\\/]|$)/.test(filePath))) {
+        throw new Error("The path must be inside the workspace");
+      }
+      const relative = absolute ? api.relative(root, filePath) : filePath;
+      if (absolute) assertInsideWorkspace(relative);
+      return api.join(root, relative);
+    }
     if (source.environmentId === null && source.kind === "workspace") {
       if (source.projectId === null) throw new Error("This file has no environment or project");
       const project = await bb.sdk.projects.get({ projectId: source.projectId });
@@ -799,46 +822,18 @@ export default async function plugin(bb: BbPluginApi) {
           ? (project.sources.find((entry) => entry.isDefault) ?? project.sources[0])
           : project.sources.find((entry) => entry.hostId === source.experimental_hostId);
       if (checkout === undefined) throw new Error("This project has no matching source checkout");
-      return { path: absolute ? filePath : path.join(checkout.path, filePath), rootPath: checkout.path, hostId: checkout.hostId };
+      return { path: workspacePath(checkout.path), rootPath: checkout.path, hostId: checkout.hostId };
     }
     if (source.environmentId === null) {
-      // A host file with no environment to anchor it roots at its own
-      // directory; a relative path has nothing to resolve against at all.
-      if (source.kind === "host" && absolute) {
-        return {
-          path: filePath,
-          rootPath: pathApiFor(filePath).dirname(filePath),
-          ...(source.experimental_hostId ? { hostId: source.experimental_hostId } : {}),
-        };
-      }
-      throw new Error("This file has no environment to resolve it against");
+      throw new Error("This file has no environment workspace");
     }
     const environment = await bb.sdk.environments.get({ environmentId: source.environmentId });
-    if (source.kind === "host") {
-      // A host source's workspace is the environment's checkout, the root the
-      // tree, search and watch calls share. The file itself may be anywhere
-      // on its host; only a relative path resolves inside the workspace.
-      const fileHost = source.experimental_hostId ?? environment.hostId;
-      const rootHost = environment.hostId;
-      if (absolute) {
-        return {
-          path: filePath,
-          rootPath: environment.path ?? pathApiFor(filePath).dirname(filePath),
-          ...(fileHost ? { hostId: fileHost } : {}),
-          ...(rootHost && rootHost !== fileHost ? { rootHostId: rootHost } : {}),
-        };
-      }
-      if (!environment.path) throw new Error("This environment has no workspace path");
-      const api = pathApiFor(environment.path);
-      return {
-        path: api.resolve(environment.path, filePath),
-        rootPath: environment.path,
-        ...(environment.hostId ? { hostId: environment.hostId } : {}),
-      };
+    if (source.kind === "host" && source.experimental_hostId && source.experimental_hostId !== environment.hostId) {
+      throw new Error("The file host must match the workspace host");
     }
     if (!environment.path) throw new Error("This environment has no workspace path");
     return {
-      path: absolute ? filePath : path.join(environment.path, filePath),
+      path: workspacePath(environment.path),
       rootPath: environment.path,
       ...(environment.hostId ? { hostId: environment.hostId } : {}),
     };
@@ -851,14 +846,9 @@ export default async function plugin(bb: BbPluginApi) {
     return relative === "" || (!api.isAbsolute(relative) && !relative.split(/[\\/]/).includes(".."));
   }
 
-  /**
-   * The root an SDK file call should confine to: the workspace when it holds
-   * the file, else the file's own directory — an absolute path can name a
-   * file outside the workspace root, or on another host entirely.
-   */
-  function confineRoot(target: { path: string; rootPath: string; hostId?: string; rootHostId?: string }): string {
-    const sameHost = target.rootHostId === undefined || target.rootHostId === target.hostId;
-    return sameHost && isInsideRoot(target.rootPath, target.path) ? target.rootPath : pathApiFor(target.path).dirname(target.path);
+  function confineRoot(target: { path: string; rootPath: string; hostId?: string }): string {
+    if (!isInsideRoot(target.rootPath, target.path)) throw new Error("The path must be inside the workspace");
+    return target.rootPath;
   }
 
   function relativeTo(root: string, target: string): string {
@@ -1057,7 +1047,7 @@ export default async function plugin(bb: BbPluginApi) {
       if (hostId === null) return { root: null, ttlMs: WATCH_TTL_MS };
       const entry = watches.register(hostId, target.rootPath, clientId, Date.now() + WATCH_TTL_MS);
       try {
-        await syncHost(hostId);
+        if (!entry.watching) await syncHost(hostId);
       } catch (error) {
         // A host that is offline or too old to watch: polling carries on.
         bb.log.info(`file watch unavailable on ${hostId}: ${error instanceof Error ? error.message : String(error)}`);
@@ -1082,8 +1072,6 @@ export default async function plugin(bb: BbPluginApi) {
     async previewBase({ path: filePath, source }) {
       const target = await resolveTarget(source, filePath);
       const lease = await hostCall(bb.sdk.files.createPreview({
-        // A file outside the workspace previews against its own directory so
-        // its relative assets resolve the way they do on disk.
         rootPath: confineRoot(target),
         ...(target.hostId === undefined ? {} : { hostId: target.hostId }),
         ttlMs: PREVIEW_LEASE_MS,
@@ -1236,14 +1224,14 @@ export default async function plugin(bb: BbPluginApi) {
 
     async read({ path: filePath, source }) {
       const target = await resolveTarget(source, filePath);
+      const rootPath = confineRoot(target);
       let file;
       try {
-        const { rootHostId: _rootHostId, ...fileArgs } = target;
-        file = await bb.sdk.files.read({ ...fileArgs, rootPath: confineRoot(target) });
+        file = await bb.sdk.files.read({ ...target, rootPath });
       } catch (error) {
         // A dangling symbolic link reads as a missing path; name the link
         // instead, the way the tree marks it.
-        const link = (await isLocalFile(target)) ? await brokenLinkTarget(target.path) : null;
+        const link = (await isLocalFile(target)) ? await brokenLinkTarget(target.path, rootPath) : null;
         if (link === null) throw await hostError(error, target);
         return { kind: "unsupported" as const, reason: `This symbolic link's target is missing: ${link}` };
       }
@@ -1330,9 +1318,8 @@ export default async function plugin(bb: BbPluginApi) {
       const target = await resolveTarget(source, filePath);
       // Our RPC uses null for an explicit overwrite. BB's file API uses an
       // omitted hash for that operation; null means "create only if absent".
-      const { rootHostId: _rootHostId, ...fileArgs } = target;
       const result = await hostCall(bb.sdk.files.write({
-        ...fileArgs,
+        ...target,
         rootPath: confineRoot(target),
         content,
         contentEncoding: "utf8",
@@ -1347,12 +1334,13 @@ export default async function plugin(bb: BbPluginApi) {
       assertInsideWorkspace(filePath);
       const target = await resolveTarget(source, filePath);
       const hostId = target.hostId === undefined ? {} : { hostId: target.hostId };
-      if (await exists(target.path, hostId)) throw new Error(`${filePath} already exists`);
+      if (await exists(target.path, { ...hostId, rootPath: confineRoot(target) })) throw new Error(`${filePath} already exists`);
       if (kind === "directory") {
-        await hostCall(bb.sdk.files.mkdir({ path: target.path, recursive: true, ...hostId }), target);
+        await hostCall(bb.sdk.files.mkdir({ path: target.path, rootPath: confineRoot(target), recursive: true, ...hostId }), target);
       } else {
         const result = await hostCall(bb.sdk.files.write({
           path: target.path,
+          rootPath: confineRoot(target),
           content: "",
           contentEncoding: "utf8",
           createParents: true,
@@ -1372,8 +1360,8 @@ export default async function plugin(bb: BbPluginApi) {
       const to = await resolveTarget(source, newPath);
       const hostId = from.hostId === undefined ? {} : { hostId: from.hostId };
       if (from.path === to.path) return { path: newPath };
-      if (await exists(to.path, hostId)) throw new Error(`${newPath} already exists`);
-      await hostCall(bb.sdk.files.move({ sourcePath: from.path, destinationPath: to.path, ...hostId }), from);
+      if (await exists(to.path, { ...hostId, rootPath: confineRoot(to) })) throw new Error(`${newPath} already exists`);
+      await hostCall(bb.sdk.files.move({ rootPath: confineRoot(from), sourcePath: from.path, destinationPath: to.path, ...hostId }), from);
       return { path: newPath };
     },
 
@@ -1382,7 +1370,7 @@ export default async function plugin(bb: BbPluginApi) {
       const target = await resolveTarget(source, filePath);
       if (target.path === target.rootPath) throw new Error("The workspace root cannot be deleted");
       const hostId = target.hostId === undefined ? {} : { hostId: target.hostId };
-      await hostCall(bb.sdk.files.remove({ path: target.path, recursive: kind === "directory", ...hostId }), target);
+      await hostCall(bb.sdk.files.remove({ rootPath: confineRoot(target), path: target.path, recursive: kind === "directory", ...hostId }), target);
       return null;
     },
 
@@ -1412,7 +1400,7 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   /** Whether a path exists. The SDK has no stat, so a read is the probe; a directory fails with EISDIR. */
-  async function exists(absolutePath: string, hostId: { hostId?: string }): Promise<boolean> {
+  async function exists(absolutePath: string, hostId: { hostId?: string; rootPath: string }): Promise<boolean> {
     return bb.sdk.files
       .read({ path: absolutePath, ...hostId })
       .then(() => true)

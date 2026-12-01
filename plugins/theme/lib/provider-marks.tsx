@@ -6,7 +6,7 @@
  *
  * The artwork is the official mark each provider ships, taken verbatim from
  * BB 0.43.1's bundled provider plugins (`plugins/provider-*\/icons/*.svg` in
- * the BB source), from our own Devin plugin (`plugins/devin/assets/devin.svg`)
+ * the BB source)
  * or, for Codex, from OpenAI's Codex app icon supplied as an SVG (see
  * `CodexMark`). Nothing is redrawn: monochrome marks only change color, and
  * the Codex cloud keeps its own gradient. Providers whose mark is not
@@ -19,7 +19,7 @@
  * official colors (`paint: "artwork"`) ignores it, and the token then only
  * names the brand's flat accent for anything that needs a single color.
  * Brands with a known accent (Anthropic terracotta, Codex blue) use it;
- * monochrome brands (Cursor, xAI, opencode, Devin) render at full ink
+ * monochrome brands (Cursor, xAI, opencode) render at full ink
  * strength until an official accent is supplied.
  */
 import { useId, type ComponentType, type ReactNode } from "react";
@@ -146,20 +146,10 @@ function OpencodeMark({ className }: { className?: string }) {
   );
 }
 
-/** Devin: plugins/devin/assets/devin.svg (Devin knot). */
-function DevinMark({ className }: { className?: string }) {
-  return (
-    <Mark className={className} viewBox="0 0 192 192" color={markColor("--bbp-brand-devin", "--foreground")}>
-      <path d="M62 22 93 40V61Q94 79 111 67L130 61 162 80V115L131 133 112 122Q96 113 93 134V153L62 171 31 153V117L62 99 78 108Q97 117 99 97 99 78 80 83L62 93 31 75V40Z" />
-    </Mark>
-  );
-}
-
 /**
  * Agent providers configured on this install, by BB provider id: BB 0.43.1's
  * bundled claude-code, codex and acp-cursor, the ACP presets acp-grok and
- * acp-opencode (`server/dist/builtin-plugins/provider-acp`), and our Devin
- * plugin (`acp-devin`). BB's `pi` already ships a tinted mask, and the
+ * acp-opencode (`server/dist/builtin-plugins/provider-acp`). BB's `pi` already ships a tinted mask, and the
  * acp-hermes-agent / acp-omp presets are not configured here, so those keep
  * BB's artwork. Registering an id that is not configured would be harmless:
  * the host only looks a mark up when it draws that provider.
@@ -170,5 +160,4 @@ export const PROVIDER_MARKS: readonly ProviderMark[] = [
   { providerId: "acp-cursor", label: "Cursor", token: "--bbp-brand-cursor", fallback: "--foreground", paint: "token", source: "BB plugins/provider-acp/icons/cursor.svg (Cursor cube)", icon: CursorMark },
   { providerId: "acp-grok", label: "Grok Build", token: "--bbp-brand-grok", fallback: "--foreground", paint: "token", source: "BB plugins/provider-acp/icons/grok.svg (xAI mark)", icon: GrokMark },
   { providerId: "acp-opencode", label: "opencode", token: "--bbp-brand-opencode", fallback: "--foreground", paint: "token", source: "BB plugins/provider-acp/icons/opencode.svg (nested squares)", icon: OpencodeMark },
-  { providerId: "acp-devin", label: "Devin", token: "--bbp-brand-devin", fallback: "--foreground", paint: "token", source: "plugins/devin/assets/devin.svg (Devin knot)", icon: DevinMark },
 ];

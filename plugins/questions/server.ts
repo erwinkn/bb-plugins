@@ -376,7 +376,7 @@ export default async function plugin(bb: BbPluginApi) {
     "The thread defaults to the thread the command runs in (BB_THREAD_ID).",
     "summary backfill copies every summary still in the plugin database into its thread's plugin metadata; run it once after upgrading to bb 0.43.1.",
     "CLI asks return immediately and hold the BB prompt on the server. End your turn; answers arrive as a message. Do not poll.",
-    "--file reads on the invoking thread's machine. Outside a thread, pass --host and an absolute file path.",
+    "--file reads inside the invoking thread's workspace (the target workspace outside a thread).",
     "questions.json holds the same object questions_ask accepts:",
     '  {"mode":"panel","intro":"…","questions":[{"title":"…","options":["A","B"],"select":"single"}]}',
   ].join("\n");
@@ -470,21 +470,21 @@ export default async function plugin(bb: BbPluginApi) {
             let input: unknown;
             const file = parsed.flags.get("file")?.[0];
             if (file !== undefined) {
-              let hostId = parsed.flags.get("host")?.[0];
-              if (!hostId && ctx.threadId) {
-                const caller = await bb.sdk.threads.get({ threadId: ctx.threadId });
-                if (caller.environmentId) {
-                  const environment = await bb.sdk.environments.get({ environmentId: caller.environmentId });
-                  hostId = environment.hostId;
-                }
-              }
-              if (!hostId) throw new QuestionsError("Cannot resolve the file's machine. Pass --host <id>.");
-              const filePaths = /^[A-Za-z]:[\\/]|^\\\\/.test(file) || /^[A-Za-z]:[\\/]|^\\\\/.test(ctx.cwd ?? "") ? path.win32 : path.posix;
-              if (!filePaths.isAbsolute(file) && (!ctx.cwd || parsed.flags.has("host"))) {
+              const caller = await bb.sdk.threads.get({ threadId: ctx.threadId ?? threadId });
+              const env = caller.environmentId && await bb.sdk.environments.get({ environmentId: caller.environmentId });
+              if (!env || !env.path || !env.hostId) throw new QuestionsError("The thread has no workspace for --file.");
+              const hostId = parsed.flags.get("host")?.[0] ?? env.hostId;
+              if (hostId !== env.hostId) throw new QuestionsError("--host must match the thread's workspace host.");
+              const api = /^[A-Za-z]:[\\/]|^\\\\/.test(env.path) ? path.win32 : path.posix;
+              if (!api.isAbsolute(file) && (!ctx.cwd || parsed.flags.has("host"))) {
                 throw new QuestionsError("Use an absolute --file path when no invoking working directory is available or --host is set.");
               }
-              const filePath = filePaths.isAbsolute(file) ? file : filePaths.resolve(ctx.cwd as string, file);
-              const source = await bb.sdk.files.read({ hostId, path: filePath, signal: ctx.signal });
+              const filePath = api.resolve(ctx.cwd ?? env.path, file);
+              const relative = api.relative(env.path, filePath);
+              if (relative.split(api.sep)[0] === ".." || api.isAbsolute(relative)) {
+                throw new QuestionsError("--file must be inside the thread's workspace.");
+              }
+              const source = await bb.sdk.files.read({ hostId, rootPath: env.path, path: filePath, signal: ctx.signal });
               if (source.contentEncoding !== "utf8") throw new QuestionsError("Questions JSON must be a UTF-8 text file.");
               if (Buffer.byteLength(source.content, "utf8") > LIMITS.roundQuestionsBytes) throw new QuestionsError("Questions JSON exceeds the round byte limit.");
               input = JSON.parse(source.content);

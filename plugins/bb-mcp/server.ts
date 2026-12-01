@@ -21,7 +21,7 @@ export default function plugin(bb: BbPluginApi) {
         description,
         inputSchema,
         outputSchema: z.object({ data: z.record(z.string(), z.unknown()) }),
-        annotations: { readOnlyHint: readOnly, destructiveHint: !readOnly, openWorldHint: true },
+        annotations: { openWorldHint: true },
       }, async (input: unknown, ctx: ServerContext): Promise<CallToolResult> => {
         try {
           const args = inputSchema.parse(input);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import test from "node:test";
 import path from "node:path";
@@ -301,21 +301,9 @@ test("a host source keeps its tree at the environment root, whatever file path o
   await harness.behavior.callRpc("read", { source, path: "README.md" });
   assert.deepEqual(reads.at(-1), { path: path.join(workspace, "README.md"), rootPath: workspace, hostId: "host_primary" });
 
-  // An absolute path outside the root still opens, confined to its own
-  // directory and reported as escaping the root.
   const outsidePath = path.join(tmpdir(), "editor-host-outside.txt");
-  const outside = rpcContract.read.output.parse(await harness.behavior.callRpc("read", { source, path: outsidePath }));
-  assert.equal(outside.kind, "text");
-  if (outside.kind === "text") {
-    assert.equal(outside.absolutePath, outsidePath);
-    assert.match(outside.relativePath, /^\.\./);
-  }
-  assert.deepEqual(reads.at(-1), { path: outsidePath, rootPath: path.dirname(outsidePath), hostId: "host_primary" });
-
-  // A Markdown preview leases the file's own directory outside the root, the
-  // workspace root inside it.
-  await harness.behavior.callRpc("previewBase", { source, path: outsidePath });
-  assert.equal(previews.at(-1)?.rootPath, path.dirname(outsidePath));
+  await assert.rejects(() => harness.behavior.callRpc("read", { source, path: outsidePath }), /cannot contain|inside the workspace/);
+  await assert.rejects(() => harness.behavior.callRpc("previewBase", { source, path: outsidePath }), /cannot contain|inside the workspace/);
   await harness.behavior.callRpc("previewBase", { source, path: path.join(workspace, "README.md") });
   assert.equal(previews.at(-1)?.rootPath, workspace);
 
@@ -351,15 +339,13 @@ test("a workspace source opens an absolute path without moving its tree root", a
   await plugin(bb);
   const source = { kind: "workspace" as const, threadId: "thr_x", environmentId: environment.id, projectId: environment.projectId };
   // `bb thread open` hands the panel an absolute path; inside the root it
-  // resolves to the workspace-relative name, outside it stays absolute.
+  // resolves to the workspace-relative name.
   const inside = rpcContract.read.output.parse(await harness.behavior.callRpc("read", { source, path: path.join(workspace, "a.ts") }));
   assert.equal(inside.kind, "text");
   if (inside.kind === "text") assert.equal(inside.relativePath, "a.ts");
   const outsidePath = path.join(tmpdir(), "editor-workspace-outside.txt");
-  const outside = rpcContract.read.output.parse(await harness.behavior.callRpc("read", { source, path: outsidePath }));
-  assert.equal(outside.kind, "text");
-  if (outside.kind === "text") assert.match(outside.relativePath, /^\.\./);
-  assert.equal(reads.at(-1)?.rootPath, path.dirname(outsidePath));
+  await assert.rejects(() => harness.behavior.callRpc("read", { source, path: outsidePath }), /cannot contain|inside the workspace/);
+  assert.equal(reads.length, 1);
   const listing = rpcContract.tree.output.parse(await harness.behavior.callRpc("tree", { source }));
   assert.equal(listing.root, workspace);
 });
@@ -1166,8 +1152,7 @@ test("watch registers the workspace root on its host, relays changes with sequen
   // A second page on the same root shares the watch; no new host call.
   const second = rpcContract.watch.output.parse(await harness.behavior.callRpc("watch", { source, clientId: "page-2" }));
   assert.equal(second.root, first.root);
-  assert.equal(hostCalls.length, 2);
-  assert.deepEqual(hostCalls[1]!.input, { roots: ["/workspace"] });
+  assert.equal(hostCalls.length, 1);
 
   await harness.behavior.experimental_emitHostSignal("host_remote", "changed", {
     rootPath: "/workspace", kind: "changed",
@@ -1272,4 +1257,95 @@ test("clientLog forwards browser events to the plugin log without content", asyn
   await assert.rejects(
     harness.behavior.callRpc("clientLog", { level: "error", event: "crash", fields: { content: "x".repeat(600) } }),
   );
+});
+
+test("watch sync includes a second workspace registered while the first call is pending", async t => {
+  let release!: () => void;
+  let started!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const firstCall = new Promise<void>(resolve => { started = resolve; });
+  const calls: string[][] = [];
+  const { bb, harness } = createFakePluginHost({
+    pluginId: "editor",
+    sdk: { environments: { get: async ({ environmentId }) => ({ ...environment, path: "/" + environmentId }) } },
+    experimental_callHostRpc: async call => {
+      const { roots } = call.input as { roots: string[] };
+      calls.push(roots);
+      if (calls.length === 1) {
+        started();
+        await gate;
+      }
+      return { watching: roots, failed: [] };
+    },
+  });
+  t.after(() => harness.lifecycle.dispose());
+  await plugin(bb);
+  const watch = (environmentId: string) => harness.behavior.callRpc("watch", {
+    source: { kind: "workspace", threadId: null, environmentId, projectId: null }, clientId: "page",
+  });
+  const a = watch("a");
+  await firstCall;
+  const b = watch("b");
+  await new Promise(resolve => setImmediate(resolve));
+  release();
+  for (const result of await Promise.all([a, b])) assert.ok(rpcContract.watch.output.parse(result).root);
+  assert.deepEqual(calls, [["/a"], ["/a", "/b"]]);
+});
+
+test("create, rename and remove send symlinked paths with the workspace as the SDK confinement root", async t => {
+  const temp = mkdtempSync(path.join(tmpdir(), "editor-containment-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const root = path.join(temp, "workspace");
+  mkdirSync(root);
+  symlinkSync(temp, path.join(root, "link"));
+  // The host SDK checks the real path against the supplied root. Model its
+  // check without performing a destructive operation, even on regression.
+  function check(rootPath: string | undefined, target: string) {
+    assert.equal(rootPath, root);
+    if (path.relative(root, realpathSync(path.dirname(target))).startsWith("..")) throw new Error("symlink leaves workspace");
+  }
+  const { bb, harness } = createFakePluginHost({
+    pluginId: "editor",
+    sdk: {
+      environments: { get: async () => ({ ...environment, path: root }) },
+      files: {
+        read: async () => { throw new Error("ENOENT"); },
+        write: async args => { check(args.rootPath, args.path); throw new Error("unexpected write"); },
+        mkdir: async args => { check(args.rootPath, args.path); throw new Error("unexpected mkdir"); },
+        move: async args => { check(args.rootPath, args.sourcePath); check(args.rootPath, args.destinationPath); throw new Error("unexpected move"); },
+        remove: async args => { check(args.rootPath, args.path); throw new Error("unexpected remove"); },
+      },
+    },
+  });
+  t.after(() => harness.lifecycle.dispose());
+  await plugin(bb);
+  const source = { kind: "workspace", threadId: null, environmentId: environment.id, projectId: environment.projectId };
+  const linked = { source, path: "link/file" };
+  for (const kind of ["file", "directory"]) {
+    await assert.rejects(() => harness.behavior.callRpc("create", { ...linked, kind }), /symlink leaves workspace/);
+  }
+  await assert.rejects(() => harness.behavior.callRpc("rename", { ...linked, newPath: "local" }), /symlink leaves workspace/);
+  await assert.rejects(() => harness.behavior.callRpc("rename", { source, path: "local", newPath: linked.path }), /symlink leaves workspace/);
+  await assert.rejects(() => harness.behavior.callRpc("remove", { ...linked, kind: "file" }), /symlink leaves workspace/);
+});
+
+test("host file operations require a workspace on the file's host", async t => {
+  const { bb, harness } = createFakePluginHost({
+    pluginId: "editor",
+    sdk: { environments: { get: async ({ environmentId }) => ({
+      ...environment, path: environmentId === "no_path" ? null : "/workspace",
+    }) } },
+  });
+  t.after(() => harness.lifecycle.dispose());
+  await plugin(bb);
+  for (const [environmentId, experimental_hostId] of [[null, "host_remote"], ["no_path", "host_remote"], [environment.id, "host_other"]]) {
+    const source = { kind: "host", threadId: null, projectId: null, environmentId, experimental_hostId };
+    const input = { source, path: "/workspace/file.txt" };
+    await assert.rejects(() => harness.behavior.callRpc("read", input), /workspace/);
+    await assert.rejects(() => harness.behavior.callRpc("write", { ...input, content: "x", expectedSha256: null }), /workspace/);
+    await assert.rejects(() => harness.behavior.callRpc("previewBase", input), /workspace/);
+  }
+  for (const method of ["files.read", "files.write", "files.createPreview"]) {
+    assert.equal(harness.inspection.sdk.callsTo(method).length, 0);
+  }
 });

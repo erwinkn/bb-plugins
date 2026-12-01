@@ -88,12 +88,12 @@ describe("runCode", () => {
   });
   it("terminates the worker when the request aborts", async () => {
     const ac = new AbortController();
-    const started = runCode({ code: `async () => { await new Promise(r => setTimeout(r, 60000)); }`, paths, dispatch, signal: ac.signal });
+    const started = runCode({ code: `async () => { await new Promise(() => {}); }`, paths, dispatch, signal: ac.signal });
     ac.abort();
     await expect(started).rejects.toMatchObject({ code: "execution_aborted" });
   });
   it("rejects a request cancelled while it waits for a worker slot", async () => {
-    const slow = { code: `async () => { await new Promise(r => setTimeout(r, 400)); return 1; }`, paths, dispatch };
+    const slow = { code: `bb.projects.list()`, paths, dispatch: async () => { await new Promise(r => setTimeout(r, 400)); return 1; } };
     const running = Array.from({ length: 8 }, () => runCode(slow));
     const ac = new AbortController();
     const queued = runCode({ ...slow, signal: ac.signal });
@@ -102,7 +102,7 @@ describe("runCode", () => {
     await Promise.all(running);
   });
   it("rejects an already-aborted request without waiting for a slot", async () => {
-    const slow = { code: `async () => { await new Promise(r => setTimeout(r, 400)); return 1; }`, paths, dispatch };
+    const slow = { code: `bb.projects.list()`, paths, dispatch: async () => { await new Promise(r => setTimeout(r, 400)); return 1; } };
     const running = Array.from({ length: 8 }, () => runCode(slow));
     const ac = new AbortController(); ac.abort();
     const queued = runCode({ ...slow, signal: ac.signal });
@@ -114,12 +114,12 @@ describe("runCode", () => {
     await expect(runCode({ code: `async () => { while (true) {} }`, paths, dispatch, timeoutMs: 1000 }))
       .rejects.toMatchObject({ code: "execution_timeout" });
   });
-  it("captures console output and provides setTimeout", async () => {
+  it("captures console output without exposing host globals", async () => {
     const out = await runCode({
-      code: `async () => { console.log("hello", { a: 1 }); await new Promise(r => setTimeout(r, 10)); return "done"; }`,
+      code: `async () => { console.log("hello", { a: 1 }); return [typeof Buffer, typeof setTimeout, Object.getPrototypeOf(bb.projects.list) === Function.prototype, Object.getPrototypeOf(await bb.projects.list()) === Array.prototype]; }`,
       paths, dispatch,
     });
-    expect(out.result).toBe("done");
+    expect(out.result).toEqual(["undefined", "undefined", true, true]);
     expect(out.logs).toEqual(['hello {"a":1}']);
   });
 });

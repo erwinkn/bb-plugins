@@ -4,7 +4,7 @@ A private GitHub collection of BB plugins.
 
 `bb-mcp` exposes BB through a code-mode MCP for trusted orchestrators:
 `bb_execute` runs JavaScript in an isolated worker whose `bb` global mirrors the
-complete BB SDK, `bb_read` serves the read-only subset for client auto-approval,
+complete BB SDK, `bb_read` serves the read-only subset,
 and `bb.ops`/`bb.approve` add durable dispatch receipts and remote approvals.
 The token is owner-level — filesystem, terminals and plugin administration are
 all reachable. See [BB MCP](plugins/bb-mcp/README.md).
@@ -62,8 +62,7 @@ sidebar footer beside Provider usage. Clicking it opens sparklines, per-core
 load, disks, throughput, and top processes for any enrolled machine. See
 [Machine load](plugins/machine-load/README.md).
 
-`remove-plugin-ellipsis` hides the ellipsis button on plugin sidebar rows, including
-Automations. See [Hide plugin nav menus](plugins/remove-plugin-ellipsis/README.md).
+The theme hides plugin-row ellipsis buttons, including Automations.
 
 `executor` proxies Erwin's Executor MCP gateway into agent tools on every
 provider: `executor_execute` runs sandboxed TypeScript against his connected
@@ -115,12 +114,8 @@ an existing installation.
 ### Retired local plugins and recovery
 
 Scratchpad and Devin are retired from this instance and the collection index.
-Their tracked implementations remain in `plugins/scratchpad` and `plugins/devin`
-for recovery. [Scratchpad](plugins/scratchpad/README.md) documents note storage
-and export; [Devin provider](plugins/devin/README.md) documents its stable
-`acp-devin` identity and external CLI authentication. Source retention does not
-preserve installation state: back up plugin data, settings, secrets and schedules
-before the orchestrator removes a registration. Keep saved notes and browser
+Their source is available in Git history. Before removing a live registration, back up plugin data, settings, secrets and schedules
+and keep saved notes and browser
 drafts, native conversations and external Devin credentials.
 
 The `github` fork (plugin id `github-prs`) is retired and its source deleted;
@@ -1015,8 +1010,7 @@ refiling after review.
 
 bb-mcp 0.4 replaced scoped thread-management tools with full-SDK code mode:
 the sandbox runs caller JavaScript with the token's owner-level access (files,
-terminals, plugin administration — all of `bb.sdk`). The only plugin-side
-boundary is the `bb_read` read-only tier for client auto-approval. Remaining
+terminals, plugin administration — all of `bb.sdk`). Both tools require a trusted caller. Remaining
 native boundaries are the standalone permission/service-tier update and atomic
 idempotency requests noted above and below. No new upstream issue is needed.
 
@@ -1072,7 +1066,7 @@ Hide from sidebar and Customize sidebar. Those actions stay available from
 right-click and More > Customize sidebar. There is no per-row or global
 visibility option.
 
-`remove-plugin-ellipsis` hides the button with a content script on
+The theme hides the button with CSS on
 `data-sidebar-navigation-item` / `.bb-sidebar-hover-actions`. Automations is
 special-cased by BB to `__bb__/automations` but still uses the plugin row.
 Thread rows and built-in New thread / Search / Extensions use different

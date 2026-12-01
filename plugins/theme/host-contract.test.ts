@@ -52,9 +52,15 @@ describe("installed BB bundle", () => {
   const cssFiles = readBundleFiles(install, ".css");
   const providerPlugins = readBundledProviderPluginFiles(install);
 
+  const bundles = {
+    js,
+    css: cssFiles,
+    "provider-plugins": providerPlugins,
+    navigation: new Map([["app.js", readFileSync(join(install.root, "server/dist/builtin-plugins/navigation/dist/app.js"), "utf8")]]),
+  };
   for (const anchor of HOST_ANCHORS) {
     it(`still has ${anchor.source}`, () => {
-      const files = anchor.bundle === "js" ? js : anchor.bundle === "css" ? cssFiles : providerPlugins;
+      const files = bundles[anchor.bundle];
       const missing = anchor.mustContain.filter((needle) => ![...files.values()].some((text) => text.includes(needle)));
       expect(missing, `${anchor.because}\nBB ${install.version} at ${install.root} no longer contains: ${missing.join(" | ")}`).toEqual([]);
     });

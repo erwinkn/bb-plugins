@@ -297,3 +297,46 @@ describe("toToolResult", () => {
     expect(result).toMatchObject({ isError: true });
   });
 });
+
+it("lets one caller cancel a shared token refresh", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const { impl, calls } = recordedFetch(async ({ init }) => {
+    await gate;
+    init.signal?.throwIfAborted();
+    return Response.json({ access_token: "rotated" });
+  });
+  const { auth } = makeAuth({ refreshToken: "ref", clientId: "cid" }, impl);
+  const controller = new AbortController();
+  const first = auth.refresh(controller.signal);
+  const second = auth.refresh();
+  controller.abort();
+  await expect(first).rejects.toMatchObject({ name: "AbortError" });
+  release();
+  await expect(second).resolves.toBe(true);
+  expect(calls).toHaveLength(1);
+});
+
+it("lets one caller cancel its wait for shared initialization", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const { impl, calls } = recordedFetch(async call => {
+    const { method, id } = bodyOf(call);
+    if (method === "initialize") {
+      await gate;
+      call.init.signal?.throwIfAborted();
+      return jsonRpc(id, initResult);
+    }
+    return method === "notifications/initialized" ? accepted() : jsonRpc(id, { tools: [] });
+  });
+  const { auth } = makeAuth({ accessToken: "tok" }, impl);
+  const client = new ExecutorMcpClient({ endpoint: "https://executor.test/mcp", auth, fetchImpl: impl });
+  const controller = new AbortController();
+  const first = client.listTools(controller.signal);
+  const second = client.listTools();
+  controller.abort();
+  await expect(first).rejects.toMatchObject({ name: "AbortError" });
+  release();
+  await expect(second).resolves.toEqual({ tools: [] });
+  expect(calls.filter(call => bodyOf(call).method === "initialize")).toHaveLength(1);
+});

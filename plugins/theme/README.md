@@ -75,7 +75,7 @@ gray. `app.tsx` registers `experimental_providerIcon` for each agent provider
 configured on this install, with the provider's official mark drawn inline
 (`lib/provider-marks.tsx`). The artwork is taken verbatim from BB 0.43.1's
 bundled provider plugins (`plugins/provider-*/icons/*.svg` in the BB source),
-from `plugins/devin/assets/devin.svg` for Devin and, for Codex, from OpenAI's
+and, for Codex, from OpenAI's
 Codex app icon supplied as an SVG (the six-lobed cloud with the `>_` prompt;
 BB and the Codex packages only ship the OpenAI knot). Monochrome marks only
 change color; the Codex cloud keeps its own gradient.
@@ -91,7 +91,6 @@ plugin restores BB's masks.
 | `acp-cursor` | Cursor cube | `--bbp-brand-cursor` | `--ink` (monochrome brand) | `--foreground` |
 | `acp-grok` | xAI mark | `--bbp-brand-grok` | `--ink` (monochrome brand) | `--foreground` |
 | `acp-opencode` | opencode squares | `--bbp-brand-opencode` | `--ink` (monochrome brand) | `--foreground` |
-| `acp-devin` (our plugin) | Devin knot | `--bbp-brand-devin` | `--ink` (monochrome brand) | `--foreground` |
 
 The Anthropic accent clears 3:1 on both canvases and is used as-is in both
 modes. The Codex mark paints itself with the gradient from the supplied file
@@ -101,7 +100,7 @@ normalized, shape and colors untouched) with the `>_` prompt filled white
 behind the cut-out as on the app icon, each instance with its own gradient
 id; its token is not applied to the mark and only names a flat Codex blue,
 the gradient's deep end on the white canvas (6.2:1) and its mid stop on the
-dark one (7.0:1), where the deep end would sit at 2.9:1. Cursor, xAI, opencode and Devin ship
+dark one (7.0:1), where the deep end would sit at 2.9:1. Cursor, xAI, and opencode ship
 monochrome marks and no accent is known to us, so they render at full ink
 strength (black on light, near-white on dark) rather than an invented hue;
 to add one, set the token's light and dark values in `themes/color.css`.

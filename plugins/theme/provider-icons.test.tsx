@@ -66,11 +66,11 @@ describe("app.tsx provider icons", () => {
     expect(app.contentScripts).toEqual([]);
   });
 
-  it("only registers ids BB declares or our Devin plugin, and covers the configured providers", () => {
-    const known = new Set([...BB_PROVIDER_IDS, "acp-devin"]);
+  it("only registers ids BB declares, and covers the configured providers", () => {
+    const known = new Set(BB_PROVIDER_IDS);
     for (const mark of PROVIDER_MARKS) expect(known.has(mark.providerId), mark.providerId).toBe(true);
     const ids = new Set(PROVIDER_MARKS.map((mark) => mark.providerId));
-    for (const id of ["claude-code", "codex", "acp-cursor", "acp-grok", "acp-opencode", "acp-devin"]) expect(ids.has(id), id).toBe(true);
+    for (const id of ["claude-code", "codex", "acp-cursor", "acp-grok", "acp-opencode"]) expect(ids.has(id), id).toBe(true);
     // BB tints pi itself; hermes and omp keep BB's masks until artwork is confirmed.
     for (const id of ["pi", "acp-hermes-agent", "acp-omp"]) expect(ids.has(id), id).toBe(false);
   });

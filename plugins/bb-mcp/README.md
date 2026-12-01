@@ -52,11 +52,7 @@ returned value and `console.*` logs cross the wire.
 A second tool, `bb_read`, runs the same code under the same limits but only
 serves non-mutating methods — the gate applies to every host-bound call,
 including `ops.run` and `approve`, which are rejected outright (`ops.get`
-stays readable). It is annotated read-only so MCP clients can auto-approve
-it — prefer it for monitoring and discovery flows, and keep `bb_execute`
-for work dispatch. Client-side, configure your orchestrator to auto-approve
-whichever of the two you use; server-side there is no per-call approval
-layer by design. Reads that return credentials or enrollment secrets
+stays readable). Both tools execute caller-supplied JavaScript and require trusted callers. Reads that return credentials or enrollment secrets
 (`plugins.token`, `plugins.getSettings`, `system.config`,
 `hosts.experimental_getEnrollmentCommand`) stay execute-only.
 
@@ -175,9 +171,7 @@ project.
 - Cancelling the MCP call terminates the worker and propagates an abort
   `signal` into inner SDK calls (except `ops.run` dispatches, which are
   intentionally durable).
-- Provided globals beyond `console`: `setTimeout`/`clearTimeout`, `Buffer`,
-  `btoa`/`atob`, `TextEncoder`/`TextDecoder`, `crypto.randomUUID`/
-  `getRandomValues`. There are no module imports.
+- The worker exposes `bb` and `console`. There are no module imports.
 - Methods returning live handles (`subscribe`, streams) are not exposed to the
   sandbox. `bb.guide.render()` returns BB's own usage guide for argument
   details.
