@@ -1,4 +1,5 @@
 import type { BbPluginApi, PluginProviderDeclaration } from "@get-bb/plugin-sdk";
+import { registerUsageSource } from "./src/usage-source.js";
 import { AntigravityService } from "./src/agy.js";
 import { appContract, PROVIDER_ID } from "./src/contract.js";
 
@@ -35,7 +36,7 @@ export const ANTIGRAVITY_PROVIDER: PluginProviderDeclaration = {
     project: [...ANTIGRAVITY_LAUNCH_SPEC.nativeSkillRoots.project],
   },
   experimental_bridgeOptions: {
-    acpDialect: "generic",
+    acpDialect: "acp",
     acpLaunchSpec: ANTIGRAVITY_LAUNCH_SPEC,
   },
   models: { scope: "host" },
@@ -55,6 +56,7 @@ export const ANTIGRAVITY_PROVIDER: PluginProviderDeclaration = {
 
 export default function antigravityPlugin(bb: BbPluginApi): void {
   const registered = bb.providers.register(ANTIGRAVITY_PROVIDER);
+  registerUsageSource(bb);
   const service = new AntigravityService();
   bb.onDispose(() => {
     service.dispose();

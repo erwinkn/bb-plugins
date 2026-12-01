@@ -1,50 +1,33 @@
 # Antigravity provider
 
-Run Google's Antigravity CLI (`agy`) as a BB provider (`acp-antigravity`) with
-its own icon, Google sign-in from **Settings → Antigravity**, and on-demand
-usage limits.
-
-`host.ts` wraps this repository's [shared ACP bridge](../../lib/acp-bridge/README.md)
-(BB's ACP bridge plus OptChat) in `src/bridge.ts`, which answers only
-`provider/usage`; every other request, the ACP session traffic and the lifecycle
-hooks pass through unchanged. Antigravity is excluded from Chat memory's
-UniiChat (OptChat): a fresh `agy` session starts with an empty prompt cache
-(51k-65k uncached tokens a turn, measured on agy 1.5.14), so its threads keep
-one persistent multi-turn session, which reuses the cache, while still logging
-to the shared memory and getting `memory_read` / `memory_zoom`. The bridge's
-OptChat path (a fresh session per turn, system prompt through
-`_meta.antigravity.systemPrompt.append` on `session/new`, the old session
-closed with `session/close`) stays available for other uses but chat-memory no
-longer asks for it.
-`npm ci` here also installs `lib/acp-bridge` (`postinstall`).
-
-When `agy` ends its turn while a command, a subagent or a timer it started still runs, the bridge
-keeps the BB turn open until that work reports and `agy` finishes, instead of leaving the thread
-idle while `agy` works on unseen; see
-[Antigravity background work](../../lib/acp-bridge/README.md#antigravity-background-work).
-
-## Install / Switch from W628 custom agent
-
-Remove the W628 `antigravity` custom agent entry from the ACP providers plugin
-(`provider-acp`, or `provider-acp-local` once it replaces it) first so
-the `acp-antigravity` provider ID does not collide, then install this plugin:
+Run Google's Antigravity CLI in BB 0.50.1 or later. The provider ID is
+`acp-antigravity`. Remove any ACP custom agent that already registers that ID
+before installing this plugin. Existing Antigravity threads keep their provider ID.
 
 ```sh
-agents=$(bb plugin config provider-acp --json \
-  | jq -c '.values.customAgents // "" | if . == "" then [] else fromjson end | map(select(.id != "antigravity"))')
-bb plugin config provider-acp set customAgents "$agents"
 bb plugin install path:/home/erwin/Code/bb-plugins/plugins/provider-antigravity --yes
 ```
 
-Existing threads on `acp-antigravity` continue working without changes.
+**Settings → Antigravity** handles sign-in, switching accounts and sign-out.
+Sign-in runs `agy acp --login` with `AGY_ACP_FORCE_FILE_STORAGE=1`. Open the
+Google OAuth link, then paste the response into Settings.
 
-## Notes
+Settings and BB's Provider usage panel read quota windows from
+`agy -p /usage --output-format json`. The plugin publishes one
+`provider-usage.v1` resource per host with this provider. Listing machines
+doesn't run the quota command. Fetching one resource uses that machine's
+`provider/usage` bridge handler.
 
-- **Usage limits:** the bridge answers `provider/usage` from
-  `agy -p /usage --output-format json` (3-minute in-memory cache, one probe at a
-  time), so `bb.sdk.system.usageLimits` and the Provider usage plugin list
-  Antigravity next to Claude Code and Codex. **Settings → Antigravity** shows the
-  same numbers through a cached server RPC.
-- **Sign-in:** Spawns `agy acp --login` with `AGY_ACP_FORCE_FILE_STORAGE=1`
-  (one process at a time, 5-minute timeout), shows the Google OAuth link, writes
-  the pasted code to stdin, and cleans up on completion, cancel, or dispose.
+## Background work
+
+BB's SDK bridge manages sessions, models and permissions. For thread launches,
+the host bundles a small stdio adapter in front of `agy acp`. A command,
+subagent or timer can outlive agy's first `end_turn`. The adapter holds that
+answer, forwards the agent's updates, and prompts agy when the work reports.
+BB receives the final answer in the original turn, including when a command
+completes silently or its completion arrives alongside the initial answer.
+
+A held turn ends after ten minutes without activity. The adapter sends at most
+ten follow-ups. After two hours it cancels any pending follow-up and gives agy
+four seconds to respond before terminating the process. A user interrupt
+releases a held answer immediately.

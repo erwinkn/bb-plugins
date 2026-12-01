@@ -47,7 +47,7 @@ function harness(usage: () => Promise<UsageState>, raise: (signal: NodeJS.Signal
     ...hooks,
   } as ProviderBridgeEntry;
   const service = { usage: vi.fn(usage), dispose: vi.fn() };
-  const bridge = withAntigravityUsage(inner, service, (line) => void written.push(JSON.parse(line)), raise);
+  const bridge = withAntigravityUsage(inner, service, { write: (line) => void written.push(JSON.parse(line)), raise });
   const request = (params: unknown = { providerId: PROVIDER_ID }, id: string | number = 7) =>
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id, method: "provider/usage", params }));
   const answer = async () => {
@@ -240,7 +240,7 @@ describe("signals", () => {
     const raise = vi.fn();
     const service = { usage: vi.fn(), dispose: vi.fn() };
     const inner = { experimental_apiVersion: 1, handleLine: vi.fn() } as ProviderBridgeEntry;
-    const bridge = withAntigravityUsage(inner, service, undefined, raise);
+    const bridge = withAntigravityUsage(inner, service, { raise });
     bridge[hook]?.();
     expect(service.dispose).toHaveBeenCalledOnce();
     expect(raise).toHaveBeenCalledExactlyOnceWith(signal);
@@ -293,7 +293,7 @@ setInterval(() => {}, 1000);
       bundle: true,
       platform: "node",
       format: "esm",
-      banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
+      banner: { js: 'import { createRequire as createTestRequire } from "node:module"; const require = createTestRequire(import.meta.url);' },
       absWorkingDir: path.resolve("."),
       logLevel: "silent",
     });

@@ -58,16 +58,44 @@ async function usageResult(service: Pick<AntigravityService, "usage">): Promise<
   }
 }
 
-/**
- * Wraps the ACP bridge to answer `provider/usage` from `agy /usage`. Every other
- * line, and the lifecycle hooks, belong to the ACP bridge; shutdown also
- * disposes the service.
- */
+const sessionOptionsSchema = z.looseObject({
+  instructions: z.string().optional(),
+  providerOptions: z.looseObject({
+    acpLaunchSpec: z.looseObject({
+      command: z.literal("agy"),
+      args: z.array(z.string()),
+      permissionCli: z.looseObject({ insertAfterArgs: z.number().optional() }).optional(),
+    }),
+  }),
+});
+
+// Keep the executable used for health and model discovery as agy. Only thread
+// launches run the stdio adapter, using Node from the host that owns the thread.
+function adaptSessionLaunch(request: z.infer<typeof bridgeRequestEnvelopeSchema>, source: string) {
+  if (!["thread/start", "thread/resume", "thread/fork"].includes(request.method)) return;
+  const parsed = sessionOptionsSchema.safeParse(request.params?.options);
+  if (!parsed.success) return;
+  const options = parsed.data;
+  const spec = options.providerOptions.acpLaunchSpec;
+  const nodeArgs = ["--input-type=commonjs", "-e", source, "--"];
+  const launch = { ...spec, command: process.execPath, args: [...nodeArgs, ...spec.args] };
+  if (launch.permissionCli) {
+    launch.permissionCli.insertAfterArgs = nodeArgs.length + (launch.permissionCli.insertAfterArgs ?? 0);
+  }
+  const instructions = [options.instructions, "Wait for background commands and subagents before ending your turn. For long commands use ~/.bb/bin/bgjob where available. To schedule a wake use bb thread tell --send-at."].filter(Boolean).join("\n\n");
+  return JSON.stringify({
+    ...request, params: { ...request.params, options: {
+      ...options, instructions, providerOptions: { ...options.providerOptions, acpLaunchSpec: launch },
+    } },
+  });
+}
+
 export function withAntigravityUsage(
   inner: ProviderBridgeEntry,
   service: Pick<AntigravityService, "usage" | "dispose">,
-  write?: (line: string) => void,
-  raise: (signal: NodeJS.Signals) => void = (signal) => process.kill(process.pid, signal),
+  {
+    keepAlive, write, raise = signal => process.kill(process.pid, signal),
+  }: { keepAlive?: string; write?: (line: string) => void; raise?: (signal: NodeJS.Signals) => void } = {},
 ): ProviderBridgeEntry {
   const io = createBridgeIo({ write });
   const disposeThen = (hook: (() => void) | undefined) => () => {
@@ -107,7 +135,7 @@ export function withAntigravityUsage(
       }
       const request = bridgeRequestEnvelopeSchema.safeParse(json);
       if (!request.success || request.data.method !== USAGE_METHOD) {
-        inner.handleLine(line);
+        inner.handleLine((request.success && keepAlive && adaptSessionLaunch(request.data, keepAlive)) || line);
         return;
       }
       const { id, params } = request.data;

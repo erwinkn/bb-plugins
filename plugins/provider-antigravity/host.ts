@@ -1,9 +1,10 @@
-import { acpProviderBridge } from "../../lib/acp-bridge/src/index.js";
+import { experimental_acpProviderBridge } from "@get-bb/plugin-sdk/provider-bridge/acp";
 import { AntigravityService } from "./src/agy.js";
 import { withAntigravityUsage } from "./src/bridge.js";
+import keepAlive from "./src/agy-acp.cjs" with { type: "text" };
 
-// The shared ACP bridge of this repository (lib/acp-bridge): BB's ACP kit plus OptChat turns.
 export const experimental_providerBridge = withAntigravityUsage(
-  acpProviderBridge,
+  experimental_acpProviderBridge,
   new AntigravityService(),
+  { keepAlive },
 );
