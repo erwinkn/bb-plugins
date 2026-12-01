@@ -118,11 +118,11 @@ export class Drives {
   }
 
   /** Every entry, folders first within a folder, at most WALK_MAX. */
-  list(projectId: string): DriveList {
+  async list(projectId: string): Promise<DriveList> {
     const entries: DriveEntry[] = [];
-    const truncated = this.walk(projectId, WALK_MAX, (abs, path, stat) => {
+    const truncated = await this.walk(projectId, WALK_MAX, async (abs, path, stat) => {
       const kind = stat.isDirectory() ? "dir" : "file";
-      entries.push({ path, kind, size: kind === "dir" ? 0 : stat.size, mtimeMs: Math.round(stat.mtimeMs), title: kind === "file" ? this.title(abs, stat) : null });
+      entries.push({ path, kind, size: kind === "dir" ? 0 : stat.size, mtimeMs: Math.round(stat.mtimeMs), title: kind === "file" ? await this.title(abs, stat) : null });
     });
     return { root: this.root(projectId), entries, truncated };
   }
@@ -131,50 +131,63 @@ export class Drives {
    * Visits at most `max` entries, folders first within a folder; true when it stopped early. A
    * symlink is visited only when it stays inside, and the walk never descends through one.
    */
-  private walk(projectId: string, max: number, visit: (abs: string, path: string, stat: fs.Stats, link: boolean) => void): boolean {
-    const root = this.realRoot(projectId);
+  private async walk(projectId: string, max: number, visit: (abs: string, path: string, stat: fs.Stats, link: boolean) => void | Promise<void>): Promise<boolean> {
+    const base = this.root(projectId);
+    let root: string;
+    try {
+      root = await fs.promises.realpath(base);
+      if (root !== join(await fs.promises.realpath(this.dir), projectId)) throw new DriveError("This Adventure's drive folder is a link; it must be a plain folder.");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw error;
+    }
     let count = 0;
-    const walk = (dir: string, prefix: string) => {
+    const walk = async (dir: string, prefix: string) => {
       let names: fs.Dirent[] = [];
       try {
-        names = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => !d.name.startsWith(TMP_PREFIX));
+        names = (await fs.promises.readdir(dir, { withFileTypes: true })).filter((d) => !d.name.startsWith(TMP_PREFIX));
       } catch (error) {
         if (dir === root) throw error; // An unreadable folder inside is skipped, like an unreadable entry.
       }
       names.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
       for (const d of names) {
         if (count >= max) return;
-        const abs = join(dir, d.name), link = d.isSymbolicLink();
+        const abs = join(dir, d.name);
+        let link: boolean;
         let stat: fs.Stats;
         try {
-          if (link && !isInside(root!, fs.realpathSync(abs))) continue;
-          stat = fs.statSync(abs);
+          const real = await fs.promises.realpath(abs);
+          if (!isInside(root, real)) continue;
+          link = d.isSymbolicLink() || real !== abs;
+          stat = await fs.promises.stat(real);
           if (!stat.isFile() && !stat.isDirectory()) continue;
         } catch {
           continue;
         }
         count++;
-        visit(abs, prefix + d.name, stat, link);
-        if (stat.isDirectory() && !link) walk(abs, `${prefix}${d.name}/`);
+        await visit(abs, prefix + d.name, stat, link);
+        if (stat.isDirectory() && !link) await walk(abs, `${prefix}${d.name}/`);
       }
     };
-    if (root) walk(root, "");
+    await walk(root, "");
     return count >= max;
   }
 
   /** A markdown file's first `#` heading, remembered while the file is unchanged. */
-  private title(abs: string, stat: fs.Stats): string | null {
+  private async title(abs: string, stat: fs.Stats): Promise<string | null> {
     if (!/\.(md|markdown)$/iu.test(abs)) return null;
     const key = `${stat.size}:${stat.mtimeMs}`;
     const known = this.titles.get(abs);
     if (known?.key === key) return known.title;
     const head = Buffer.alloc(Math.min(stat.size, 4096));
     try {
-      const fd = fs.openSync(abs, "r");
+      const fd = await fs.promises.open(abs, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
       try {
-        fs.readSync(fd, head, 0, head.length, 0);
+        const opened = await fd.stat();
+        if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) return null;
+        await fd.read(head, 0, head.length, 0);
       } finally {
-        fs.closeSync(fd);
+        await fd.close();
       }
     } catch {
       return null;
@@ -250,26 +263,47 @@ export class Drives {
    */
   indexLine(projectId: string): string {
     const head = `Adventure drive: ${this.root(projectId)}/, the files this Adventure's threads share (notes, plans, docs), outside git: read and write them with your file tools, no commit. It is on the BB server's machine; from another machine, ask your lead.`;
+    const cached = this.summaries.get(projectId);
+    // Retry missed filesystem events (or a failed watch) on a later read.
+    if (!cached || Date.now() - cached.at >= 60_000) void this.refreshIndex(projectId);
+    return head + " " + (cached?.text ?? "Its file list is loading: ls the folder.");
+  }
+
+  private readonly summaries = new Map<string, { text: string; at: number }>();
+  private readonly scans = new Map<string, Promise<void>>();
+
+  /** Concurrent readers share a scan. Watch events arriving during it request a fresh pass. */
+  refreshIndex(projectId: string): Promise<void> {
+    const running = this.scans.get(projectId);
+    if (running) return running;
+    const scan = this.buildSummary(projectId).then(text => {
+      this.summaries.set(projectId, { text, at: Date.now() });
+    }).finally(() => this.scans.delete(projectId));
+    this.scans.set(projectId, scan);
+    return scan;
+  }
+
+  private async buildSummary(projectId: string) {
     const files: { abs: string; path: string; stat: fs.Stats }[] = [];
     let truncated: boolean;
     try {
-      truncated = this.walk(projectId, INDEX_WALK_MAX, (abs, path, stat) => void (stat.isFile() && files.push({ abs, path, stat })));
+      truncated = await this.walk(projectId, INDEX_WALK_MAX, (abs, path, stat) => void (stat.isFile() && files.push({ abs, path, stat })));
     } catch (error) {
-      return `${head} Its file list is unavailable (${(error as Error).message}): ls the folder.`;
+      return `Its file list is unavailable (${(error as Error).message}): ls the folder.`;
     }
     files.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
     let used = 0;
     const named: string[] = [];
     for (const { abs, path, stat } of files.slice(0, INDEX_MAX)) {
-      const title = this.title(abs, stat);
+      const title = await this.title(abs, stat);
       const item = `${path} (${human(stat.size)}, ${new Date(stat.mtimeMs).toISOString().slice(0, 10)}${title ? `, "${title}"` : ""})`;
       if ((used += item.length + 2) > INDEX_CHARS) break;
       named.push(item);
     }
     const more = `${files.length - named.length}${truncated ? " or more" : ""}`;
-    if (!files.length) return `${head} It is empty so far.`;
-    if (!named.length) return `${head} It holds ${more} file${more === "1" ? "" : "s"}: ls the folder.`;
-    return `${head} Files, newest first: ${named.join("; ")}${more !== "0" ? `; +${more} more: ls the folder` : ""}.`;
+    if (!files.length) return `It is empty so far.`;
+    if (!named.length) return `It holds ${more} file${more === "1" ? "" : "s"}: ls the folder.`;
+    return `Files, newest first: ${named.join("; ")}${more !== "0" ? `; +${more} more: ls the folder` : ""}.`;
   }
 
   /**
@@ -279,51 +313,90 @@ export class Drives {
    * (known by inode and birth time: ext4 gives a folder recreated by `rm -rf x && mkdir x` its old inode).
    */
   watch(changed: (projectId: string) => void, warn: (message: string) => void): () => void {
-    const watches = new Map<string, { id: string; watcher: fs.FSWatcher }>();
+    const watches = new Map<string, { id: string; projectId: string; watcher: fs.FSWatcher }>();
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
-    let warned = false;
+    const syncing = new Set<string>();
+    const dirty = new Set<string>();
+    let stopped = false, warned = false;
+    const missed = (error: unknown) => {
+      if (!warned && !stopped) warn(`The drive watcher missed a folder (${(error as Error).message}); the Files view refreshes every minute meanwhile.`);
+      warned = true;
+    };
     const signal = (projectId: string) => {
-      if (timers.has(projectId) || !PROJECT_ID.test(projectId)) return;
+      if (stopped || !PROJECT_ID.test(projectId) || timers.has(projectId)) return;
       timers.set(projectId, setTimeout(() => {
         timers.delete(projectId);
-        sync();
-        changed(projectId);
+        void sync(projectId, true);
       }, COALESCE_MS));
     };
-    const add = (seen: Set<string>, dir: string, stat: fs.Stats, projectId?: string) => {
-      seen.add(dir);
-      const id = `${stat.ino}:${stat.birthtimeMs}`, known = watches.get(dir);
-      if (known?.id === id) return;
+    const add = (dir: string, stat: fs.Stats, projectId: string) => {
+      const id = `${stat.ino}:${stat.birthtimeMs}`;
+      const known = watches.get(dir);
+      if (stopped || known?.id === id) return;
       known?.watcher.close();
-      const watcher = fs.watch(dir, (_event, name) => signal(projectId ?? String(name)));
-      watcher.on("error", () => (watcher.close(), watches.get(dir)?.watcher === watcher && watches.delete(dir)));
-      watches.set(dir, { id, watcher });
+      try {
+        const watcher = fs.watch(dir, () => signal(projectId));
+        watcher.on("error", error => {
+          watcher.close();
+          if (watches.get(dir)?.watcher === watcher) watches.delete(dir);
+          missed(error);
+        });
+        watches.set(dir, { id, projectId, watcher });
+      } catch (error) { missed(error); }
     };
-    const sync = () => {
-      const seen = new Set<string>();
-      const tryTo = (run: () => void) => {
-        try {
-          run();
-        } catch (error) {
-          if (!warned) warn(`The drive watcher missed a folder (${(error as Error).message}); the Files view refreshes every minute meanwhile.`);
-          warned = true;
-        }
-      };
-      tryTo(() => {
-        fs.mkdirSync(this.dir, { recursive: true });
-        add(seen, this.dir, fs.statSync(this.dir));
-        for (const d of fs.readdirSync(this.dir, { withFileTypes: true })) {
-          if (!d.isDirectory() || !PROJECT_ID.test(d.name)) continue;
-          tryTo(() => {
-            add(seen, join(this.dir, d.name), fs.statSync(join(this.dir, d.name)), d.name);
-            this.walk(d.name, WALK_MAX, (abs, _path, stat, link) => void (stat.isDirectory() && !link && tryTo(() => add(seen, abs, stat, d.name))));
+    const sync = async (projectId: string, notify: boolean) => {
+      if (syncing.has(projectId)) { if (notify) dirty.add(projectId); return; }
+      syncing.add(projectId);
+      const root = this.root(projectId), seen = new Set<string>();
+      try {
+        const stat = await fs.promises.lstat(root);
+        if (stat.isDirectory() && !stopped) {
+          seen.add(root);
+          add(root, stat, projectId);
+          await this.walk(projectId, WALK_MAX, (abs, _path, stat, link) => {
+            if (stat.isDirectory() && !link) { seen.add(abs); add(abs, stat, projectId); }
           });
         }
-      });
-      for (const [dir, { watcher }] of watches) if (!seen.has(dir)) watcher.close(), watches.delete(dir);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") missed(error);
+      } finally {
+        for (const [dir, { watcher, projectId: owner }] of watches) {
+          if (owner === projectId && !seen.has(dir)) { watcher.close(); watches.delete(dir); }
+        }
+        try {
+          if (!stopped) {
+            // A scan already underway may have passed the entry that changed.
+            if (notify) {
+              await this.scans.get(projectId);
+              if (!stopped) await this.refreshIndex(projectId);
+              if (!stopped) changed(projectId);
+            } else {
+              // Keep installing the remaining drives' watches while their summaries warm.
+              void this.refreshIndex(projectId);
+            }
+          }
+        } finally {
+          syncing.delete(projectId);
+          if (!stopped && dirty.delete(projectId)) void sync(projectId, true);
+        }
+      }
     };
-    sync();
+    // Install the base watch before returning, so a first write cannot slip past startup.
+    let base: fs.FSWatcher | undefined;
+    try {
+      fs.mkdirSync(this.dir, { recursive: true });
+      base = fs.watch(this.dir, (_event, name) => signal(String(name)));
+      base.on("error", missed);
+    } catch (error) { missed(error); }
+    void (async () => {
+      for (const d of await fs.promises.readdir(this.dir, { withFileTypes: true })) {
+        if (stopped) break;
+        if (d.isDirectory() && PROJECT_ID.test(d.name)) await sync(d.name, false);
+      }
+    })().catch(missed);
     return () => {
+      stopped = true;
+      base?.close();
       for (const { watcher } of watches.values()) watcher.close();
       for (const timer of timers.values()) clearTimeout(timer);
       watches.clear();

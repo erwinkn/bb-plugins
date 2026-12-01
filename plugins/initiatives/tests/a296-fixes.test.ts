@@ -63,6 +63,14 @@ describe("A296 P1: briefs, handovers and recreation", () => {
     expect(f.store.handoverDraft(project.id)!.text).toContain("Ship only after the review.");
   });
 
+  it("replaces a failed coordinator directly despite its scheduled wake and background count", async () => {
+    const { f, project } = await projectFixture();
+    f.threads.set("coordinator", { ...f.threads.get("coordinator")!, status: "error", queuedMessageCount: 1, activeBackgroundAgentCount: 1 });
+    await f.service.replaceCoordinator(project.id, { reason: "failed provider" });
+    expect(f.store.project(project.id)!.coordinatorThreadId).not.toBe("coordinator");
+    expect(f.store.pendingHandover(project.id)).toBeNull();
+  });
+
   it("5: a busy coordinator that fails after recreation was queued is still recreated", async () => {
     const { f, project } = await projectFixture();
     luna(f);
@@ -75,7 +83,7 @@ describe("A296 P1: briefs, handovers and recreation", () => {
     for (const row of f.history.slice(before)) row.threadId = writer;
     await f.runtime.onThreadIdle(f.idle(writer));
     expect(f.store.pendingHandover(project.id)).not.toBeNull();
-    f.threads.set("coordinator", { ...f.threads.get("coordinator")!, status: "error" });
+    f.threads.set("coordinator", { ...f.threads.get("coordinator")!, status: "error", queuedMessageCount: 1, activeBackgroundAgentCount: 1 });
     await f.runtime.onThreadFailed(f.threads.get("coordinator")!, "restart failure");
     await f.runtime.sweep();
     // W194: the preview said the coordinator was working; it has failed since, so the handover

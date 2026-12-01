@@ -1,10 +1,11 @@
+import { PREVIOUS_DEFAULTS } from "./previous-guidance";
 import { describe, expect, it } from "vitest";
 import { advertisedSchema, spawnToolAdvertised } from "../lib/agent-tools";
 import { delegateSchema } from "../lib/commands";
 import { workerKindProfile } from "../lib/policy";
 import { canonicalWorkKind, DEFAULT_PROFILES, DEFAULT_POLICY, PROFILE_KEYS, policySchema, storedPolicySchema, WORKER_KIND_PROFILE, WORKER_KINDS, workerKindSchema, type Profile } from "../lib/schema";
 import { parseProfileDefaults } from "../lib/settings";
-import { DEFAULT_COORDINATOR_INSTRUCTIONS, GUIDANCE_RESET_FLAG, PREVIOUS_DEFAULTS } from "../lib/guidance";
+import { DEFAULT_COORDINATOR_INSTRUCTIONS, GUIDANCE_RESET_FLAG } from "../lib/guidance";
 import { buildOverview } from "../lib/overview";
 import { clearCatalogCache } from "../lib/bb";
 import { fixture, projectFixture, report } from "./fake-native";

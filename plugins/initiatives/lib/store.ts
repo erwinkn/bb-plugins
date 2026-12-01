@@ -583,6 +583,7 @@ export const MIGRATIONS = [
   // the send. The queued-receipt check reads the coordinator's log from here. Beside the strict
   // notification JSON so the previous build still decodes it; null on older rows.
   `ALTER TABLE knowledge ADD COLUMN decision_notification_at INTEGER`,
+  `CREATE INDEX projects_by_coordinator ON projects(coordinator_thread_id)`,
 ];
 
 /** W496: a stored ended fact; one that does not parse reads as none, so the thread is read again. */
@@ -1589,6 +1590,16 @@ export class Store {
     private readonly clock: () => number = Date.now,
   ) {}
 
+  private readonly statements = new Map<string, Database.Statement>();
+  private statement(sql: string) {
+    let statement = this.statements.get(sql);
+    if (!statement) {
+      statement = this.db.prepare(sql);
+      this.statements.set(sql, statement);
+    }
+    return statement;
+  }
+
   now() {
     return this.clock();
   }
@@ -1639,8 +1650,7 @@ export class Store {
   }
 
   project(id: string): ProjectRecord | null {
-    const row = this.db
-      .prepare(`SELECT * FROM projects WHERE id = ?`)
+    const row = this.statement(`SELECT * FROM projects WHERE id = ?`)
       .get(id) as Row | undefined;
     return row ? toProject(row) : null;
   }
@@ -2352,8 +2362,7 @@ export class Store {
   }
 
   membership(threadId: string, includeArchived = false): Membership | null {
-    const coordinator = this.db
-      .prepare(
+    const coordinator = this.statement(
         `SELECT * FROM projects WHERE coordinator_thread_id = ? AND (? OR archived_at IS NULL) ORDER BY (archived_at IS NULL) DESC, updated_at DESC LIMIT 1`,
       )
       .get(threadId, Number(includeArchived)) as Row | undefined;
@@ -2365,8 +2374,7 @@ export class Store {
         worker: null,
         former: false,
       };
-    const worker = this.db
-      .prepare(
+    const worker = this.statement(
         `SELECT * FROM workers WHERE thread_id = ? ORDER BY updated_at DESC LIMIT 1`,
       )
       .get(threadId) as Row | undefined;
@@ -2382,8 +2390,7 @@ export class Store {
           former: false,
         };
     }
-    const generation = this.db
-      .prepare(
+    const generation = this.statement(
         `SELECT * FROM generations WHERE thread_id = ? ORDER BY started_at DESC LIMIT 1`,
       )
       .get(threadId) as Row | undefined;
@@ -2400,8 +2407,7 @@ export class Store {
         };
       }
     }
-    const adhoc = this.db
-      .prepare(
+    const adhoc = this.statement(
         `SELECT * FROM project_threads WHERE thread_id = ? AND thread_id IS NOT NULL`,
       )
       .get(threadId) as Row | undefined;
@@ -2416,8 +2422,7 @@ export class Store {
           former: false,
         };
     }
-    const nested = this.db
-      .prepare(`SELECT * FROM project_nested_threads WHERE thread_id = ?`)
+    const nested = this.statement(`SELECT * FROM project_nested_threads WHERE thread_id = ?`)
       .get(threadId) as Row | undefined;
     if (nested) {
       const project = this.project(String(nested.project_id));
@@ -2747,8 +2752,7 @@ export class Store {
   }
 
   worker(projectId: string, num: number): WorkerRecord | null {
-    const row = this.db
-      .prepare(`SELECT * FROM workers WHERE project_id = ? AND num = ?`)
+    const row = this.statement(`SELECT * FROM workers WHERE project_id = ? AND num = ?`)
       .get(projectId, num) as Row | undefined;
     return row ? toWorker(row) : null;
   }

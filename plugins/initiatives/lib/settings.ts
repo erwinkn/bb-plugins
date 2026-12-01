@@ -5,7 +5,7 @@ import {
   DEFAULT_COORDINATOR_INSTRUCTIONS,
   DEFAULT_WORKER_INSTRUCTIONS,
   GUIDANCE_RESET_FLAG,
-  PREVIOUS_DEFAULTS,
+  isDefault,
 } from "./guidance";
 import { COLD_RESUME_DEFAULT_TOKENS } from "./cold-cache";
 
@@ -80,8 +80,6 @@ export interface MigrationFlags { has(key: string): boolean; set(key: string): v
  * an earlier default is unset on load, so each build, this one or an older one after a
  * rollback, reads its own descriptor default; any other saved text is a real edit, kept by both.
  */
-const isDefault = (field: "coordinator" | "worker", text: string) =>
-  text === (field === "coordinator" ? DEFAULT_COORDINATOR_INSTRUCTIONS : DEFAULT_WORKER_INSTRUCTIONS) || PREVIOUS_DEFAULTS[field].includes(text);
 
 export function definePreferences(bb: BbPluginApi, flags?: MigrationFlags, extraDescription?: Partial<Record<keyof typeof settingsDescriptors, string>>) {
   const handle = bb.settings.define(Object.fromEntries(Object.entries(settingsDescriptors).map(([key, descriptor]) => {

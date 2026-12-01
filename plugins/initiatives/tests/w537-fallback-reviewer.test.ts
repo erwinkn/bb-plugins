@@ -1,7 +1,8 @@
+import { PREVIOUS_DEFAULTS } from "./previous-guidance";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { reviewerCommand } from "../lib/brief";
-import { DEFAULT_WORKER_INSTRUCTIONS, GUIDANCE_RESET_FLAG, PREVIOUS_DEFAULTS } from "../lib/guidance";
+import { DEFAULT_WORKER_INSTRUCTIONS, GUIDANCE_RESET_FLAG } from "../lib/guidance";
 import { DEFAULT_PROFILES, PROFILE_ROLE_LABELS, policySchema } from "../lib/schema";
 import { settingsDescriptors } from "../lib/settings";
 import { fixture, projectFixture } from "./fake-native";

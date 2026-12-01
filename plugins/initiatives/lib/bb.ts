@@ -76,16 +76,10 @@ export function running(t: ActivityFacts): Running | null {
   return null;
 }
 
-/**
- * How a child's turn ends reach its parent, in our BB fork (W203). "explicit" (final reports
- * only): never; the parent hears the child's own messages, needs-input and one notice when the
- * child stops without having messaged it. A server without the fork omits the field: null.
- */
-export type ParentNotices = "turns" | "explicit";
-export const parentNoticesOf = (thread: ThreadDto): ParentNotices | null =>
-  "parentNotices" in thread && (thread.parentNotices === "turns" || thread.parentNotices === "explicit")
-    ? thread.parentNotices
-    : null;
+/** The fork and upstream return different fields for suppressed parent turn notices. */
+export const parentReportsOnly = (thread: ThreadDto) =>
+  ("parentNotices" in thread && thread.parentNotices === "explicit") ||
+  ("parentNotifications" in thread && thread.parentNotifications === "off");
 
 /** The machine whose catalog decides availability: the project's default source. */
 export async function projectHostId(

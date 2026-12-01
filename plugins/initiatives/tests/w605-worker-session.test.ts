@@ -18,6 +18,17 @@ const child = (f: Fx, id: string, parentThreadId: string) =>
   f.threads.set(id, { ...f.threads.get("coordinator")!, id, parentThreadId, originPluginId: null });
 
 describe("W605 worker sessions leave out unused tools and skills", () => {
+  it("skips threadless model listing on BB 0.50.1", async () => {
+    const { f } = await projectFixture();
+    const lookups: unknown[] = [];
+    f.intercept((path, args, call) => {
+      if (path === "threads.get") lookups.push(args);
+      return call();
+    });
+    expect(await sessionEnv(f, null!)).toEqual([]);
+    expect(lookups).toEqual([]);
+  });
+
   it("trims a worker and its descendants, also once they join the Initiative as nested threads", async () => {
     const { f, project } = await projectFixture();
     const [d] = await f.service.delegate(project.id, workerInput(f.task(project.id).ref));

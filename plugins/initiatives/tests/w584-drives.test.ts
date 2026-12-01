@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { makePluginAgentConfigurationContext } from "@get-bb/plugin-sdk/testing";
 import { DriveError, Drives, INDEX_MAX, cleanPath } from "../lib/drive";
 import { EDIT_MAX_BYTES } from "../lib/drive-types";
@@ -21,13 +21,13 @@ function drives() {
 }
 
 describe("W584 drive paths", () => {
-  it("takes relative paths only", () => {
+  it("takes relative paths only", async () => {
     expect(cleanPath("notes/plan.md")).toBe("notes/plan.md");
     for (const bad of ["", "/etc/passwd", "../x", "a/../../x", "a/./b", "a//b", "a/", "a\\b", "a\0b", ".drive-tmp-1"])
       expect(() => cleanPath(bad), JSON.stringify(bad)).toThrow(DriveError);
   });
 
-  it("refuses symlinks that lead outside the drive, for reads and writes, and lists only the ones that stay inside", () => {
+  it("refuses symlinks that lead outside the drive, for reads and writes, and lists only the ones that stay inside", async () => {
     const d = drives();
     const outside = mkdtempSync(join(tmpdir(), "w584-out-"));
     dirs.push(outside);
@@ -45,7 +45,7 @@ describe("W584 drive paths", () => {
     expect(() => d.change("p1", { kind: "move", from: "inside.md", to: "out/moved.md" })).toThrow(/outside the drive/);
     expect(readdirSync(outside)).toEqual(["secret.md"]);
     expect(d.read("p1", "alias.md").text).toBe("# Inside\n");
-    expect(d.list("p1").entries.map((e) => e.path)).toEqual(["alias.md", "inside.md"]);
+    expect((await d.list("p1")).entries.map((e) => e.path)).toEqual(["alias.md", "inside.md"]);
     // Deleting a link removes the link, never what it points to.
     d.change("p1", { kind: "delete", path: "leak.md" });
     expect(readFileSync(join(outside, "secret.md"), "utf8")).toBe("# Secret\n");
@@ -53,7 +53,7 @@ describe("W584 drive paths", () => {
 });
 
 describe("W584 a drive folder that is itself a link", () => {
-  it("is refused for every operation, so a link can't move the boundary outside", () => {
+  it("is refused for every operation, so a link can't move the boundary outside", async () => {
     const d = drives();
     const outside = mkdtempSync(join(tmpdir(), "w584-out-"));
     dirs.push(outside);
@@ -64,7 +64,8 @@ describe("W584 a drive folder that is itself a link", () => {
     expect(() => d.save("p1", "secret.md", "x", null)).toThrow(/is a link/);
     expect(() => d.save("p1", "new.md", "x", null)).toThrow(/is a link/);
     expect(() => d.change("p1", { kind: "delete", path: "secret.md" })).toThrow(/is a link/);
-    expect(() => d.list("p1")).toThrow(/is a link/);
+    await expect(d.list("p1")).rejects.toThrow(/is a link/);
+    await d.refreshIndex("p1");
     expect(d.indexLine("p1")).toMatch(/file list is unavailable \(.*is a link.*\): ls the folder\.$/);
     expect(readdirSync(outside)).toEqual(["secret.md"]);
     expect(readFileSync(join(outside, "secret.md"), "utf8")).toBe("# Secret\n");
@@ -72,14 +73,14 @@ describe("W584 a drive folder that is itself a link", () => {
 });
 
 describe("W584 drive files", () => {
-  it("creates the folder on the first write, and lists folders first with markdown headings", () => {
+  it("creates the folder on the first write, and lists folders first with markdown headings", async () => {
     const d = drives();
-    expect(d.list("p1").entries).toEqual([]);
+    expect((await d.list("p1")).entries).toEqual([]);
     expect(() => readdirSync(d.root("p1"))).toThrow();
     d.save("p1", "plan.md", "Intro\n\n# The plan\n", null);
     d.change("p1", { kind: "mkdir", path: "refs" });
     d.change("p1", { kind: "upload", path: "refs/logo.png", base64: Buffer.from([0x89, 0x50, 0, 1]).toString("base64"), replace: false });
-    const list = d.list("p1");
+    const list = await d.list("p1");
     expect(list.entries.map((e) => [e.path, e.kind, e.title])).toEqual([
       ["refs", "dir", null], ["refs/logo.png", "file", null], ["plan.md", "file", "The plan"],
     ]);
@@ -88,10 +89,10 @@ describe("W584 drive files", () => {
     d.change("p1", { kind: "move", from: "refs", to: "assets/refs" });
     expect(() => d.change("p1", { kind: "move", from: "assets", to: "assets/inner" })).toThrow(/into itself/);
     d.change("p1", { kind: "delete", path: "assets" });
-    expect(d.list("p1").entries.map((e) => e.path)).toEqual(["plan.md"]);
+    expect((await d.list("p1")).entries.map((e) => e.path)).toEqual(["plan.md"]);
   });
 
-  it("refuses a save over a file that changed since it was loaded, and keeps the newer file", () => {
+  it("refuses a save over a file that changed since it was loaded, and keeps the newer file", async () => {
     const d = drives();
     const created = d.save("p1", "notes.md", "one\n", null);
     if (!("saved" in created)) throw new Error("expected a save");
@@ -115,10 +116,23 @@ describe("W584 drive files", () => {
 });
 
 describe("W584 the drive's index line", () => {
-  it("names the path and at most INDEX_MAX newest files, never their contents", () => {
+  it("shares the cold scan and serves repeated warm reads without filesystem work", async () => {
     const d = drives();
+    d.save("p1", "plan.md", "# Plan", null);
+    expect(d.indexLine("p1")).toContain("file list is loading");
+    expect(d.refreshIndex("p1")).toBe(d.refreshIndex("p1"));
+    await d.refreshIndex("p1");
+    const refresh = vi.spyOn(d, "refreshIndex");
+    for (let i = 0; i < 100; i++) expect(d.indexLine("p1")).toContain("plan.md");
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("names the path and at most INDEX_MAX newest files, never their contents", async () => {
+    const d = drives();
+    await d.refreshIndex("p1");
     expect(d.indexLine("p1")).toMatch(/drives\/p1\/, the files .* It is empty so far\.$/);
     for (let i = 0; i < INDEX_MAX + 12; i++) d.save("p1", `notes/n${String(i).padStart(2, "0")}.md`, `# Note ${i}\n\nSECRET BODY ${i}\n`, null);
+    await d.refreshIndex("p1");
     const line = d.indexLine("p1");
     expect(line).not.toMatch(/SECRET BODY/);
     expect(line.match(/notes\/n\d\d\.md/gu)).toHaveLength(INDEX_MAX);
@@ -127,21 +141,23 @@ describe("W584 the drive's index line", () => {
     expect(line.length).toBeLessThan(2000);
     // Long paths fill the character budget before the count.
     for (let i = 0; i < 20; i++) d.save("p1", `research/${"long-name-".repeat(10)}${i}.md`, "x", null);
+    await d.refreshIndex("p1");
     const long = d.indexLine("p1");
     expect(long.match(/research\//gu)!.length).toBeLessThan(15);
     expect(long.length).toBeLessThan(2000);
   });
 
-  it("skips FIFOs and anything else that is neither a file nor a folder", () => {
+  it("skips FIFOs and anything else that is neither a file nor a folder", async () => {
     const d = drives();
     d.save("p1", "a.md", "# A\n", null);
     execFileSync("mkfifo", [join(d.root("p1"), "x.md")]);
-    expect(d.list("p1").entries.map((e) => e.path)).toEqual(["a.md"]);
+    expect((await d.list("p1")).entries.map((e) => e.path)).toEqual(["a.md"]);
+    await d.refreshIndex("p1");
     expect(d.indexLine("p1")).not.toContain("x.md");
     expect(() => d.read("p1", "x.md")).toThrow(/is not a file/);
   });
 
-  it("finds the newest files past the listing's limit, and counts the rest", () => {
+  it("finds the newest files past the listing's limit, and counts the rest", async () => {
     const d = drives();
     mkdirSync(join(d.root("p1"), "a"), { recursive: true });
     const old = new Date("2026-01-01");
@@ -150,40 +166,44 @@ describe("W584 the drive's index line", () => {
       utimesSync(join(d.root("p1"), "a", `f${String(i).padStart(4, "0")}.txt`), old, old);
     }
     d.save("p1", "z-newest.md", "# Newest\n", null);
-    expect(d.list("p1").truncated).toBe(true);
+    expect((await d.list("p1")).truncated).toBe(true);
+    await d.refreshIndex("p1");
     const line = d.indexLine("p1");
     expect(line).toMatch(/newest first: z-newest\.md \([^)]*"Newest"\);/);
     expect(line).toMatch(/; \+1976 more: ls the folder\.$/);
   });
 
-  it("says the list is unavailable, and why, instead of calling an unreadable drive empty", () => {
+  it("says the list is unavailable, and why, instead of calling an unreadable drive empty", async () => {
     const d = drives();
     d.save("p1", "plan.md", "# Plan\n", null);
     chmodSync(d.root("p1"), 0o000);
     try {
+      await d.refreshIndex("p1");
       expect(d.indexLine("p1")).toMatch(/Its file list is unavailable \(EACCES[^)]*\): ls the folder\.$/);
     } finally {
       chmodSync(d.root("p1"), 0o755);
     }
   });
 
-  it("skips an unreadable folder inside the drive and lists the rest", () => {
+  it("skips an unreadable folder inside the drive and lists the rest", async () => {
     const d = drives();
     for (const name of ["a", "b", "c"]) d.save("p1", `${name}/x.md`, "x", null);
     chmodSync(join(d.root("p1"), "b"), 0o000);
     try {
-      expect(d.list("p1").entries.map((e) => e.path).sort()).toEqual(["a", "a/x.md", "b", "c", "c/x.md"]);
+      expect((await d.list("p1")).entries.map((e) => e.path).sort()).toEqual(["a", "a/x.md", "b", "c", "c/x.md"]);
+      await d.refreshIndex("p1");
       expect(d.indexLine("p1")).toContain("c/x.md");
     } finally {
       chmodSync(join(d.root("p1"), "b"), 0o755);
     }
   });
 
-  it("counts the files instead of calling the drive empty when none fits the budget", () => {
+  it("counts the files instead of calling the drive empty when none fits the budget", async () => {
     const d = drives();
     const deep = join(d.dir, "p1", ...Array.from({ length: 8 }, (_, i) => `${i}`.repeat(200)));
     mkdirSync(deep, { recursive: true });
     writeFileSync(join(deep, "plan.md"), "# Plan\n");
+    await d.refreshIndex("p1");
     expect(d.indexLine("p1")).toMatch(/ It holds 1 file: ls the folder\.$/);
   });
 
@@ -191,6 +211,7 @@ describe("W584 the drive's index line", () => {
     const { f, project } = await projectFixture();
     const drive = f.service.drives!;
     drive.save(project.id, "plan.md", "# Rollout plan\n\nsteps\n", null);
+    await drive.refreshIndex(project.id);
     const [w] = JSON.parse((await f.harness.callAgentTool("initiative_spawn", { label: "Docs", purpose: "Write docs", text: "Do it." }, { threadId: "coordinator" })) as string);
     const brief = f.store.assignments(project.id).at(-1)!.briefText;
     expect(brief).toContain(`Adventure drive: ${drive.root(project.id)}/`);
@@ -232,6 +253,7 @@ describe("W584 the drive watcher", () => {
       d.save("p2", "a.md", "x", null);
       await new Promise((resolve) => setTimeout(resolve, 600));
       expect(seen.sort()).toEqual(["p1", "p2"]);
+      expect(d.indexLine("p2")).toContain("a.md");
     } finally {
       stop();
     }
@@ -261,14 +283,23 @@ describe("W584 the drive watcher", () => {
     }
   });
 
-  it("keeps announcing after a drive folder, or a folder in it, is replaced in place", async () => {
-    const d = drives();
+  it.each([false, true])("closes watches when a folder moves away (symlinked data directory: %s)", async (linked) => {
+    const original = drives();
+    const alias = original.dir + "-alias";
+    if (linked) {
+      mkdirSync(original.dir);
+      symlinkSync(original.dir, alias);
+    }
+    const d = linked ? new Drives(alias) : original;
     d.save("p1", "notes/a.md", "x", null);
     const seen: string[] = [];
     const stop = d.watch((projectId) => seen.push(projectId), (message) => { throw new Error(message); });
     const away = mkdtempSync(join(tmpdir(), "w584-away-"));
     dirs.push(away);
     try {
+      await settle();
+      writeFileSync(join(d.root("p1"), "notes", "initial.md"), "x");
+      await vi.waitFor(() => expect(seen).toContain("p1"));
       renameSync(d.root("p1"), join(away, "p1"));
       d.save("p1", "notes/b.md", "x", null);
       await settle();
@@ -292,6 +323,7 @@ describe("W584 the drive watcher", () => {
     const seen: string[] = [];
     const stop = d.watch((projectId) => seen.push(projectId), () => {});
     try {
+      await settle();
       writeFileSync(join(d.root("p1"), "c", "y.md"), "x");
       await settle();
       expect(seen).toEqual(["p1"]);

@@ -1,3 +1,4 @@
+import { PREVIOUS_DEFAULTS } from "./previous-guidance";
 import { expect, it, vi } from "vitest";
 
 // W190 re-review of the A296 fixes (A297): each probe, made a regression test. Item 7 (the
@@ -89,7 +90,7 @@ it("a writer already generating before the tracking-table migration still gets a
 
 it("saved instructions equal to the first T136 default move to the new default; edited ones stay",async()=>{
  const { fixture } = await import("./fake-native");
- const { DEFAULT_COORDINATOR_INSTRUCTIONS, GUIDANCE_RESET_FLAG, PREVIOUS_DEFAULTS } = await import("../lib/guidance");
+ const { DEFAULT_COORDINATOR_INSTRUCTIONS, GUIDANCE_RESET_FLAG } = await import("../lib/guidance");
  expect(DEFAULT_COORDINATOR_INSTRUCTIONS).toContain("Don't start reviewers: workers do.");
  const f=fixture({coordinatorInstructions:PREVIOUS_DEFAULTS.coordinator[0]!});
  f.store.setFlag(GUIDANCE_RESET_FLAG);

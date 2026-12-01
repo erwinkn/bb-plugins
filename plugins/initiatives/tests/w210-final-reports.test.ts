@@ -1,7 +1,8 @@
+import { PREVIOUS_DEFAULTS } from "./previous-guidance";
 import { describe, expect, it, vi } from "vitest";
 import type { ThreadDto } from "../lib/bb";
 import { fixture, projectFixture, report } from "./fake-native";
-import { DEFAULT_COORDINATOR_INSTRUCTIONS, DEFAULT_WORKER_INSTRUCTIONS, GUIDANCE_RESET_FLAG, PREVIOUS_DEFAULTS } from "../lib/guidance";
+import { DEFAULT_COORDINATOR_INSTRUCTIONS, DEFAULT_WORKER_INSTRUCTIONS, GUIDANCE_RESET_FLAG } from "../lib/guidance";
 import { baselineState } from "../lib/pr-watch";
 import { BGJOB_WAIT_MAX_MS, PR_WAIT_MAX_MS } from "../lib/service";
 import { parseBgjobUnits } from "../lib/bgjobs";
@@ -39,6 +40,19 @@ describe("W210 spawning workers with final-reports-only notices", () => {
     expect(f.spawn).toHaveBeenCalledTimes(1);
     expect(f.threads.get(w.threadId)).toMatchObject({ parentNotices: "explicit" });
     expect(f.update.mock.calls.filter(([args]) => "parentNotices" in args)).toHaveLength(0);
+  });
+
+  it("recognizes BB 0.50.1's upstream notification setting on spawn", async () => {
+    const { f } = await projectFixture();
+    f.intercept(async (path, args, call) => {
+      if (path !== "threads.spawn") return call();
+      expect(args.parentNotifications).toBe("off");
+      const { parentNotices, ...thread } = await (call() as Promise<Record<string, unknown>>);
+      return { ...thread, parentNotifications: "off" };
+    });
+    await tool(f, "initiative_spawn", { label: "One", purpose: "one", text: "Do it." });
+    expect(f.spawn).toHaveBeenCalledTimes(1);
+    expect(f.update.mock.calls.filter(([args]) => "parentNotifications" in args)).toHaveLength(0);
   });
 
   it("a coordinator keeps ordinary turn notices", async () => {

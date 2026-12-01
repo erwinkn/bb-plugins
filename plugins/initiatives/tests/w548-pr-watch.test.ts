@@ -1,3 +1,4 @@
+import { PREVIOUS_DEFAULTS } from "./previous-guidance";
 // W548, W554: PR watches. Each PR an agent watches (initiative_pr_watch) is diffed against the
 // last state the watcher saw, from the baseline its watch call read; a change wakes the thread that
 // watched it (or its coordinator when that thread can't take it), once, across reloads too.
@@ -15,7 +16,7 @@ import {
 } from "../lib/pr-watch";
 import type { Sdk } from "../lib/bb";
 import { WATCH_RESYNC_MS, CHECKS_PAST_100, CHECKS_PAGE_QUERY, WAKE_REFUSALS, needsRead } from "../lib/pr-watch";
-import { DEFAULT_WORKER_INSTRUCTIONS, PREVIOUS_DEFAULTS } from "../lib/guidance";
+import { DEFAULT_WORKER_INSTRUCTIONS } from "../lib/guidance";
 import { MAX_GUIDANCE_CHARACTERS } from "../lib/settings";
 
 const MINUTE = 60_000;

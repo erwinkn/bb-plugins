@@ -1,6 +1,7 @@
+import { PREVIOUS_DEFAULTS } from "./previous-guidance";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_COORDINATOR_INSTRUCTIONS, DEFAULT_WORKER_INSTRUCTIONS, GUIDANCE_RESET_FLAG, PREVIOUS_DEFAULTS } from "../lib/guidance";
+import { DEFAULT_COORDINATOR_INSTRUCTIONS, DEFAULT_WORKER_INSTRUCTIONS, GUIDANCE_RESET_FLAG } from "../lib/guidance";
 import { fixture } from "./fake-native";
 
 // W534 (rule R8, Erwin 2026-10-20): a review is clean when the verdict is correct with no P1 or

@@ -1025,6 +1025,7 @@ export default function plugin(bb: BbPluginApi) {
     }
   };
   bb.providers.experimental_contributeEnv("claude-code", async ({ threadId }) => {
+    if (!threadId) return [];
     try {
       const brief = await workerBrief(threadId);
       if (brief === null) return [];

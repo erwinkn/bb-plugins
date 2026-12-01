@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { PREVIOUS_DEFAULTS } from "./previous-guidance";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, within } from "@testing-library/react";
 import { installTestPluginRuntime, loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
@@ -8,7 +9,7 @@ import { buildOverview, type Overview, type WorkerItem } from "../lib/overview";
 import { PR_WAIT_MAX_MS, workerGroup, workerKind, type WorkerFacts } from "../lib/worker-group";
 import { adventureRows } from "../../sidebar/lib/adventure-rows";
 import { readFileSync } from "node:fs";
-import { DEFAULT_COORDINATOR_INSTRUCTIONS, DEFAULT_WORKER_INSTRUCTIONS, GUIDANCE_RESET_FLAG, PREVIOUS_DEFAULTS } from "../lib/guidance";
+import { DEFAULT_COORDINATOR_INSTRUCTIONS, DEFAULT_WORKER_INSTRUCTIONS, GUIDANCE_RESET_FLAG } from "../lib/guidance";
 import { fixture } from "./fake-native";
 
 // W498: W45 (A63) asked its coordinator two questions by plain message, then went idle with no

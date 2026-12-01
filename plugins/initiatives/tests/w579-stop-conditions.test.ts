@@ -1,5 +1,6 @@
+import { PREVIOUS_DEFAULTS } from "./previous-guidance";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_WORKER_INSTRUCTIONS, GUIDANCE_RESET_FLAG, PREVIOUS_DEFAULTS } from "../lib/guidance";
+import { DEFAULT_WORKER_INSTRUCTIONS, GUIDANCE_RESET_FLAG } from "../lib/guidance";
 import { fixture } from "./fake-native";
 
 // W579 (audit, W281): a worker fixed and committed three P1s before rereading the brief's

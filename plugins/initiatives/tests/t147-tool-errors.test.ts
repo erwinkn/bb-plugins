@@ -15,6 +15,13 @@ const refused = async (f: Fixture, tool: string, input: unknown, threadId = "coo
 const coordinator = { author: "coordinator" as const, threadId: "coordinator", assignment: null };
 
 describe("T147 unknown keys name the fix", () => {
+  it("suggests a standalone PR log note for message", async () => {
+    const { f } = await projectFixture();
+    const url = "https://github.com/acme/repo/pull/42";
+    expect(await refused(f, "initiative_pr", { prs: [{ url, message: "Ready" }] })).toContain('did you mean `notes: [{text: "..."}]`?');
+    await f.harness.callAgentTool("initiative_pr", { prs: [{ url, notes: [{ text: "Ready" }] }] }, { threadId: "coordinator" });
+  });
+
   it("spawn: brief and hostId point at text and host, the valid keys and an example follow", async () => {
     const { f } = await projectFixture();
     const message = await refused(f, "initiative_spawn", { label: "Search", purpose: "ranking", brief: "Do it.", hostId: "host_a" });

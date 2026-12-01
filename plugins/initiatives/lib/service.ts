@@ -9,7 +9,7 @@ import {
   isDefiniteRejection,
   newOpId,
   newProjectId,
-  parentNoticesOf,
+  parentReportsOnly,
   projectHostId,
   promptTexts,
   running,
@@ -1765,6 +1765,7 @@ export class ProjectsService {
       return (
         thread.archivedAt === null &&
         thread.deletedAt === null &&
+        thread.status !== "error" &&
         (BUSY_STATUSES.has(thread.status) ||
           thread.status === "pending" ||
           thread.queuedMessageCount > 0 ||
@@ -3321,7 +3322,7 @@ export class ProjectsService {
 
   /**
    * Why an incumbent can be replaced without waiting for its turn to end naturally: it is
-   * archived, deleted, missing, or in error with nothing queued or in the background. Null
+   * archived, deleted, missing, or in error (queued wakes and background counts can outlive the failed turn). Null
    * while it may still be working (an interrupted idle turn still waits), or when BB cannot
    * be read.
    */
@@ -3330,7 +3331,6 @@ export class ProjectsService {
       const thread = await this.sdk.threads.get({ threadId });
       if (thread.archivedAt !== null) return "archived";
       if (thread.deletedAt !== null) return "deleted";
-      if (thread.queuedMessageCount > 0 || thread.activeBackgroundAgentCount > 0) return null;
       return thread.status === "error" ? "in error" : null;
     } catch (error) {
       return (error as { status?: number }).status === 404 ? "missing" : null;
@@ -7649,17 +7649,17 @@ export class ProjectsService {
    * without our fork drops or refuses the field: the thread then runs with ordinary turn notices.
    */
   private async spawnFinalReportsOnly(projectId: string, args: Parameters<Sdk["threads"]["spawn"]>[0]): Promise<ThreadDto> {
-    // A spread, so the SDK types before the fork (0.4.87) accept the extra field.
-    const explicit = { parentNotices: "explicit" as const };
+    // Each host SDK copies only its own notification field into the spawn request.
+    const explicit = { parentNotices: "explicit", parentNotifications: "off" } as const;
     let thread: ThreadDto;
     try {
       thread = await this.sdk.threads.spawn({ ...args, ...explicit });
     } catch (error) {
       // A definite rejection created nothing, so spawning again is safe.
-      if (!isDefiniteRejection(error) || !/parentNotices/.test(errorMessage(error))) throw error;
+      if (!isDefiniteRejection(error) || !/parentNotices|parentNotifications/.test(errorMessage(error))) throw error;
       thread = await this.sdk.threads.spawn(args);
     }
-    if (parentNoticesOf(thread) === "explicit") return thread;
+    if (parentReportsOnly(thread)) return thread;
     try {
       await this.sdk.threads.update({ threadId: thread.id, ...explicit });
     } catch (error) {

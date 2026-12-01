@@ -15,7 +15,7 @@ import { pathToFileURL } from "node:url";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { MIGRATIONS, Store } from "../lib/store";
 import { CUTOVER_FLAG } from "../lib/cutover";
-import { DEFAULT_COORDINATOR_INSTRUCTIONS, DEFAULT_WORKER_INSTRUCTIONS, PREVIOUS_DEFAULTS } from "../lib/guidance";
+import { isDefault } from "../lib/guidance";
 
 const args = process.argv.slice(2);
 const option = (name: string) => {
@@ -113,7 +113,7 @@ if (bbDb) {
   for (const key of ["coordinatorInstructions", "workerInstructions"] as const) {
     const row = rows.find((r) => r.key === key);
     const text = row ? (JSON.parse(row.value) as string) : null;
-    const known = text === null || [key === "coordinatorInstructions" ? DEFAULT_COORDINATOR_INSTRUCTIONS : DEFAULT_WORKER_INSTRUCTIONS, ...PREVIOUS_DEFAULTS[key === "coordinatorInstructions" ? "coordinator" : "worker"]].includes(text);
+    const known = text === null || isDefault(key === "coordinatorInstructions" ? "coordinator" : "worker", text);
     console.log(`  ${key}: ${text === null ? "nothing stored" : known ? "a known default (v9 unsets it)" : "a real edit: compare it with v9's default before the switch"}`);
   }
   bb.close();

@@ -1,5 +1,6 @@
+import { PREVIOUS_DEFAULTS } from "./previous-guidance";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_COORDINATOR_INSTRUCTIONS, DEFAULT_WORKER_INSTRUCTIONS, GUIDANCE_RESET_FLAG, PREVIOUS_DEFAULTS } from "../lib/guidance";
+import { DEFAULT_COORDINATOR_INSTRUCTIONS, DEFAULT_WORKER_INSTRUCTIONS, GUIDANCE_RESET_FLAG } from "../lib/guidance";
 import { DEFAULT_PROFILES } from "../lib/schema";
 import { fixture } from "./fake-native";
 

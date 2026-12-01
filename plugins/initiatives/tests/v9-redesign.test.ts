@@ -1,10 +1,11 @@
+import { PREVIOUS_DEFAULTS } from "./previous-guidance";
 import Database from "better-sqlite3";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { createFakePluginHost, makePluginAgentConfigurationContext, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { fixture, legacyDiscussion, projectFixture } from "./fake-native";
 import { MIGRATIONS, Store } from "../lib/store";
-import { DEFAULT_COORDINATOR_INSTRUCTIONS, DEFAULT_WORKER_INSTRUCTIONS, GUIDANCE_RESET_FLAG, PREVIOUS_DEFAULTS } from "../lib/guidance";
+import { DEFAULT_COORDINATOR_INSTRUCTIONS, DEFAULT_WORKER_INSTRUCTIONS, GUIDANCE_RESET_FLAG, isDefault } from "../lib/guidance";
 import { MAX_GUIDANCE_CHARACTERS } from "../lib/settings";
 import { computeTaskStatus, type LinkingWork } from "../lib/task-status";
 import { CUTOVER_FLAG, cutoverInstruction } from "../lib/cutover";
@@ -356,6 +357,14 @@ describe("v9 §12 pre-switch work and the cutover", () => {
 });
 
 describe("v9 §8.4 code-owned defaults are never stored", () => {
+  it("recognizes each shipped default for its role and preserves a one-character edit", () => {
+    for (const role of ["coordinator", "worker"] as const) {
+      for (const previous of PREVIOUS_DEFAULTS[role]) {
+        expect(isDefault(role, previous)).toBe(true);
+        expect(isDefault(role, previous + " ")).toBe(false);
+      }
+    }
+  });
   const sets = (f: ReturnType<typeof fixture>) => vi.spyOn(f.preferences.handle, "experimental_set");
   it("a stored previous or current default is unset, never replaced with text; a real edit stays; a pending reset unsets", async () => {
     for (const [stored, flag, expected] of [
@@ -392,7 +401,9 @@ describe("v9 §11 migrations on the live database's schema (3d46353)", () => {
     // The SDK's runner checks every recorded migration's hash, then applies the new ones (v9's, W464's PR owners, W468's report_notices, W476's blocker columns, W492's retire requests, overview index and blocked_on_lead, W496's ended nested threads, W499's placement, W506's PR refs, W548's PR watches, W554's watcher columns, W573's decision notice time).
     createFakePluginHost().bb.storage.migrate(db, MIGRATIONS);
     expect(db.prepare("SELECT COUNT(*) FROM _bb_migrations").pluck().get()).toBe(MIGRATIONS.length);
-    expect(MIGRATIONS.length - 87).toBe(24);
+    expect(MIGRATIONS.length - 87).toBe(25);
+    expect(db.prepare("EXPLAIN QUERY PLAN SELECT * FROM projects WHERE coordinator_thread_id = ?").all("c"))
+      .toEqual(expect.arrayContaining([expect.objectContaining({ detail: expect.stringContaining("projects_by_coordinator") })]));
     expect(columns("assignments")).toContain("placement");
     for (const [table, cols] of Object.entries(before)) expect(columns(table), table).toEqual(expect.arrayContaining(cols));
     expect(columns("assignments")).toContain("reply_to");

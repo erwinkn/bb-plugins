@@ -1,6 +1,7 @@
+import { PREVIOUS_DEFAULTS } from "./previous-guidance";
 import { describe, expect, it } from "vitest";
 import { fixture, projectFixture } from "./fake-native";
-import { DEFAULT_COORDINATOR_INSTRUCTIONS, GUIDANCE_RESET_FLAG, PREVIOUS_DEFAULTS } from "../lib/guidance";
+import { DEFAULT_COORDINATOR_INSTRUCTIONS, GUIDANCE_RESET_FLAG } from "../lib/guidance";
 import { MAX_GUIDANCE_CHARACTERS } from "../lib/settings";
 
 // W259: one PR per worker, model by difficulty, fresh fix workers. The cold-worker refusal has no

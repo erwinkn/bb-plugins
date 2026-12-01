@@ -27,7 +27,7 @@ const HINTS: Record<string, Record<string, string>> = {
   initiative_read: { id: "`refs`", ref: "`refs`", kind: "`view`", type: "`view`", page: "`offset`", count: "`limit`", n: "`limit`", full: "`detailed`", verbose: "`detailed`" },
   initiative_batch: { calls: "`actions`", tools: "`actions`", operations: "`actions`" },
   initiative_pr: Object.fromEntries(["url", "stage", "note", ...PR_STATE_FIELDS, ...PR_ACTION_FIELDS].map(key => [key, PR_FIELDS_HINT])),
-  "initiative_pr.prs[]": { status: "`stage`", link: "`url`", pr: "`url`", message: "`note`" },
+  "initiative_pr.prs[]": { status: "`stage`", link: "`url`", pr: "`url`", message: '`notes: [{text: "..."}]`' },
 };
 /** Keys that exist for older sessions only; never listed as valid. */
 const LEGACY_KEYS: Record<string, string[]> = { initiative_message: ["target"], initiative_update: ["checkpoint"] };
