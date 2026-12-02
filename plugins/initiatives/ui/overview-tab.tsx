@@ -97,7 +97,14 @@ function QuestionCard({ id, q }: { id: string; q: FullOverview["questions"][numb
           Dismiss
         </Btn>
         <Btn variant="primary" size="sm" disabled={write.isPending || (!text.trim() && !choice)}
-          onClick={() => write.mutate({ tool: "question", answered: "D" + q.num, text: text.trim() || choice, choice: choice || undefined })}>
+          onClick={() =>
+            write.mutate({
+              tool: "question",
+              answered: "D" + q.num,
+              text: text.trim() || choice,
+              ...(choice ? { choice } : {}),
+            })
+          }>
           <Icon name="Check" className="size-3.5" /><span>{write.isPending ? "Sending…" : "Answer"}</span>
         </Btn>
       </div>

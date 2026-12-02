@@ -41,7 +41,8 @@ export function Dialog({ kind, data, thread, onClose, onCreated }: {
   function confirm() {
     const command = kind === "create"
       ? { action: "create", name, objective: text, memberProjectIds: members, coordinator: thread ? { kind: "adopt", threadId: thread } : { kind: "new" } }
-      : kind === "replace" ? { action: "handover", note: text || undefined, profile: picked }
+      : kind === "replace"
+        ? { action: "handover", ...(text.trim() ? { note: text.trim() } : {}), ...(picked ? { profile: picked } : {}) }
       : { action: kind === "stop" ? "stop-work" : "archive" };
     write.mutate(command, {
       onSuccess: (value) => { if (kind === "create") onCreated?.((value as { project: { id: string } }).project.id); onClose(); },

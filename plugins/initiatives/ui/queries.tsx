@@ -96,7 +96,11 @@ export function useCommand(projectId?: string) {
   const api = useApi(),
     c = useQueryClient();
   return useMutation({
-    mutationFn: (command: Record<string, unknown>) => api.call("command", { projectId, command }),
+    mutationFn: (command: Record<string, unknown>) =>
+      api.call("command", {
+        ...(projectId !== undefined ? { projectId } : {}),
+        command: JSON.parse(JSON.stringify(command)),
+      }),
     onSuccess: () => {
       refresh(c, queryKeys.overview(projectId ?? ""));
       refresh(c, queryKeys.tree);
