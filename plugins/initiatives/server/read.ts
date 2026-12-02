@@ -174,8 +174,9 @@ export class Reads {
           "select state,report,blocked_on_lead,report_seq,blocker_options,stop_reason from assignments where project_id=? and worker_num=? order by num desc limit 1",
         )
         .get(id, w.num) as Latest | undefined;
-      const report =
-        latest && parseReport(latest.report, latest.blocker_options, latest.blocked_on_lead === latest.report_seq);
+      const report = latest
+        ? parseReport(latest.report, latest.blocker_options, latest.blocked_on_lead === latest.report_seq)
+        : null;
       const status = w.thread_id && this.runtime.get(w.thread_id);
       const quiet: WorkerGroup =
         w.user_stopped || (latest?.stop_reason && !report)

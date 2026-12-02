@@ -150,11 +150,16 @@ export interface Report {
 export function parseReport(raw: string | null, options: string | null = null, onLead = false): Report | null {
   if (!raw) return null;
   const r = JSON.parse(raw);
+  const parsedOpts = options ? JSON.parse(options) : null;
+  const question = onLead ? undefined : (r.question ?? r.blocker?.question);
+  const opts = parsedOpts ? parsedOpts.options : r.options;
+  const recommendation = parsedOpts ? parsedOpts.recommendation : r.recommendation;
   return {
     outcome: r.outcome === "succeeded" ? "done" : r.outcome,
-    summary: r.summary,
-    report: r.report ?? r.finalMessage ?? r.handoff?.summary ?? r.summary,
-    ...(onLead ? {} : { question: r.question ?? r.blocker?.question }),
-    ...(options ? JSON.parse(options) : { options: r.options, recommendation: r.recommendation }),
+    summary: r.summary ?? "",
+    report: r.report ?? r.finalMessage ?? r.handoff?.summary ?? r.summary ?? "",
+    ...(question !== undefined && question !== null ? { question } : {}),
+    ...(opts !== undefined && opts !== null ? { options: opts } : {}),
+    ...(recommendation !== undefined && recommendation !== null ? { recommendation } : {}),
   };
 }
