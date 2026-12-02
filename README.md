@@ -1,7 +1,6 @@
 # BB plugins
 
 - [Account Pooler](plugins/account-pool) routes Claude and Codex requests across accounts.
-- [Chat memory](plugins/chat-memory) keeps a searchable message log and summary tree for a thread or an Initiative.
 - [Initiatives](plugins/initiatives) coordinates worker threads and tracks tasks and decisions across repositories.
 - [Machine load](plugins/machine-load) shows CPU, memory, and disk usage for enrolled machines.
 - [MCP servers](plugins/mcp-servers) connects remote MCP servers and makes their tools available to agents.

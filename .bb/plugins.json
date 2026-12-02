@@ -16,10 +16,6 @@
       "source": "./plugins/initiatives"
     },
     {
-      "name": "chat-memory",
-      "source": "./plugins/chat-memory"
-    },
-    {
       "name": "usage-stats",
       "source": "./plugins/usage-stats"
     },

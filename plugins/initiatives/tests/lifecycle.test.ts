@@ -20,9 +20,6 @@ test("spawn, steer, file a report, continue, retire and replace", async () => {
         environment: expect.objectContaining({ type: "host", hostId: "host_1" }),
       }),
     );
-    expect(h.rpc).toHaveBeenCalledWith(
-      expect.objectContaining({ input: { threadId: w.threadId, key: id + ":worker:1" } }),
-    );
     await h.life.message(id, { to: w.worker, text: "A correction" }, "lead");
     expect(h.db.prepare("select count(*) from assignments").pluck().get()).toBe(1);
     h.threads.send.mockRejectedValueOnce(Error("offline"));
@@ -42,7 +39,6 @@ test("spawn, steer, file a report, continue, retire and replace", async () => {
     expect(h.life.member(w.threadId)).toBeUndefined();
     await h.life.manage(id, { action: "handover", note: "Continue here" });
     expect(h.life.member("lead")).toBeUndefined();
-    expect(h.rpc).toHaveBeenCalledWith(expect.objectContaining({ input: { threadId: "thr_2", key: id } }));
   } finally {
     h.db.close();
   }

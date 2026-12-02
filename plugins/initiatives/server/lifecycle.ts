@@ -40,16 +40,6 @@ export class Lifecycle {
     if (p.archived_at !== null) throw Error("Initiative archived");
     return p;
   }
-  private async attach(threadId: string, key: string) {
-    await this.sdk.plugins
-      .callRpc({
-        pluginId: "chat-memory",
-        method: "attach",
-        input: { threadId, key },
-        outputSchema: z.object({ scope: z.literal("initiatives:" + key) }),
-      })
-      .catch(this.warn);
-  }
   private async newThread(
     projectId: string,
     title: string,
@@ -131,7 +121,6 @@ export class Lifecycle {
       if (coord.kind === "new") await this.sdk.threads.archive({ threadId: thread.id }).catch(this.warn);
       throw error;
     }
-    await this.attach(thread.id, id);
     return { project: { id, coordinatorThreadId: thread.id } };
   }
   private installCoordinator(id: string, thread: string, old: string | null) {
@@ -251,7 +240,6 @@ export class Lifecycle {
       throw error;
     }
     const { w, n } = assigned;
-    if (profile.providerId === "claude-code") await this.attach(thread.id, id + ":worker:" + w);
     return { worker: "W" + w, assignment: "A" + n, threadId: thread.id };
   }
   private tasks(id: string, refs: string[] = []) {
@@ -722,7 +710,6 @@ export class Lifecycle {
       } finally {
         this.pendingCoordinators.delete(id);
       }
-      await this.attach(thread.id, id);
       try {
         this.installCoordinator(id, thread.id, p.coordinator_thread_id);
       } catch (error) {
