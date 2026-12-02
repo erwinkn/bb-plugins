@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { experimental_ProviderModelPicker as Picker } from "@get-bb/plugin-sdk/app";
-import { DEFAULT_PROFILES, parseProfiles, PROFILE_KEYS, PROFILE_ROLE_LABELS, type Profile, type ProfileKey } from "../shared/types";
+import { experimental_ProviderModelPicker as Picker, type ExperimentalProviderModelPickerValue } from "@get-bb/plugin-sdk/app";
+import { DEFAULT_PROFILES, parseProfiles, PROFILE_KEYS, PROFILE_ROLE_LABELS, REASONING_LEVELS, type Profile, type ProfileKey, type ReasoningLevel } from "../shared/types";
 import { PROJECT_COLORS, PROJECT_ICONS, type FullOverview } from "../shared/contract";
 import { queries, queryKeys, useApi, useCommand } from "./queries";
 import type { DialogKind } from "./dialogs";
@@ -23,19 +23,46 @@ function SettingsCard({ title, description, danger, children }: {
   );
 }
 
-function ProfilesCard({ title, description, values, defaults, defaultLabel = "Inherited", onSave }: {
+function toProfile(v: ExperimentalProviderModelPickerValue): Profile {
+  const reasoningLevel: ReasoningLevel = (REASONING_LEVELS as readonly string[]).includes(v.reasoningLevel)
+    ? (v.reasoningLevel as ReasoningLevel)
+    : "high";
+  return {
+    providerId: v.providerId,
+    model: v.model,
+    reasoningLevel,
+    ...(v.serviceTier === "default" || v.serviceTier === "fast" ? { serviceTier: v.serviceTier } : {}),
+  };
+}
+
+function ProfilesCard({ title, description, values, defaults, defaultLabel = "Inherited", saving, onSave }: {
   title: string; description: string; values: Partial<Record<ProfileKey, Profile>>;
-  defaults: Record<ProfileKey, Profile>; defaultLabel?: string; onSave: (v: Partial<Record<ProfileKey, Profile>>) => void;
+  defaults: Record<ProfileKey, Profile>; defaultLabel?: string; saving?: boolean;
+  onSave: (v: Partial<Record<ProfileKey, Profile>>) => void;
 }) {
   const [editing, setEditing] = useState<ProfileKey>();
+  const [draft, setDraft] = useState<Profile | null>(null);
+  const handlePick = useCallback((v: ExperimentalProviderModelPickerValue) => {
+    setDraft(toProfile(v));
+  }, []);
+  const toggle = (k: ProfileKey, current: Profile) => {
+    if (editing === k) {
+      setEditing(undefined);
+      setDraft(null);
+    } else {
+      setEditing(k);
+      setDraft(current);
+    }
+  };
   return (
     <SettingsCard title={title} description={description}>
-      <div className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border">
+      <div className="divide-y divide-border/70 rounded-lg border border-border">
         {PROFILE_KEYS.map((k) => {
           const profile = values[k] ?? defaults[k], isCustom = Boolean(values[k]), isOpen = editing === k;
+          const activeDraft = isOpen && draft ? draft : profile;
           return (
-            <div key={k} className={cx(isOpen && "bg-muted/20")}>
-              <button type="button" aria-expanded={isOpen} onClick={() => setEditing(isOpen ? undefined : k)}
+            <div key={k} className={cx("first:rounded-t-lg last:rounded-b-lg", isOpen && "bg-muted/20")}>
+              <button type="button" aria-expanded={isOpen} onClick={() => toggle(k, profile)}
                 className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-accent/50 outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <span className="min-w-[8rem] text-[13px] font-medium text-foreground">{PROFILE_ROLE_LABELS[k]}</span>
                 <span className="flex flex-wrap items-center gap-2">
@@ -48,15 +75,30 @@ function ProfilesCard({ title, description, values, defaults, defaultLabel = "In
               </button>
               {isOpen && (
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 bg-background/60 px-3 py-3">
-                  <Picker value={profile} onChange={(v) => onSave({
-                    ...values,
-                    [k]: { providerId: v.providerId, model: v.model, reasoningLevel: v.reasoningLevel, ...(v.serviceTier && { serviceTier: v.serviceTier }) },
-                  })} />
-                  {isCustom && (
-                    <Btn variant="ghost" size="xs" onClick={() => { const next = { ...values }; delete next[k]; onSave(next); }}>
-                      <Icon name="RotateCcw" className="size-3" /><span>Reset</span>
+                  <Picker value={activeDraft} disabled={saving} onChange={handlePick} />
+                  <div className="flex items-center gap-1.5">
+                    {isCustom && (
+                      <Btn variant="ghost" size="xs" disabled={saving} onClick={() => {
+                        const next = { ...values };
+                        delete next[k];
+                        onSave(next);
+                        setEditing(undefined);
+                        setDraft(null);
+                      }}>
+                        <Icon name="RotateCcw" className="size-3" /><span>Reset</span>
+                      </Btn>
+                    )}
+                    <Btn variant="ghost" size="xs" disabled={saving} onClick={() => { setEditing(undefined); setDraft(null); }}>
+                      Cancel
                     </Btn>
-                  )}
+                    <Btn variant="primary" size="xs" disabled={saving} onClick={() => {
+                      onSave({ ...values, [k]: activeDraft });
+                      setEditing(undefined);
+                      setDraft(null);
+                    }}>
+                      {saving ? "Saving…" : "Save"}
+                    </Btn>
+                  </div>
                 </div>
               )}
             </div>
@@ -160,7 +202,8 @@ export function SettingsTab({ data, dialog }: { data: FullOverview; dialog: (k: 
 
       <ProfilesCard title="Execution profiles"
         description="Override the model and reasoning level for any role in this Initiative. Unset roles inherit global defaults."
-        values={p.profiles} defaults={{ ...DEFAULT_PROFILES, ...parseProfiles(JSON.parse(defaults.data?.executionProfiles ?? "{}")) }}
+        values={p.profiles} defaults={{ ...DEFAULT_PROFILES, ...parseProfiles(JSON.parse(defaults.data?.executionProfiles || "{}")) }}
+        saving={write.isPending}
         onSave={(profiles) => write.mutate({ action: "edit", profiles })} />
 
       <SettingsCard danger title="Danger zone" description="Lifecycle controls for pausing, handing over, stopping active workers, or archiving this Initiative.">
@@ -204,7 +247,8 @@ export function GlobalSettings() {
     <div className="initiatives grid max-w-3xl gap-5">
       <ProfilesCard title="Global execution profile defaults"
         description="Default provider, model, and reasoning level used by every Initiative unless overridden."
-        values={parseProfiles(JSON.parse(defaults.data.executionProfiles))} defaults={DEFAULT_PROFILES} defaultLabel="Default"
+        values={parseProfiles(JSON.parse(defaults.data.executionProfiles || "{}"))} defaults={DEFAULT_PROFILES} defaultLabel="Default"
+        saving={save.isPending}
         onSave={(profiles) => save.mutate({ executionProfiles: JSON.stringify(profiles) })} />
       {([
         { key: "coordinatorInstructions", title: "Global coordinator instructions", description: "Appended to every Initiative coordinator's system context across all repositories." },

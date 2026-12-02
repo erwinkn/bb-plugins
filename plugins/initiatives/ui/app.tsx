@@ -81,7 +81,7 @@ export function Panel({ id }: { id: string }) {
   const coordThread = data.project.coordinatorThreadId ? host.threads.find((t) => t.id === data.project.coordinatorThreadId) : undefined;
   const coordLive = coordThread?.indicator === "runtime";
   const cachedDefaults = cache.getQueryData<Awaited<ReturnType<typeof api.call<"defaults">>>>(queries.defaults(api).queryKey);
-  const globalProfiles = parseProfiles(JSON.parse(cachedDefaults?.executionProfiles ?? "{}"));
+  const globalProfiles = parseProfiles(JSON.parse(cachedDefaults?.executionProfiles || "{}"));
   const coordProfile = data.project.profiles.coordinator ?? globalProfiles.coordinator ?? DEFAULT_PROFILES.coordinator, coordModel = coordProfile.model;
   const hue = hueStep(data.project.name, data.project.appearance?.color);
   const openDialog = (d: DialogKind) => { setMenu(false); setDialog(d); };

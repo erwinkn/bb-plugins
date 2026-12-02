@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { experimental_ProviderModelPicker as Picker } from "@get-bb/plugin-sdk/app";
-import { DEFAULT_PROFILES, parseProfiles, profileSchema, type Profile } from "../shared/types";
+import { experimental_ProviderModelPicker as Picker, type ExperimentalProviderModelPickerValue } from "@get-bb/plugin-sdk/app";
+import { DEFAULT_PROFILES, parseProfiles, REASONING_LEVELS, type Profile, type ReasoningLevel } from "../shared/types";
 import type { FullOverview } from "../shared/contract";
 import { queries, useApi, useCommand } from "./queries";
 import { Btn, cx, Field, Icon, InlineError, INPUT_CLASS } from "./kit";
@@ -21,7 +21,18 @@ export function Dialog({ kind, data, thread, onClose, onCreated }: {
   const [text, setText] = useState(""), [name, setName] = useState(""), [members, setMembers] = useState<string[]>([]), [picked, setPicked] = useState<Profile>();
   const inventory = useQuery({ ...queries.inventory(api), enabled: kind === "create" });
   const defaults = useQuery({ ...queries.defaults(api), enabled: kind === "replace" });
-  const inherited = data?.project.profiles.coordinator ?? parseProfiles(JSON.parse(defaults.data?.executionProfiles ?? "{}")).coordinator ?? DEFAULT_PROFILES.coordinator;
+  const inherited = data?.project.profiles.coordinator ?? parseProfiles(JSON.parse(defaults.data?.executionProfiles || "{}")).coordinator ?? DEFAULT_PROFILES.coordinator;
+  const handlePick = useCallback((v: ExperimentalProviderModelPickerValue) => {
+    const reasoningLevel: ReasoningLevel = (REASONING_LEVELS as readonly string[]).includes(v.reasoningLevel)
+      ? (v.reasoningLevel as ReasoningLevel)
+      : "high";
+    setPicked({
+      providerId: v.providerId,
+      model: v.model,
+      reasoningLevel,
+      ...(v.serviceTier === "default" || v.serviceTier === "fast" ? { serviceTier: v.serviceTier } : {}),
+    });
+  }, []);
 
   const [draft, setDraft] = useState<string>();
   const writer = useMutation({ mutationFn: () => api.call("draft", { projectId: id! }), onSuccess: (r) => setDraft(r.threadId) });
@@ -98,9 +109,7 @@ export function Dialog({ kind, data, thread, onClose, onCreated }: {
             <>
               <div className="grid gap-1.5">
                 <span className="text-[13px] font-medium text-foreground">Coordinator model</span>
-                <Picker value={picked ?? inherited} onChange={(v) => setPicked(profileSchema.parse({
-                  providerId: v.providerId, model: v.model, reasoningLevel: v.reasoningLevel, ...(v.serviceTier && { serviceTier: v.serviceTier }),
-                }))} />
+                <Picker value={picked ?? inherited} onChange={handlePick} />
               </div>
               <div className="grid gap-1.5">
                 <div className="flex items-center justify-between gap-2">
