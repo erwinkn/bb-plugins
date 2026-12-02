@@ -86,8 +86,8 @@ export function Panel({ id }: { id: string }) {
   const tabCounts: Partial<Record<TabId, number>> = { PRs: cachedPrs?.rows.length || undefined, Drive: cachedDrive?.entries.length || undefined };
 
   return (
-    <main className="initiatives flex min-h-full flex-col">
-      <header className="sticky top-0 z-20 border-b border-border bg-background/95 backdrop-blur-sm">
+    <main className="initiatives flex h-full min-h-0 flex-col overflow-hidden">
+      <header className="relative z-20 shrink-0 border-b border-border bg-background/95 backdrop-blur-sm">
         <div className="ini-panel-inner px-3 pt-3 sm:px-5">
           <div className="ini-header-bar">
             <div className="ini-header-title">
@@ -174,9 +174,11 @@ export function Panel({ id }: { id: string }) {
         </div>
       </header>
 
-      <div role="tabpanel" className="ini-panel-inner flex-1 px-3 py-4 sm:px-5 sm:py-5">
-        <InlineError error={write.error ?? overview.error} />
-        {tab === "Overview" ? <OverviewTab data={data} /> : tab === "PRs" ? <PrsTab id={id} /> : tab === "Drive" ? <DriveTab id={id} /> : <SettingsTab data={data} dialog={openDialog} />}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div role="tabpanel" className="ini-panel-inner px-3 py-4 sm:px-5 sm:py-5">
+          <InlineError error={write.error ?? overview.error} />
+          {tab === "Overview" ? <OverviewTab data={data} /> : tab === "PRs" ? <PrsTab id={id} /> : tab === "Drive" ? <DriveTab id={id} /> : <SettingsTab data={data} dialog={openDialog} />}
+        </div>
       </div>
       {dialog && <Dialog kind={dialog} data={data} onClose={() => setDialog(null)} />}
     </main>
@@ -212,8 +214,8 @@ function Compose({ id }: { id: string }) {
   });
   const project = data.data?.project;
   return (
-    <main className="initiatives flex min-h-full flex-col">
-      <header className="border-b border-border bg-background/95 px-4 py-3 sm:px-6">
+    <main className="initiatives flex h-full min-h-0 flex-col overflow-hidden">
+      <header className="shrink-0 border-b border-border bg-background/95 px-4 py-3 sm:px-6">
         <div className="mx-auto flex w-full max-w-3xl items-center gap-3">
           <Btn variant="ghost" size="sm" onClick={() => nav.toPluginPanel("initiatives", { subPath: id })}>
             <Icon name="ChevronLeft" className="size-3.5" /><span>Back</span>
@@ -230,12 +232,14 @@ function Compose({ id }: { id: string }) {
           ) : <Skeleton className="h-6 w-48" />}
         </div>
       </header>
-      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3 p-4 sm:p-6">
-        <InlineError error={send.error ?? data.error} />
-        {project ? (
-          <Composer defaultProjectId={project.memberProjectIds[0]} draftKey={"initiative:" + id + ":new-thread"} focusRequest={1}
-            onSubmit={async (r) => { await send.mutateAsync(r); }} />
-        ) : !data.error ? <Skeleton className="h-48 rounded-xl" /> : null}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 p-4 sm:p-6">
+          <InlineError error={send.error ?? data.error} />
+          {project ? (
+            <Composer defaultProjectId={project.memberProjectIds[0]} draftKey={"initiative:" + id + ":new-thread"} focusRequest={1}
+              onSubmit={async (r) => { await send.mutateAsync(r); }} />
+          ) : !data.error ? <Skeleton className="h-48 rounded-xl" /> : null}
+        </div>
       </div>
     </main>
   );
@@ -269,7 +273,7 @@ function ProjectList() {
   }, [projects, filter, search]);
 
   return (
-    <main className="initiatives min-h-full overflow-y-auto">
+    <main className="initiatives h-full min-h-0 overflow-y-auto overscroll-contain">
       <div className="mx-auto grid w-full max-w-5xl gap-6 px-4 py-6 sm:px-6 sm:py-8">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
