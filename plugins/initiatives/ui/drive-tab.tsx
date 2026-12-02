@@ -3,13 +3,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { queries, queryKeys, useApi } from "./queries";
 import { refresh } from "./query";
 import { humanSize, type DriveChange, type DriveEntry, UPLOAD_MAX_BYTES } from "../shared/drive";
-import { Btn, cx, EmptyState, Icon, InlineError, INPUT_CLASS, Pill, relativeTime, Skeleton } from "./kit";
+import { Btn, cx, EmptyState, Icon, ink, InlineError, INPUT_CLASS, Pill, relativeTime, Skeleton, type Tone } from "./kit";
 
-function entryIcon(entry: DriveEntry): string {
-  if (entry.kind === "dir") return "Folder";
-  if (/\.(md|txt|log)$/i.test(entry.path)) return "FileText";
-  if (/\.(ts|tsx|js|jsx|mjs|py|sh|json|yaml|yml|sql|css|html)$/i.test(entry.path)) return "Code";
-  return "File";
+/** File-type glyph and color: folders amber, docs blue, code teal, config violet, the rest muted. */
+function EntryIcon({ entry, className = "size-4" }: { entry: DriveEntry; className?: string }) {
+  const [name, tone]: [string, Tone] = entry.kind === "dir" ? ["Folder", "attention"]
+    : /\.(md|txt|log)$/i.test(entry.path) ? ["FileText", "info"]
+    : /\.(ts|tsx|js|jsx|mjs|py|sh|sql|css|html)$/i.test(entry.path) ? ["Code", "teal"]
+    : /\.(json|ya?ml|toml)$/i.test(entry.path) ? ["Settings", "violet"] : ["File", "neutral"];
+  return <Icon name={name} className={cx(className, ink(tone))} />;
 }
 
 function DriveEditor({ id, entry, onBack, onRename, onDelete, busy }: {
@@ -34,18 +36,18 @@ function DriveEditor({ id, entry, onBack, onRename, onDelete, busy }: {
 
   const downloadHref = "/api/v1/plugins/initiatives/http/drive/raw?" + new URLSearchParams({ projectId: id, path: entry.path, download: "1" });
   return (
-    <article className="grid gap-3 rounded-xl border border-border bg-card p-3.5">
+    <article className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 rounded-xl border border-border bg-card p-3.5">
       <header className="flex flex-wrap items-center gap-2 border-b border-border/70 pb-2.5">
         <Btn variant="ghost" size="xs" className="ini-drive-narrow-only" onClick={onBack}>
           <Icon name="ChevronLeft" className="size-3.5" /><span>Files</span>
         </Btn>
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <Icon name={entryIcon(entry)} className="size-4 text-muted-foreground" />
-          <div className="min-w-0">
+        <div className="flex min-w-0 flex-1 basis-56 items-center gap-2">
+          <EntryIcon entry={entry} />
+          <div className="min-w-0 flex-1">
             <p className="truncate font-mono text-xs font-semibold text-foreground">{entry.path}</p>
             <p className="text-[11px] text-muted-foreground">{entry.kind === "dir" ? "Folder" : `${humanSize(entry.size)} · ${relativeTime(entry.mtimeMs)}`}</p>
           </div>
-          {edit && <Pill tone="warning">Unsaved</Pill>}
+          {edit && <Pill tone="attention" dot>Unsaved</Pill>}
         </div>
         <div className="flex items-center gap-1">
           {entry.kind === "file" && (
@@ -77,7 +79,7 @@ function DriveEditor({ id, entry, onBack, onRename, onDelete, busy }: {
       )}
 
       {conflict && (
-        <div role="alert" className="ini-tone-warning grid gap-2 rounded-lg border p-3 text-xs">
+        <div role="alert" className="ini-tint ini-attention grid gap-2 rounded-lg border p-3 text-xs">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 font-semibold"><Icon name="AlertTriangle" className="size-3.5" /><span>File changed on disk while you were editing.</span></span>
             <Btn variant="secondary" size="xs" onClick={() => { setConflict(false); setEdit(null); void file.refetch(); }}>Load current version</Btn>
@@ -99,11 +101,11 @@ function DriveEditor({ id, entry, onBack, onRename, onDelete, busy }: {
           <textarea aria-label="File contents" rows={14} value={edit?.text ?? file.data.text}
             onChange={(e) => setEdit({ base: edit?.base ?? file.data!.version, text: e.target.value })}
             className={cx(INPUT_CLASS, "min-h-[18rem] resize-y font-mono text-xs leading-relaxed")} />
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] text-muted-foreground">{edit ? "Modified locally — save to update the shared Drive." : "Up to date with Drive."}</span>
             <div className="flex items-center gap-2">
               {edit && <Btn variant="ghost" size="sm" onClick={() => setEdit(null)}>Discard</Btn>}
-              <Btn variant="primary" size="sm" disabled={!edit || conflict || save.isPending} onClick={() => save.mutate()}>
+              <Btn variant="tint" size="sm" disabled={!edit || conflict || save.isPending} onClick={() => save.mutate()}>
                 <Icon name="Check" className="size-3.5" /><span>{save.isPending ? "Saving…" : "Save"}</span>
               </Btn>
             </div>
@@ -215,7 +217,7 @@ export function DriveTab({ id }: { id: string }) {
                 <button key={e.path} type="button" onClick={() => setSelected(e.path)}
                   className={cx("flex w-full cursor-pointer items-start gap-2.5 px-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     selected === e.path ? "bg-accent text-foreground" : "hover:bg-accent/50")}>
-                  <Icon name={entryIcon(e)} className="mt-0.5 size-4 text-muted-foreground" />
+                  <EntryIcon entry={e} className="mt-0.5 size-4" />
                   <span className="grid min-w-0 flex-1 gap-0.5">
                     <span className="truncate font-mono text-xs font-medium text-foreground">{e.path}{e.kind === "dir" ? "/" : ""}</span>
                     {e.title && <span className="truncate text-[11px] text-muted-foreground">{e.title}</span>}

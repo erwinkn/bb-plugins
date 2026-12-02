@@ -56,7 +56,7 @@ export function Dialog({ kind, data, thread, onClose, onCreated }: {
       <form className="flex max-h-[85vh] flex-col" onSubmit={(e) => { e.preventDefault(); confirm(); }}>
         <header className="flex items-center justify-between gap-3 border-b border-border px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <span className={cx("flex size-7 items-center justify-center rounded-lg border", meta.danger ? "ini-tone-danger" : "border-border bg-muted/50 text-foreground")}>
+            <span className={cx("flex size-7 items-center justify-center rounded-lg border", meta.danger ? "ini-tint ini-danger" : "border-border bg-muted/50 text-foreground")}>
               <Icon name={meta.icon} fallback="Circle" className="size-4" />
             </span>
             <h2 className="text-sm font-semibold text-foreground">{meta.title}</h2>
@@ -117,7 +117,7 @@ export function Dialog({ kind, data, thread, onClose, onCreated }: {
           )}
 
           {kind === "stop" && (
-            <div className="ini-tone-danger flex items-start gap-2.5 rounded-lg border p-3 text-xs leading-relaxed">
+            <div className="ini-tint ini-danger flex items-start gap-2.5 rounded-lg border p-3 text-xs leading-relaxed">
               <Icon name="AlertTriangle" className="mt-0.5 size-4" />
               <p>Stop work for <strong>{data?.workers.current.length}</strong> current worker{data?.workers.current.length === 1 ? "" : "s"} in <strong>{data?.project.name}</strong>? Active turns will be interrupted immediately.</p>
             </div>

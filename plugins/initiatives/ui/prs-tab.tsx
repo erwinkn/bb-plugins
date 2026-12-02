@@ -3,17 +3,17 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { UrlLink } from "@get-bb/plugin-sdk/app";
 import { queries, queryKeys, useApi, useCommand } from "./queries";
 import type { GithubPrs } from "../server/prs";
-import { Btn, cx, EmptyState, Icon, InlineError, INPUT_CLASS, MonoTag, Pill, Segmented, Skeleton, type Tone } from "./kit";
+import { Btn, cx, EmptyState, Icon, ink, InlineError, INPUT_CLASS, MonoTag, Pill, Ref, Segmented, Skeleton, type Tone } from "./kit";
 
 type Row = ReturnType<GithubPrs["list"]>["rows"][number];
 interface Note { n: number; kind: string; text: string; answer: string | null; answered_at: number | null; }
 
 const STAGE_LABELS: Record<string, { label: string; order: number; tone: Tone }> = {
   "ready-for-erwin": { label: "Ready for you", order: 0, tone: "attention" },
-  "ready-for-review": { label: "Ready for review", order: 1, tone: "info" },
-  "in-review": { label: "In review", order: 2, tone: "info" },
-  working: { label: "Working", order: 3, tone: "neutral" },
-  experiment: { label: "Experiment", order: 4, tone: "neutral" },
+  "ready-for-review": { label: "Ready for review", order: 1, tone: "cyan" },
+  "in-review": { label: "In review", order: 2, tone: "violet" },
+  working: { label: "Working", order: 3, tone: "info" },
+  experiment: { label: "Experiment", order: 4, tone: "indigo" },
 };
 
 export function stacks(rows: Row[]) {
@@ -40,10 +40,9 @@ export function stacks(rows: Row[]) {
 
 function CiBadge({ ci }: { ci: string | null }) {
   if (!ci) return null;
-  const s = ci.toUpperCase();
-  if (s === "SUCCESS") return <span title="CI passing" className="inline-flex shrink-0 items-center text-[var(--success)]"><Icon name="CircleCheck" className="size-3.5" label="CI passing" /></span>;
-  if (s === "FAILURE" || s === "ERROR") return <span title={`CI ${ci.toLowerCase()}`} className="inline-flex shrink-0 items-center text-[var(--destructive-text,var(--destructive))]"><Icon name="CircleX" className="size-3.5" label={`CI ${ci.toLowerCase()}`} /></span>;
-  return <span title={`CI ${ci.toLowerCase()}`} className="inline-flex shrink-0 items-center text-[var(--warning-text,var(--warning))]"><Icon name="Clock" className="size-3.5" label={`CI ${ci.toLowerCase()}`} /></span>;
+  const s = ci.toUpperCase(), label = s === "SUCCESS" ? "CI passing" : `CI ${ci.toLowerCase()}`;
+  const [icon, tone]: [string, Tone] = s === "SUCCESS" ? ["CircleCheck", "success"] : s === "FAILURE" || s === "ERROR" ? ["CircleX", "danger"] : ["Clock", "attention"];
+  return <span title={label} className={cx("inline-flex shrink-0 items-center", ink(tone))}><Icon name={icon} className="size-3.5" label={label} /></span>;
 }
 
 function reviewPill(review: string | null): { label: string; tone: Tone } | null {
@@ -73,7 +72,7 @@ function PrDetail({ id, pr }: { id: string; pr: Row }) {
             {tree.data?.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </label>
-        <Btn variant={pr.watching ? "secondary" : "ghost"} size="xs" disabled={write.isPending}
+        <Btn variant={pr.watching ? "secondary" : "ghost"} size="xs" disabled={write.isPending} className={cx(pr.watching && "ini-tint ini-attention")}
           onClick={() => write.mutate({ tool: pr.watching ? "pr_unwatch" : "pr_watch", pr: pr.url })}>
           <Icon name={pr.watching ? "BellDot" : "Eye"} className="size-3.5" />
           <span>{pr.watching ? "Watching" : "Watch"}</span>
@@ -89,7 +88,7 @@ function PrDetail({ id, pr }: { id: string; pr: Row }) {
           {notes.map((n) => {
             const isOpenQ = n.kind === "question" && !n.answered_at, draft = answers[n.n] ?? "";
             return (
-              <div key={n.n} className={cx("grid gap-2 rounded-lg border p-2.5 text-xs", isOpenQ ? "border-[var(--warning)]/40 bg-card" : "border-border/70 bg-background/70")}>
+              <div key={n.n} className={cx("grid gap-2 rounded-lg border p-2.5 text-xs", isOpenQ ? "ini-bar ini-attention border-border bg-card pl-3" : "border-border/70 bg-background/70")}>
                 <div className="flex items-start gap-2">
                   <Pill tone={isOpenQ ? "attention" : "neutral"}>{n.kind}</Pill>
                   <p className="min-w-0 flex-1 leading-relaxed text-foreground">{n.text}</p>
@@ -175,8 +174,10 @@ export function PrsTab({ id }: { id: string }) {
             const meta = group === "stage" ? STAGE_LABELS[g] : undefined;
             return (
               <section key={g} className="overflow-hidden rounded-xl border border-border bg-card">
-                <div className="flex items-center justify-between border-b border-border/70 bg-muted/25 px-3.5 py-2">
-                  <span className="text-xs font-semibold text-foreground">{meta?.label ?? g}</span>
+                <div className={cx("flex items-center justify-between border-b border-border/70 bg-muted/25 px-3.5 py-2", meta && `ini-bar ini-${meta.tone}`)}>
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold text-foreground">
+                    {meta && <span aria-hidden="true" className={cx("size-2 rounded-full bg-current", ink(meta.tone))} />}{meta?.label ?? g}
+                  </span>
                   <Pill tone={meta?.tone ?? "neutral"}>{rows.length}</Pill>
                 </div>
                 <div className="divide-y divide-border/70">
@@ -194,21 +195,21 @@ export function PrsTab({ id }: { id: string }) {
                             className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1.5 overflow-hidden text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
                             <div className="flex w-full min-w-0 items-center gap-1.5">
                               <CiBadge ci={r.ci} />
-                              <MonoTag>#{r.number}</MonoTag>
+                              <Ref id={"#" + r.number} />
                               <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">{r.title}</span>
                             </div>
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="rounded bg-muted/50 px-1.5 font-mono text-[11px] text-muted-foreground">{repoShort}</span>
+                              <MonoTag className="font-normal">{repoShort}</MonoTag>
                               {rev && <Pill tone={rev.tone}>{rev.label}</Pill>}
                               {r.conflict && <Pill tone="danger">Conflicts</Pill>}
-                              {r.worker && <MonoTag>{r.worker}</MonoTag>}
+                              {r.worker && <Ref id={r.worker} />}
                               {r.owner && projectNames.get(r.owner) && <Pill tone="neutral">{projectNames.get(r.owner)}</Pill>}
                             </div>
                           </button>
                           <Btn variant="ghost" size="icon" title={r.watching ? "Stop watching PR" : "Watch PR"}
                             aria-label={r.watching ? `Unwatch #${r.number}` : `Watch #${r.number}`}
                             onClick={() => write.mutate({ tool: r.watching ? "pr_unwatch" : "pr_watch", pr: r.url })}
-                            className={cx(r.watching && "text-[var(--warning-text,var(--attention))]")}>
+                            className={cx(r.watching && ink("attention"))}>
                             <Icon name={r.watching ? "BellDot" : "Eye"} className="size-3.5" />
                           </Btn>
                         </div>

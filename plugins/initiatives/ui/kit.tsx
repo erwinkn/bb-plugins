@@ -38,41 +38,65 @@ export function InitiativeBadge({ name, appearance, size = "md" }: {
   );
 }
 
-export type Tone = "neutral" | "success" | "warning" | "attention" | "danger" | "info";
-const TONE_CLASS: Record<Tone, string> = {
-  neutral: "bg-muted/70 text-muted-foreground border-border",
-  success: "ini-tone-success",
-  warning: "ini-tone-warning",
-  attention: "ini-tone-attention",
-  danger: "ini-tone-danger",
-  info: "ini-tone-info",
-};
+/** Semantic tones (success…info) and entity hues (violet = threads/workers, cyan = updates, indigo = planned,
+ * coral/teal/info = Claude/Codex/Gemini). Each maps to a hue class in panel.css. */
+export type Tone = "neutral" | "success" | "warning" | "attention" | "danger" | "info" | "violet" | "cyan" | "indigo" | "coral" | "teal";
+const NEUTRAL = "bg-muted/70 text-muted-foreground border-border";
+export const tint = (tone: Tone) => (tone === "neutral" ? NEUTRAL : `ini-tint ini-${tone}`);
+export const ink = (tone: Tone) => (tone === "neutral" ? "text-muted-foreground" : `ini-ink ini-${tone}`);
 
 export function Pill({ tone = "neutral", dot, pulse, className, children }: {
   tone?: Tone; dot?: boolean; pulse?: boolean; className?: string; children: ReactNode;
 }) {
   return (
-    <span className={cx("inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-4 whitespace-nowrap", TONE_CLASS[tone], className)}>
+    <span className={cx("inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-4 whitespace-nowrap", tint(tone), className)}>
       {dot && <span aria-hidden="true" className={cx("size-1.5 shrink-0 rounded-full bg-current", pulse && "animate-pulse")} />}
       {children}
     </span>
   );
 }
 
-export function MonoTag({ children, className }: { children: ReactNode; className?: string }) {
+export function MonoTag({ tone, children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
   return (
-    <span className={cx("inline-flex shrink-0 items-center rounded bg-muted/80 px-1.5 py-0.5 font-mono text-[11px] font-medium leading-4 text-muted-foreground", className)}>
+    <span className={cx("inline-flex min-w-0 shrink-0 items-center rounded border px-1.5 py-px font-mono text-[11px] font-medium leading-4",
+      tone ? tint(tone) : "border-border/60 bg-muted/70 text-muted-foreground", className)}>
       {children}
     </span>
   );
 }
+
+/** Entity refs keep one color everywhere: W# workers violet, U# updates cyan, D# decisions amber, #n PRs blue, T# neutral. */
+const REF_TONE: Record<string, Tone> = { W: "violet", U: "cyan", D: "attention", "#": "info" };
+export const Ref = ({ id, className }: { id: string; className?: string }) => <MonoTag tone={REF_TONE[id[0]]} className={className}>{id}</MonoTag>;
+
+export const providerTone = (s = ""): Tone =>
+  /claude|anthropic|opus|sonnet|haiku/i.test(s) ? "coral" : /codex|openai|gpt/i.test(s) ? "teal" : /gemini|antigravity/i.test(s) ? "info" : "neutral";
+
+/** Model chip colored by provider (Claude coral, Codex teal, Gemini blue). */
+export function ModelChip({ provider, children, className }: { provider: string; children: ReactNode; className?: string }) {
+  return (
+    <MonoTag tone={providerTone(provider)} className={cx("max-w-[14rem] gap-1 font-normal", className)}>
+      <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current opacity-80" />
+      <span className="truncate">{children}</span>
+    </MonoTag>
+  );
+}
+
+/** Renders `backtick` spans in agent-written text as code chips. */
+export const InlineText = ({ text }: { text: string }) => (
+  <>{text.split(/`([^`\n]+)`/).map((part, i) => i % 2
+    ? <code key={i} className="rounded border border-border/70 bg-muted/70 px-1 py-px font-mono text-[0.92em] text-foreground">{part}</code>
+    : part)}</>
+);
 
 const BTN_VARIANT = {
   primary: "bg-primary text-primary-foreground border-transparent hover:opacity-90",
   secondary: "bg-card text-foreground border-border hover:bg-accent",
   ghost: "bg-transparent text-muted-foreground border-transparent hover:bg-accent hover:text-foreground",
   danger: "bg-destructive text-destructive-foreground border-transparent hover:opacity-90",
-  dangerGhost: "ini-tone-danger hover:opacity-90",
+  dangerGhost: "ini-tint ini-danger",
+  tint: "ini-tint ini-info",
+  outline: "bg-transparent text-muted-foreground border-border ini-hover-tint ini-success",
 } as const;
 const BTN_SIZE = {
   xs: "h-6 px-2 text-xs gap-1 rounded-md",
@@ -158,7 +182,7 @@ export function InlineError({ error }: { error?: { message?: string } | string |
   const msg = typeof error === "string" ? error : error?.message;
   if (!msg) return null;
   return (
-    <div role="alert" className="ini-tone-danger flex items-start gap-2 rounded-lg border px-3 py-2 text-xs">
+    <div role="alert" className="ini-tint ini-danger flex items-start gap-2 rounded-lg border px-3 py-2 text-xs">
       <Icon name="AlertCircle" fallback="AlertTriangle" className="mt-0.5 size-3.5" />
       <span className="min-w-0 flex-1 break-words">{msg}</span>
     </div>

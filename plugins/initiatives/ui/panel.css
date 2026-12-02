@@ -1,22 +1,27 @@
 /* Initiatives plugin styles: container queries, sidebar-compatible 8-step hue wheel,
-   semantic color-mix surfaces, and native <dialog> chrome. */
+   a semantic oklch palette, and native <dialog> chrome. */
 .initiatives { container-type: inline-size; color: var(--foreground); background: var(--background); }
 
-.initiatives [data-project-hue="0"] { color: oklch(from var(--bbp-file, var(--timeline-accent, var(--primary))) l c 250); }
-.initiatives [data-project-hue="1"] { color: oklch(from var(--bbp-file, var(--timeline-accent, var(--primary))) l c 295); }
-.initiatives [data-project-hue="2"] { color: oklch(from var(--bbp-file, var(--timeline-accent, var(--primary))) l c 340); }
-.initiatives [data-project-hue="3"] { color: oklch(from var(--bbp-file, var(--timeline-accent, var(--primary))) l c 25); }
-.initiatives [data-project-hue="4"] { color: oklch(from var(--bbp-file, var(--timeline-accent, var(--primary))) l c 70); }
-.initiatives [data-project-hue="5"] { color: oklch(from var(--bbp-file, var(--timeline-accent, var(--primary))) l c 115); }
-.initiatives [data-project-hue="6"] { color: oklch(from var(--bbp-file, var(--timeline-accent, var(--primary))) l c 160); }
-.initiatives [data-project-hue="7"] { color: oklch(from var(--bbp-file, var(--timeline-accent, var(--primary))) l c 205); }
-
+/* Project accent: the sidebar's 8-step hue wheel at the host's file-link lightness. */
+.initiatives [data-project-hue] { color: oklch(from var(--bbp-file, var(--timeline-accent, var(--primary))) l c var(--ini-ph)); }
+[data-project-hue="0"] { --ini-ph: 250; } [data-project-hue="1"] { --ini-ph: 295; } [data-project-hue="2"] { --ini-ph: 340; } [data-project-hue="3"] { --ini-ph: 25; }
+[data-project-hue="4"] { --ini-ph: 70; } [data-project-hue="5"] { --ini-ph: 115; } [data-project-hue="6"] { --ini-ph: 160; } [data-project-hue="7"] { --ini-ph: 205; }
 .ini-hue-surface { background-color: color-mix(in oklab, currentColor 13%, transparent); border-color: color-mix(in oklab, currentColor 24%, transparent); }
-.ini-tone-success { color: var(--success-foreground, var(--success)); background-color: color-mix(in oklab, var(--success) 13%, transparent); border-color: color-mix(in oklab, var(--success) 28%, transparent); }
-.ini-tone-warning { color: var(--warning-text, var(--warning)); background-color: color-mix(in oklab, var(--warning) 13%, transparent); border-color: color-mix(in oklab, var(--warning) 32%, transparent); }
-.ini-tone-attention { color: var(--warning-text, var(--attention)); background-color: color-mix(in oklab, var(--attention, var(--warning)) 14%, transparent); border-color: color-mix(in oklab, var(--attention, var(--warning)) 36%, transparent); }
-.ini-tone-danger { color: var(--destructive-text, var(--destructive)); background-color: color-mix(in oklab, var(--destructive) 11%, transparent); border-color: color-mix(in oklab, var(--destructive) 30%, transparent); }
-.ini-tone-info { color: var(--bbp-file, var(--timeline-accent, var(--foreground))); background-color: color-mix(in oklab, var(--bbp-file, var(--timeline-accent, var(--primary))) 12%, transparent); border-color: color-mix(in oklab, var(--bbp-file, var(--timeline-accent, var(--primary))) 28%, transparent); }
+
+/* Semantic palette: one lightness and chroma per theme (AA text on its own tint), one hue per role.
+   Hues follow plugins/theme's role tokens: agents 295, commands 200, files 250, done 155, errors 22, attention 70.
+   A hue class (.ini-violet) only sets --ini-h; .ini-tint (text + surface + border), .ini-ink (text),
+   .ini-bar (left accent) and .ini-hover-tint apply it. */
+.initiatives { --ini-l: 0.49; --ini-c: 0.135; }
+.dark .initiatives, .initiatives.dark { --ini-l: 0.8; --ini-c: 0.12; }
+.ini-success { --ini-h: 155; } .ini-warning { --ini-h: 50; } .ini-attention { --ini-h: 68; } .ini-danger { --ini-h: 18; }
+.ini-info { --ini-h: 242; } .ini-violet { --ini-h: 295; } .ini-cyan { --ini-h: 205; } .ini-indigo { --ini-h: 272; }
+.ini-coral { --ini-h: 38; } .ini-teal { --ini-h: 175; }
+.ini-tint, .ini-ink, .ini-bar, .ini-hover-tint { --ini-fg: oklch(var(--ini-l) var(--ini-c) var(--ini-h, 250)); }
+.ini-ink { color: var(--ini-fg); }
+.ini-tint, .ini-hover-tint:hover { color: var(--ini-fg); background-color: color-mix(in oklab, var(--ini-fg) 13%, transparent); border-color: color-mix(in oklab, var(--ini-fg) 30%, transparent); }
+button.ini-tint:not(:disabled):hover { background-color: color-mix(in oklab, var(--ini-fg) 21%, transparent); }
+.ini-bar { box-shadow: inset 3px 0 0 var(--ini-fg); }
 .ini-danger-card { border-color: color-mix(in oklab, var(--destructive) 32%, var(--border)); }
 
 dialog.ini-dialog {

@@ -4,7 +4,7 @@ import { experimental_useSidebarThreads as useSidebarThreads, Markdown, useBbNav
 import type { FullOverview } from "../shared/contract";
 import type { WorkerGroup } from "../shared/types";
 import { queries, useApi, useCommand } from "./queries";
-import { Btn, cx, EmptyState, Icon, InlineError, INPUT_CLASS, MonoTag, Pill, shortModel, type Tone } from "./kit";
+import { Btn, cx, Icon, ink, InlineError, InlineText, INPUT_CLASS, ModelChip, MonoTag, Pill, Ref, shortModel, type Tone } from "./kit";
 
 interface DecisionBody {
   question?: string;
@@ -32,7 +32,7 @@ function ChildThreads({ id, thread }: { id: string; thread: string }) {
               <Icon name="CornerDownRight" className="size-3 text-muted-foreground" />
               <span className="truncate font-medium text-foreground">{t.title}</span>
             </span>
-            <Pill tone={t.status === "active" ? "info" : "neutral"}>{t.status}</Pill>
+            <Pill tone={t.status === "active" ? "violet" : "neutral"}>{t.status}</Pill>
           </button>
         ))}
       </div>
@@ -50,11 +50,11 @@ function QuestionCard({ id, q }: { id: string; q: FullOverview["questions"][numb
   const recMatchesOption = Boolean(rec && body.options?.some((o) => rec.toLowerCase().includes(o.label.toLowerCase())));
 
   return (
-    <article className="grid gap-3 rounded-xl border border-[var(--warning)]/40 bg-card p-3.5 shadow-xs">
+    <article className="ini-bar ini-attention grid gap-3 rounded-xl border border-border bg-card p-3.5 pl-4 shadow-xs">
       <div className="flex items-start gap-2">
-        <MonoTag className="ini-tone-attention border">D{q.num}</MonoTag>
+        <Ref id={"D" + q.num} className="mt-px" />
         <div className="min-w-0 flex-1">
-          <h4 className="text-sm font-semibold leading-snug text-foreground">{body.question ?? q.title}</h4>
+          <h4 className="text-sm font-semibold leading-snug text-foreground"><InlineText text={body.question ?? q.title} /></h4>
           {body.context && <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{body.context}</p>}
         </div>
       </div>
@@ -66,8 +66,8 @@ function QuestionCard({ id, q }: { id: string; q: FullOverview["questions"][numb
             const recommended = Boolean(rec && rec.toLowerCase().includes(o.label.toLowerCase()));
             return (
               <label key={o.label} className={cx("flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 text-xs transition-colors",
-                selected ? "border-foreground/45 bg-accent/60" : "border-border bg-background/60 hover:border-foreground/25 hover:bg-accent/35")}>
-                <input type="radio" name={"d" + q.num} checked={selected} onChange={() => setChoice(o.label)} className="mt-0.5 shrink-0 accent-[var(--primary)]" />
+                selected ? "ini-tint ini-attention" : "border-border bg-background/60 hover:border-foreground/25 hover:bg-accent/35")}>
+                <input type="radio" name={"d" + q.num} checked={selected} onChange={() => setChoice(o.label)} className="mt-0.5 shrink-0 accent-[var(--ini-fg,var(--primary))]" />
                 <span className="grid min-w-0 flex-1 gap-0.5">
                   <span className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
                     <span>{o.label}</span>
@@ -82,7 +82,7 @@ function QuestionCard({ id, q }: { id: string; q: FullOverview["questions"][numb
       )}
 
       {rec && !recMatchesOption && (
-        <div className="ini-tone-info flex items-start gap-2 rounded-lg border px-2.5 py-2 text-xs">
+        <div className="ini-tint ini-info flex items-start gap-2 rounded-lg border px-2.5 py-2 text-xs">
           <Icon name="Info" className="mt-0.5 size-3.5" />
           <span className="min-w-0 flex-1"><strong className="font-medium">Recommendation:</strong> {rec}</span>
         </div>
@@ -112,17 +112,9 @@ function QuestionCard({ id, q }: { id: string; q: FullOverview["questions"][numb
   );
 }
 
-const WORKER_DOT: Record<WorkerGroup, string> = {
-  needs: "bg-[var(--attention,var(--warning))]",
-  working: "bg-[var(--success)] animate-pulse",
-  waiting: "bg-[var(--bbp-file,var(--timeline-accent,var(--primary)))]",
-  done: "bg-[var(--success)]/70",
-  stopped: "bg-[var(--destructive-text,var(--destructive))]",
-  idle: "bg-muted-foreground/45",
-};
 const WORKER_STATE_LABEL: Record<WorkerGroup, { label: string; tone: Tone }> = {
   needs: { label: "Needs input", tone: "attention" },
-  working: { label: "Working", tone: "success" },
+  working: { label: "Working", tone: "info" },
   waiting: { label: "Waiting", tone: "info" },
   done: { label: "Done", tone: "success" },
   stopped: { label: "Stopped", tone: "danger" },
@@ -138,13 +130,11 @@ function WorkerRow({ w, id, group }: { w: FullOverview["workers"]["current"][num
       <div className="flex items-center gap-2 px-3 py-2.5">
         <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <span aria-hidden="true" className={cx("size-2 shrink-0 rounded-full", WORKER_DOT[group])} />
-          <MonoTag>{w.ref}</MonoTag>
+          <span aria-hidden="true" className={cx("size-2 shrink-0 rounded-full bg-current", ink(badge.tone), group === "working" && "animate-pulse", group === "idle" && "opacity-50")} />
+          <Ref id={w.ref} />
           <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">{w.label}</span>
           {w.profile && (
-            <span className="ini-hide-narrow max-w-[12rem] truncate rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-              {shortModel(w.profile)}
-            </span>
+            <ModelChip provider={w.profile} className="ini-hide-narrow">{shortModel(w.profile)}</ModelChip>
           )}
           {!isActive && <Pill tone={badge.tone}>{badge.label}</Pill>}
           <Icon name="ChevronDown" className={cx("size-3.5 text-muted-foreground transition-transform", open && "rotate-180")} />
@@ -221,30 +211,31 @@ function WorkerRow({ w, id, group }: { w: FullOverview["workers"]["current"][num
   );
 }
 
-const TASK_TONE: Record<string, Tone> = { done: "success", in_progress: "info", running: "info", cancelled: "neutral", planned: "neutral", blocked: "attention" };
+const TASK_TONE: Record<string, Tone> = { done: "success", in_progress: "info", running: "info", cancelled: "neutral", planned: "indigo", blocked: "danger" };
+const ACTIVE = new Set(["in_progress", "running", "blocked"]);
 
 const openOrder = ["in_progress", "blocked", "planned"];
 const views = ["Open", "Blocked", "Done", "All"] as const;
 const closed = (status: string) => status === "done" || status === "cancelled";
 
 function TaskRow({ id, t }: { id: string; t: FullOverview["tasks"][number] }) {
-  const [open, setOpen] = useState(false), write = useCommand(id), isDone = closed(t.status);
+  const [open, setOpen] = useState(false), write = useCommand(id), isDone = closed(t.status), tone = TASK_TONE[t.status] ?? "neutral";
   return (
-    <div>
+    <div className={cx(ACTIVE.has(t.status) && `ini-bar ini-${tone}`)}>
       <div className="flex items-center gap-2 px-3 py-2">
         <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <MonoTag>T{t.num}</MonoTag>
           <span className={cx("min-w-0 flex-1 truncate text-[13px]", isDone ? "text-muted-foreground line-through" : "font-medium text-foreground")}>{t.title}</span>
-          {t.worker && <MonoTag>{t.worker}</MonoTag>}
-          <Pill tone={TASK_TONE[t.status] ?? "neutral"}>{t.status.replace("_", " ")}</Pill>
+          {t.worker && <Ref id={t.worker} className="ini-hide-narrow" />}
+          <Pill tone={tone} dot={tone === "info"}>{t.status.replace("_", " ")}</Pill>
         </button>
-        <Btn variant="ghost" size="xs" disabled={write.isPending}
+        <Btn variant="outline" size="xs" disabled={write.isPending} title={isDone ? "Reopen" : "Mark done"} aria-label={isDone ? "Reopen T" + t.num : "Mark T" + t.num + " done"}
           onClick={() => write.mutate({ tool: "task", action: isDone ? "reopen" : "close", task: "T" + t.num })}>
-          {isDone ? "Reopen" : "Done"}
+          <Icon name={isDone ? "RotateCcw" : "Check"} className="size-3" /><span className="ini-hide-narrow">{isDone ? "Reopen" : "Done"}</span>
         </Btn>
       </div>
-      {t.progress && <p className="break-words px-3 pb-2 text-xs text-muted-foreground">{t.progress}</p>}
+      {t.progress && <p className="break-words px-3 pb-2 pl-[3.25rem] text-xs text-muted-foreground"><InlineText text={t.progress} /></p>}
       <InlineError error={write.error} />
       {open && (
         <form className="grid gap-2 border-t border-border/60 bg-muted/20 px-3 py-2.5" onSubmit={(e) => {
@@ -261,6 +252,14 @@ function TaskRow({ id, t }: { id: string; t: FullOverview["tasks"][number] }) {
         </form>
       )}
     </div>
+  );
+}
+
+function Heading({ icon, tone, children }: { icon: string; tone: Tone; children: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+      <Icon name={icon} className={cx("size-3.5", ink(tone))} />{children}
+    </span>
   );
 }
 
@@ -283,7 +282,7 @@ export function OverviewTab({ data }: { data: FullOverview }) {
     }
     return [
       { key: "needs", label: "Needs attention", tone: "attention" as Tone, items: needs },
-      { key: "working", label: "Working", tone: "success" as Tone, items: working },
+      { key: "working", label: "Working", tone: "info" as Tone, items: working },
       { key: "rest", label: "Waiting / Idle", tone: "neutral" as Tone, items: rest },
     ].filter((b) => b.items.length > 0);
   }, [threads, data]);
@@ -305,7 +304,7 @@ export function OverviewTab({ data }: { data: FullOverview }) {
           <>
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Needs you</h3>
+                <h3><Heading icon="BellDot" tone="attention">Needs you</Heading></h3>
                 <Pill tone="attention" dot>{data.questions.length}</Pill>
               </div>
               {answered.length > 0 && (
@@ -337,7 +336,7 @@ export function OverviewTab({ data }: { data: FullOverview }) {
               const b = parseDecision(q.body);
               return (
                 <div key={q.num} className="grid gap-1 px-3.5 py-2.5 text-xs">
-                  <div className="flex items-center gap-2"><MonoTag>D{q.num}</MonoTag><span className="font-medium text-foreground">{b.question ?? q.title}</span></div>
+                  <div className="flex items-center gap-2"><Ref id={"D" + q.num} /><span className="font-medium text-foreground">{b.question ?? q.title}</span></div>
                   {(b.answer?.choice || b.answer?.note) && (
                     <p className="pl-1 text-muted-foreground">
                       <span className="font-medium text-foreground/85">{b.answer.choice || "Answered"}</span>
@@ -352,20 +351,21 @@ export function OverviewTab({ data }: { data: FullOverview }) {
       </section>
 
       <section aria-label="Workers" className="grid gap-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Workers</h3>
-            <Pill tone="neutral">{data.workers.current.length}</Pill>
+        {buckets.length === 0 ? (
+          <div className="flex items-baseline gap-2.5 rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
+            <span className="shrink-0"><Heading icon="Bot" tone="violet">Workers</Heading></span>
+            <span className="min-w-0">None active. Delegated workers show up here with live status.</span>
           </div>
-          {data.workers.current.length > 0 && (
+        ) : (<>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h3><Heading icon="Bot" tone="violet">Workers</Heading></h3>
+              <Pill tone="violet">{data.workers.current.length}</Pill>
+            </div>
             <Btn variant="ghost" size="xs" disabled={write.isPending} onClick={() => write.mutate({ action: "retire-idle" })}>
               <Icon name="Clean" fallback="Archive" className="size-3.5" /><span>Retire idle</span>
             </Btn>
-          )}
-        </div>
-        {buckets.length === 0 ? (
-          <EmptyState icon="Bot" title="No active workers" description="Workers delegated by the coordinator will appear here with live status and handoff reports." />
-        ) : (
+          </div>
           <div className="grid gap-3">
             {buckets.map((bucket) => (
               <div key={bucket.key} className="overflow-hidden rounded-xl border border-border bg-card">
@@ -379,15 +379,15 @@ export function OverviewTab({ data }: { data: FullOverview }) {
               </div>
             ))}
           </div>
-        )}
+        </>)}
       </section>
 
       {data.updates.length > 0 && (
         <section aria-label="Recent updates" className="grid gap-2">
           <button type="button" aria-expanded={updatesOpen} onClick={() => setUpdatesOpen((v) => !v)} className="flex cursor-pointer items-center justify-between gap-2 text-left">
             <span className="flex items-center gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Recent updates</span>
-              <Pill tone="neutral">{data.updates.length}</Pill>
+              <Heading icon="Clock" tone="cyan">Recent updates</Heading>
+              <Pill tone="cyan">{data.updates.length}</Pill>
             </span>
             <Icon name="ChevronDown" className={cx("size-3.5 text-muted-foreground transition-transform", updatesOpen && "rotate-180")} />
           </button>
@@ -399,12 +399,12 @@ export function OverviewTab({ data }: { data: FullOverview }) {
                   <div key={u.num} className="px-3.5 py-2.5">
                     <button type="button" disabled={!hasBody} onClick={() => setExpandedUpdate(expanded ? null : u.num)}
                       className={cx("flex w-full items-start gap-2 text-left text-xs", hasBody ? "cursor-pointer" : "cursor-default")}>
-                      <MonoTag>U{u.num}</MonoTag>
-                      {u.thread_id?.startsWith("housekeeper:") && <Pill tone="neutral">Auto</Pill>}
-                      <span className="min-w-0 flex-1 leading-relaxed text-foreground">{u.summary}</span>
+                      <Ref id={"U" + u.num} className="mt-px" />
+                      {u.thread_id?.startsWith("housekeeper:") && <Pill tone="violet">Auto</Pill>}
+                      <span className="min-w-0 flex-1 leading-relaxed text-foreground"><InlineText text={u.summary} /></span>
                       {hasBody && <Icon name="ChevronDown" className={cx("mt-0.5 size-3.5 text-muted-foreground transition-transform", expanded && "rotate-180")} />}
                     </button>
-                    {expanded && hasBody && <p className="mt-2 whitespace-pre-wrap pl-8 text-xs leading-relaxed text-muted-foreground">{u.body}</p>}
+                    {expanded && hasBody && <p className="mt-2 whitespace-pre-wrap pl-10 text-xs leading-relaxed text-muted-foreground"><InlineText text={u.body!} /></p>}
                   </div>
                 );
               })}
@@ -423,8 +423,7 @@ export function OverviewTab({ data }: { data: FullOverview }) {
         <div className="flex items-center justify-between gap-2">
           <button type="button" aria-expanded={tasksOpen} onClick={() => setTasksOpen((v) => !v)} className="flex cursor-pointer items-center gap-2 text-left">
             <Icon name="ChevronDown" className={cx("size-3.5 text-muted-foreground transition-transform", !tasksOpen && "-rotate-90")} />
-            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Tasks</span>
-
+            <Heading icon="ListTodo" tone="info">Tasks</Heading>
           </button>
           <Btn variant="ghost" size="xs" onClick={() => { setTasksOpen(true); setAddingTask((v) => !v); }}>
             <Icon name="Plus" className="size-3.5" /><span>New task</span>

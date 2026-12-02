@@ -15,16 +15,17 @@ import { DriveTab } from "./drive-tab";
 import { SettingsTab, GlobalSettings } from "./settings-tab";
 import { Dialog, type DialogKind } from "./dialogs";
 import {
-  Btn, cx, EmptyState, Icon, InitiativeBadge, InlineError, INPUT_CLASS, MonoTag, Pill, Segmented, Skeleton,
+  Btn, cx, EmptyState, hueStep, Icon, ink, InitiativeBadge, InlineError, INPUT_CLASS, MonoTag, Pill, providerTone, Segmented, Skeleton, tint,
+  type Tone,
 } from "./kit";
 import "./panel.css";
 
 const TABS = [
-  { id: "Overview", icon: "GridView" },
-  { id: "PRs", icon: "GitPullRequest" },
-  { id: "Drive", icon: "FolderOpen" },
-  { id: "Settings", icon: "Settings" },
-] as const;
+  { id: "Overview", icon: "GridView", tone: "attention" },
+  { id: "PRs", icon: "GitPullRequest", tone: "info" },
+  { id: "Drive", icon: "FolderOpen", tone: "neutral" },
+  { id: "Settings", icon: "Settings", tone: "neutral" },
+] as const satisfies ReadonlyArray<{ id: string; icon: string; tone: Tone }>;
 type TabId = (typeof TABS)[number]["id"];
 const tabRef = { id: "initiative-overview", context: { kind: "thread" }, availability: "action" } as const;
 
@@ -81,9 +82,12 @@ export function Panel({ id }: { id: string }) {
   const coordLive = coordThread?.indicator === "runtime";
   const cachedDefaults = cache.getQueryData<Awaited<ReturnType<typeof api.call<"defaults">>>>(queries.defaults(api).queryKey);
   const globalProfiles = parseProfiles(JSON.parse(cachedDefaults?.executionProfiles ?? "{}"));
-  const coordModel = data.project.profiles.coordinator?.model ?? globalProfiles.coordinator?.model ?? DEFAULT_PROFILES.coordinator.model;
+  const coordProfile = data.project.profiles.coordinator ?? globalProfiles.coordinator ?? DEFAULT_PROFILES.coordinator, coordModel = coordProfile.model;
+  const hue = hueStep(data.project.name, data.project.appearance?.color);
   const openDialog = (d: DialogKind) => { setMenu(false); setDialog(d); };
-  const tabCounts: Partial<Record<TabId, number>> = { PRs: cachedPrs?.rows.length || undefined, Drive: cachedDrive?.entries.length || undefined };
+  const tabCounts: Partial<Record<TabId, number>> = {
+    Overview: data.questions.length || undefined, PRs: cachedPrs?.rows.length || undefined, Drive: cachedDrive?.entries.length || undefined,
+  };
 
   return (
     <main className="initiatives flex h-full min-h-0 flex-col overflow-hidden">
@@ -101,7 +105,7 @@ export function Panel({ id }: { id: string }) {
               </Pill>
               {data.questions.length > 0 && (
                 <button type="button" onClick={() => setTab("Overview")}
-                  className="ini-tone-attention inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-[11px] font-medium transition-opacity hover:opacity-90">
+                  className="ini-tint ini-attention inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-[11px] font-medium transition-opacity hover:opacity-90">
                   <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
                   <span>Needs you · {data.questions.length}</span>
                 </button>
@@ -111,8 +115,8 @@ export function Panel({ id }: { id: string }) {
                 disabled={!data.project.coordinatorThreadId}
                 onClick={() => nav.toThread(data.project.coordinatorThreadId!)}
                 className="inline-flex h-6 max-w-[13rem] cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-2 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50">
-                <span aria-hidden="true" className={cx("size-1.5 shrink-0 rounded-full", data.project.paused ? "bg-muted-foreground/40" : coordLive ? "animate-pulse bg-[var(--success)]" : "bg-[var(--success)]/70")} />
-                <span className="truncate">{coordModel}</span>
+                <span aria-hidden="true" className={cx("size-1.5 shrink-0 rounded-full bg-current", ink(data.project.paused ? "attention" : "success"), coordLive && "animate-pulse", !coordLive && !data.project.paused && "opacity-70")} />
+                <span className={cx("truncate font-mono", ink(providerTone(coordProfile.providerId + coordModel)))}>{coordModel}</span>
                 <span className="font-mono font-medium text-foreground">G{data.project.generation}</span>
               </button>
             </div>
@@ -159,14 +163,15 @@ export function Panel({ id }: { id: string }) {
                   onFocus={() => prefetch(t.id)}
                   onClick={() => setTab(t.id)}
                   className={cx(
-                    "relative inline-flex shrink-0 cursor-pointer items-center gap-1.5 border-b-2 px-2.5 py-2 text-[13px] font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    active ? "border-foreground text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+                    "relative inline-flex shrink-0 cursor-pointer items-center gap-1.5 px-2.5 py-2 text-[13px] font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
                   )}>
-                  <Icon name={t.icon} className="size-3.5" />
+                  <span data-project-hue={active ? hue : undefined} className="inline-flex"><Icon name={t.icon} className="size-3.5" /></span>
                   <span>{t.id}</span>
                   {count !== undefined && (
-                    <span className="rounded-full bg-muted px-1.5 text-[10px] font-medium tabular-nums text-muted-foreground">{count}</span>
+                    <span className={cx("rounded-full border px-1.5 text-[10px] font-medium tabular-nums", tint(t.tone))}>{count}</span>
                   )}
+                  {active && <span aria-hidden="true" data-project-hue={hue} className="absolute inset-x-1.5 bottom-0 h-0.5 rounded-full bg-current" />}
                 </button>
               );
             })}
@@ -297,7 +302,7 @@ function ProjectList() {
         <InlineError error={tree.error} />
 
         {attentionList.length > 0 && (
-          <section aria-label="Initiatives needing attention" className="ini-tone-attention flex flex-wrap items-center gap-2 rounded-xl border px-3.5 py-2.5">
+          <section aria-label="Initiatives needing attention" className="ini-tint ini-attention flex flex-wrap items-center gap-2 rounded-xl border px-3.5 py-2.5">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
               <Icon name="BellDot" fallback="AlertCircle" className="size-3.5" /><span>Needs your input:</span>
             </span>
@@ -349,7 +354,8 @@ function ProjectList() {
             {visible.map((p) => {
               const needs = p.needsYou ?? p.opinions;
               return (
-                <article key={p.id} className={cx("group flex flex-col rounded-xl border bg-card p-4 transition-colors hover:border-foreground/20", needs > 0 ? "border-[var(--warning)]/40" : "border-border")}>
+                <article key={p.id} className={cx("group relative flex flex-col overflow-hidden rounded-xl border bg-card p-4 transition-colors hover:border-foreground/20", needs > 0 ? "border-[var(--warning)]/40" : "border-border")}>
+                  <span aria-hidden="true" data-project-hue={hueStep(p.name, p.appearance?.color)} className="absolute inset-x-0 top-0 h-0.5 bg-current opacity-80" />
                   <div className="flex items-start gap-2.5">
                     <InitiativeBadge name={p.name} appearance={p.appearance} size="md" />
                     <div className="min-w-0 flex-1">
@@ -366,7 +372,7 @@ function ProjectList() {
                     <div className="flex flex-wrap items-center gap-1.5 border-t border-border/70 pt-3 text-xs">
                       {needs > 0 && <Pill tone="attention" dot>{needs} need{needs === 1 ? "s" : ""} you</Pill>}
                       <Pill tone={p.inFlight > 0 ? "info" : "neutral"} dot={p.inFlight > 0} pulse={p.inFlight > 0}>{p.inFlight} working</Pill>
-                      <Pill tone="neutral">{p.remaining} remaining</Pill>
+                      <Pill tone={p.remaining > 0 ? "indigo" : "neutral"}>{p.remaining} remaining</Pill>
                     </div>
                     <div className="mt-3 flex items-center gap-2">
                       <Btn variant="secondary" size="sm" className="flex-1" disabled={!p.coordinatorThreadId}

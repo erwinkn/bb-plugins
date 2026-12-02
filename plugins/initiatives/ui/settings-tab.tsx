@@ -5,7 +5,7 @@ import { DEFAULT_PROFILES, parseProfiles, PROFILE_KEYS, PROFILE_ROLE_LABELS, typ
 import { PROJECT_COLORS, PROJECT_ICONS, type FullOverview } from "../shared/contract";
 import { queries, queryKeys, useApi, useCommand } from "./queries";
 import type { DialogKind } from "./dialogs";
-import { Btn, cx, Field, hueStep, Icon, InitiativeBadge, InlineError, INPUT_CLASS, Pill, Skeleton } from "./kit";
+import { Btn, cx, Field, hueStep, Icon, InitiativeBadge, InlineError, INPUT_CLASS, ModelChip, Pill, Skeleton } from "./kit";
 
 function SettingsCard({ title, description, danger, children }: {
   title: string; description?: string; danger?: boolean; children: ReactNode;
@@ -13,7 +13,9 @@ function SettingsCard({ title, description, danger, children }: {
   return (
     <section className={cx("grid gap-4 rounded-xl border bg-card p-4 sm:p-5", danger ? "ini-danger-card" : "border-border")}>
       <div className="grid gap-0.5">
-        <h3 className={cx("text-sm font-semibold", danger ? "text-[var(--destructive-text,var(--destructive))]" : "text-foreground")}>{title}</h3>
+        <h3 className={cx("inline-flex items-center gap-1.5 text-sm font-semibold", danger ? "ini-ink ini-danger" : "text-foreground")}>
+          {danger && <Icon name="AlertTriangle" className="size-4" />}{title}
+        </h3>
         {description && <p className="text-xs leading-relaxed text-muted-foreground">{description}</p>}
       </div>
       {children}
@@ -37,11 +39,11 @@ function ProfilesCard({ title, description, values, defaults, defaultLabel = "In
                 className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-accent/50 outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <span className="min-w-[8rem] text-[13px] font-medium text-foreground">{PROFILE_ROLE_LABELS[k]}</span>
                 <span className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-md bg-muted/65 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                  <ModelChip provider={profile.providerId + " " + profile.model}>
                     {profile.model} · {profile.reasoningLevel}{profile.serviceTier ? ` · ${profile.serviceTier}` : ""}
-                  </span>
-                  <Pill tone={isCustom ? "info" : "neutral"}>{isCustom ? "Custom" : defaultLabel}</Pill>
-                  <Icon name="ChevronDown" className={cx("size-3.5 text-muted-foreground transition-transform", isOpen && "rotate-180")} />
+                  </ModelChip>
+                  <Pill tone={isCustom ? "info" : "neutral"} dot={isCustom}>{isCustom ? "Custom" : defaultLabel}</Pill>
+                  <Icon name="ChevronDown" className={cx("ini-hide-narrow size-3.5 text-muted-foreground transition-transform", isOpen && "rotate-180")} />
                 </span>
               </button>
               {isOpen && (
@@ -148,10 +150,11 @@ export function SettingsTab({ data, dialog }: { data: FullOverview; dialog: (k: 
       </SettingsCard>
 
       <SettingsCard title="Task tracking">
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={p.housekeeper !== false} disabled={write.isPending}
+        <label className="flex flex-wrap items-center gap-2 text-[13px] text-foreground">
+          <input type="checkbox" checked={p.housekeeper !== false} disabled={write.isPending} className="accent-[var(--primary)]"
             onChange={(e) => write.mutate({ action: "edit", housekeeper: e.target.checked })} />
-          Auto-track tasks &amp; updates (GPT-6 Luna)
+          <span>Auto-track tasks &amp; updates</span>
+          <Pill tone={p.housekeeper !== false ? "violet" : "neutral"} dot={p.housekeeper !== false}>{p.housekeeper !== false ? "Auto · GPT-6 Luna" : "Off"}</Pill>
         </label>
       </SettingsCard>
 
