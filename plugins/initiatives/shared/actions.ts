@@ -65,7 +65,7 @@ export const task = z.strictObject({
   text: text(20000).optional(),
   note: text(2000).optional(),
   reason: text(2000).optional(),
-  status: z.enum(["auto", "done", "cancelled", "planned"]).optional(),
+  status: z.enum(["auto", "done", "cancelled", "planned", "in_progress", "blocked"]).optional(),
 });
 export const question = z.strictObject({
   question: text(1000).optional(),
@@ -83,6 +83,7 @@ export const manage = z.strictObject({
   name: text(200).optional(),
   objective: text(4000).optional(),
   memberProjectIds: refs.min(1).optional(),
+  housekeeper: z.boolean().optional(),
   profiles: z.partialRecord(z.enum(PROFILE_KEYS), profileSchema).optional(),
   color: text(40).nullable().optional(),
   icon: text(40).nullable().optional(),

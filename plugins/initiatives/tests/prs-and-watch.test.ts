@@ -73,3 +73,23 @@ test("an active watch can only be reassigned by its Initiative lead", async () =
     h.db.close();
   }
 });
+test.each(["worker", "assignment"])("merged watch closes its %s's task", async (link) => {
+  const h = harness();
+  try {
+    const id = await h.create(), url = "https://github.com/o/r/pull/42";
+    h.life.task(id, { action: "create", title: "Ship" });
+    const w = await h.life.spawn(id, { label: "W", purpose: "Build", text: "Ship", tasks: ["T1"] }, "lead");
+    new PullRequests(h.store).record({ projectId: id, worker: null, threadId: "lead" },
+      { prs: [{ url, [link]: link === "assignment" ? w.assignment : w.worker }] });
+    h.db.prepare("insert into pr_watches(url,project_id,node_id,muted,since,gen,updated_at) values(?,?,'node',0,0,1,0)").run(url, id);
+    let state = "OPEN";
+    const schedule = vi.fn(), prs = new GithubPrs(h.reads, h.life.sdk, vi.fn(), async () =>
+      ({ viewer: { login: "me" }, p0: { headRefOid: "abc", state, mergeable: "MERGEABLE" } }), schedule);
+    await prs.poll();
+    state = "MERGED";
+    h.db.exec("update pr_watches set state=json_set(state,'$.readAt',0)");
+    await prs.poll();
+    expect(h.db.prepare("select status,accepted_assignment from tasks").get()).toEqual({ status: "done", accepted_assignment: 1 });
+    expect(schedule).toHaveBeenCalledExactlyOnceWith(id);
+  } finally { h.db.close(); }
+});

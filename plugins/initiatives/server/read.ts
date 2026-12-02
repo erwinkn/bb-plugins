@@ -214,6 +214,7 @@ export class Reads {
         name: p.name,
         objective: p.objective,
         paused: !!p.paused,
+        housekeeper: JSON.parse(p.policy).housekeeper !== false,
         profiles: parsePolicy(p.policy),
         memberProjectIds: JSON.parse(p.member_project_ids),
         coordinatorThreadId: p.coordinator_thread_id,
@@ -241,12 +242,12 @@ export class Reads {
         }
         return (
           this.store
-            .statement("select num,title,summary,status from tasks where project_id=? order by num desc")
+            .statement("select num,title,summary,status,progress from tasks where project_id=? order by num desc")
             .all(id) as FullOverview["tasks"]
         ).map((t) => ({ ...t, worker: owners.get(t.num) ?? null }));
       })(),
       updates: this.store
-        .statement("select num,summary,body from updates where project_id=? order by num desc limit 20")
+        .statement("select num,summary,body,thread_id from updates where project_id=? order by num desc limit 20")
         .all(id) as FullOverview["updates"],
     };
   }

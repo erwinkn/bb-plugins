@@ -14,6 +14,22 @@ export const num = (ref: string | undefined, prefix: string) => {
   return Number(ref.slice(1));
 };
 export const input = (text: string) => [{ type: "text" as const, text, mentions: [] }];
+export function advanceTasks(
+  store: Store, id: string, assignment: number, status: "in_progress" | "blocked" | "done",
+  result: string | null = null, reported = false,
+) {
+  return store.statement(`update tasks set status=@status, updated_at=@now,
+    accepted_assignment=case when @status='done' then @assignment else accepted_assignment end,
+    result=case when @status='done' then @result else result end,
+    progress=coalesce(@result,progress)
+    where project_id=@id and status_set_at is null and
+    ((status in ('planned','blocked','in_progress') and status!=@status)
+      or (@reported and status='done' and accepted_assignment=@assignment))
+    and num in (select value from assignments,json_each(task_nums) where project_id=@id and num=@assignment)
+    and (@status!='done' or not exists (select 1 from assignments a,json_each(a.task_nums) t
+      where a.project_id=@id and a.num!=@assignment and a.state in ('dispatching','running','queued','idle_no_report') and t.value=tasks.num))`)
+    .run({ id, assignment, status, result, reported: Number(reported), now: Date.now() }).changes;
+}
 export class Lifecycle {
   constructor(
     readonly sdk: Sdk,
@@ -21,6 +37,7 @@ export class Lifecycle {
     readonly reads: Reads,
     readonly defaults: ReturnType<typeof settings>,
     readonly warn: (error: unknown) => void = console.warn,
+    readonly schedule?: (id: string) => void,
   ) {}
   readonly outages = new Map<string, number>();
   readonly pendingCoordinators = new Set<string>();
@@ -288,6 +305,7 @@ export class Lifecycle {
       id,
       w,
     );
+    if (delivered) advanceTasks(this.store, id, n, "in_progress");
     return n;
   }
   private async deliver(id: string, n: number, thread: string, text: string, lead: string) {
@@ -303,16 +321,17 @@ export class Lifecycle {
       );
       throw error;
     }
-    this.store.atomic(true, () =>
-      this.q(
+    this.store.atomic(true, () => {
+      const sent = this.q(
         "update assignments set state=?,op_state='done',brief_delivered=1,queued_message_id=? where project_id=? and num=? and state='dispatching'",
       ).run(
         result.delivery === "queued" ? "queued" : "running",
         result.delivery === "queued" ? result.queuedMessage.id : null,
         id,
         n,
-      ),
-    );
+      );
+      if (sent.changes) advanceTasks(this.store, id, n, "in_progress");
+    });
   }
   async reconcileDeliveries() {
     const rows = this.q(
@@ -356,8 +375,8 @@ export class Lifecycle {
         );
         if (!queued && !sent && history.length === 100 && history.at(-1)!.createdAt > row.created_at) continue;
         const state = queued ? "queued" : sent ? "running" : "cancelled";
-        this.store.atomic(true, () =>
-          this.q(
+        this.store.atomic(true, () => {
+          const recovered = this.q(
             `update assignments set state=?,queued_message_id=?,brief_delivered=?,op_state=?,cancel_requested=?,updated_at=?
           where project_id=? and num=? and state=?`,
           ).run(
@@ -370,8 +389,9 @@ export class Lifecycle {
             row.project_id,
             row.num,
             row.state,
-          ),
-        );
+          );
+          if (recovered.changes && state !== "cancelled") advanceTasks(this.store, row.project_id, row.num, "in_progress");
+        });
       } catch (error) {
         this.warn(error);
       }
@@ -460,6 +480,8 @@ export class Lifecycle {
         id,
         n,
       );
+      if (r.outcome === "done") advanceTasks(this.store, id, n, "done", r.summary, true);
+      if (r.outcome === "blocked") advanceTasks(this.store, id, n, "blocked", r.summary);
       this.q(
         "insert or replace into report_notices(project_id,assignment_num,cycle,hash,lead_thread_id,attempts,started_at,sent_at,open) values(?,?,?,?,?,0,?,0,1)",
       ).run(
@@ -471,6 +493,7 @@ export class Lifecycle {
         now,
       );
     });
+    if (r.outcome === "done") this.schedule?.(id);
     await this.flushReports();
     const notice = this.q("select sent_at from report_notices where cycle=?").pluck().get(cycle)
       ? "sent"
@@ -738,7 +761,8 @@ export class Lifecycle {
           c.name ?? null,
           c.objective ?? null,
           c.memberProjectIds ? JSON.stringify(c.memberProjectIds) : null,
-          c.profiles ? JSON.stringify({ ...JSON.parse(p.policy), profiles: c.profiles }) : null,
+          c.profiles || c.housekeeper !== undefined ? JSON.stringify({ ...JSON.parse(p.policy),
+            ...(c.profiles && { profiles: c.profiles }), ...(c.housekeeper !== undefined && { housekeeper: c.housekeeper }) }) : null,
           now,
           id,
         );

@@ -18,6 +18,8 @@ import { Actions, registerTools } from "./tools";
 import { cli, retireIdle } from "./cli";
 import { runtime } from "./runtime";
 
+import { Housekeeper } from "./housekeeper";
+
 export default async function plugin(bb: BbPluginApi) {
   let timer: ReturnType<typeof setTimeout> | undefined,
     ended = false;
@@ -41,9 +43,10 @@ export default async function plugin(bb: BbPluginApi) {
   });
   const reads = new Reads(store),
     preferences = settings(bb),
-    life = new Lifecycle(bb.sdk, store, reads, preferences, (e) => bb.log.warn(String(e)));
+    keeper = new Housekeeper(bb, store),
+    life = new Lifecycle(bb.sdk, store, reads, preferences, (e) => bb.log.warn(String(e)), keeper.schedule);
   await preferences.ready;
-  const github = new GithubPrs(reads, bb.sdk, () => bb.realtime.publish("prs-changed", {}));
+  const github = new GithubPrs(reads, bb.sdk, () => bb.realtime.publish("prs-changed", {}), undefined, keeper.schedule);
   const drives = new Drives(join(dirname(store.db.name), "drives")),
     context = new Context(reads);
   const actions = new Actions(
@@ -255,6 +258,7 @@ export default async function plugin(bb: BbPluginApi) {
   });
   bb.onDispose(() => {
     ended = true;
+    keeper.dispose();
     rt.dispose();
     clearTimeout(timer);
   });

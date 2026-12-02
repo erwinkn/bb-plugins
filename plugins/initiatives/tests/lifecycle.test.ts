@@ -123,3 +123,27 @@ test("reconciliation recovers a brief accepted while the plugin was offline", as
     h.db.close();
   }
 });
+test("assignment transitions preserve pins and wait for the last shared worker", async () => {
+  const h = harness();
+  try {
+    const id = await h.create();
+    for (const title of ["Shared", "Pinned"]) h.life.task(id, { action: "create", title });
+    h.life.task(id, { action: "status", task: "T2", status: "planned" });
+    const brief = { label: "Worker", purpose: "Build", text: "Ship", tasks: ["T1", "T2"] };
+    const statuses = () => h.db.prepare("select status from tasks order by num").pluck().all();
+    const w = await h.life.spawn(id, brief, "lead");
+    expect(statuses()).toEqual(["in_progress", "planned"]);
+    await h.life.report(id, { outcome: "blocked", summary: "Waiting", report: "Details" }, w.threadId);
+    expect(statuses()).toEqual(["blocked", "planned"]);
+    await h.life.message(id, { to: w.worker, work: true, text: "Resume", tasks: brief.tasks }, "lead");
+    expect(statuses()).toEqual(["in_progress", "planned"]);
+    const last = await h.life.spawn(id, brief, "lead");
+    const report = { outcome: "done" as const, summary: "Shipped", report: "Details" };
+    await h.life.report(id, report, w.threadId);
+    expect(statuses()).toEqual(["in_progress", "planned"]);
+    await h.life.report(id, report, last.threadId);
+    expect(statuses()).toEqual(["done", "planned"]);
+    expect(h.db.prepare("select accepted_assignment,result from tasks where num=1").get())
+      .toEqual({ accepted_assignment: 3, result: "Shipped" });
+  } finally { h.db.close(); }
+});

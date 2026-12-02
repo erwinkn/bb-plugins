@@ -223,8 +223,12 @@ function WorkerRow({ w, id, group }: { w: FullOverview["workers"]["current"][num
 
 const TASK_TONE: Record<string, Tone> = { done: "success", in_progress: "info", running: "info", cancelled: "neutral", planned: "neutral", blocked: "attention" };
 
+const openOrder = ["in_progress", "blocked", "planned"];
+const views = ["Open", "Blocked", "Done", "All"] as const;
+const closed = (status: string) => status === "done" || status === "cancelled";
+
 function TaskRow({ id, t }: { id: string; t: FullOverview["tasks"][number] }) {
-  const [open, setOpen] = useState(false), write = useCommand(id), isDone = t.status === "done";
+  const [open, setOpen] = useState(false), write = useCommand(id), isDone = closed(t.status);
   return (
     <div>
       <div className="flex items-center gap-2 px-3 py-2">
@@ -240,6 +244,8 @@ function TaskRow({ id, t }: { id: string; t: FullOverview["tasks"][number] }) {
           {isDone ? "Reopen" : "Done"}
         </Btn>
       </div>
+      {t.progress && <p className="break-words px-3 pb-2 text-xs text-muted-foreground">{t.progress}</p>}
+      <InlineError error={write.error} />
       {open && (
         <form className="grid gap-2 border-t border-border/60 bg-muted/20 px-3 py-2.5" onSubmit={(e) => {
           e.preventDefault();
@@ -252,7 +258,6 @@ function TaskRow({ id, t }: { id: string; t: FullOverview["tasks"][number] }) {
             <Btn variant="ghost" size="xs" onClick={() => setOpen(false)}>Cancel</Btn>
             <Btn type="submit" variant="primary" size="xs" disabled={write.isPending}>Save task</Btn>
           </div>
-          <InlineError error={write.error} />
         </form>
       )}
     </div>
@@ -263,7 +268,7 @@ export function OverviewTab({ data }: { data: FullOverview }) {
   const id = data.project.id, write = useCommand(id), host = useSidebarThreads();
   const [showAnswered, setShowAnswered] = useState(false), [showAllUpdates, setShowAllUpdates] = useState(false);
   const [expandedUpdate, setExpandedUpdate] = useState<number | null>(null), [updatesOpen, setUpdatesOpen] = useState(true);
-  const [tasksOpen, setTasksOpen] = useState(data.tasks.some((t) => t.status !== "done" && t.status !== "cancelled"));
+  const [tasksOpen, setTasksOpen] = useState(true);
   const [addingTask, setAddingTask] = useState(false), [title, setTitle] = useState("");
   const threads = useMemo(() => new Map(host.threads.map((t) => [t.id, t])), [host.threads]);
 
@@ -285,7 +290,13 @@ export function OverviewTab({ data }: { data: FullOverview }) {
 
   const answered = data.answeredQuestions ?? [];
   const visibleUpdates = showAllUpdates ? data.updates : data.updates.slice(0, 3);
-  const openTasks = data.tasks.filter((t) => t.status !== "done" && t.status !== "cancelled").length;
+  const [view, setView] = useState<typeof views[number]>("Open"), [search, setSearch] = useState("");
+  const groups = {
+    Open: data.tasks.filter(t => openOrder.includes(t.status)).sort((a,b) => openOrder.indexOf(a.status) - openOrder.indexOf(b.status) || b.num - a.num),
+    Blocked: data.tasks.filter(t => t.status === "blocked"), Done: data.tasks.filter(t => closed(t.status)), All: data.tasks,
+  };
+  const searchable = groups[view].length > 8;
+  const visible = groups[view].filter(t => !searchable || (`T${t.num} ${t.title} ${t.progress ?? ""}`).toLowerCase().includes(search.trim().toLowerCase()));
 
   return (
     <div className="grid gap-5">
@@ -389,6 +400,7 @@ export function OverviewTab({ data }: { data: FullOverview }) {
                     <button type="button" disabled={!hasBody} onClick={() => setExpandedUpdate(expanded ? null : u.num)}
                       className={cx("flex w-full items-start gap-2 text-left text-xs", hasBody ? "cursor-pointer" : "cursor-default")}>
                       <MonoTag>U{u.num}</MonoTag>
+                      {u.thread_id?.startsWith("housekeeper:") && <Pill tone="neutral">Auto</Pill>}
                       <span className="min-w-0 flex-1 leading-relaxed text-foreground">{u.summary}</span>
                       {hasBody && <Icon name="ChevronDown" className={cx("mt-0.5 size-3.5 text-muted-foreground transition-transform", expanded && "rotate-180")} />}
                     </button>
@@ -412,7 +424,7 @@ export function OverviewTab({ data }: { data: FullOverview }) {
           <button type="button" aria-expanded={tasksOpen} onClick={() => setTasksOpen((v) => !v)} className="flex cursor-pointer items-center gap-2 text-left">
             <Icon name="ChevronDown" className={cx("size-3.5 text-muted-foreground transition-transform", !tasksOpen && "-rotate-90")} />
             <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Tasks</span>
-            <Pill tone="neutral">{openTasks > 0 ? `${openTasks} open / ${data.tasks.length}` : data.tasks.length}</Pill>
+
           </button>
           <Btn variant="ghost" size="xs" onClick={() => { setTasksOpen(true); setAddingTask((v) => !v); }}>
             <Icon name="Plus" className="size-3.5" /><span>New task</span>
@@ -420,6 +432,15 @@ export function OverviewTab({ data }: { data: FullOverview }) {
         </div>
         {tasksOpen && (
           <div className="grid gap-2">
+            <div role="group" aria-label="Task filters" className="flex flex-wrap gap-1">
+              {views.map(v => <button key={v} type="button" aria-pressed={view === v}
+                onClick={() => { setView(v); setSearch(""); }}
+                className="cursor-pointer rounded-full px-2 py-1 text-xs text-muted-foreground hover:bg-accent aria-pressed:bg-muted aria-pressed:text-foreground">
+                {v} ({groups[v].length})
+              </button>)}
+            </div>
+            {searchable && <input type="search" aria-label="Search tasks" placeholder="Search tasks…" className={INPUT_CLASS}
+              value={search} onChange={e => setSearch(e.target.value)} />}
             {addingTask && (
               <form className="flex items-center gap-2 rounded-xl border border-border bg-card p-2.5" onSubmit={(e) => {
                 e.preventDefault();
@@ -431,12 +452,12 @@ export function OverviewTab({ data }: { data: FullOverview }) {
                 <Btn variant="ghost" size="sm" onClick={() => setAddingTask(false)}>Cancel</Btn>
               </form>
             )}
-            {data.tasks.length > 0 ? (
+            {visible.length > 0 ? (
               <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border bg-card">
-                {data.tasks.map((t) => <TaskRow key={t.num} id={id} t={t} />)}
+                {visible.map((t) => <TaskRow key={t.num} id={id} t={t} />)}
               </div>
             ) : !addingTask ? (
-              <p className="rounded-xl border border-dashed border-border px-4 py-4 text-center text-xs text-muted-foreground">No tasks tracked yet.</p>
+              <p className="rounded-xl border border-dashed border-border px-4 py-4 text-center text-xs text-muted-foreground">{data.tasks.length ? "No matching tasks." : "No tasks tracked yet."}</p>
             ) : null}
           </div>
         )}

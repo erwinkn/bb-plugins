@@ -107,6 +107,7 @@ export interface FullOverview extends Summary {
     name: string;
     objective: string;
     paused: boolean;
+    housekeeper?: boolean;
     profiles: Partial<Record<ProfileKey, Profile>>;
     memberProjectIds: string[];
     coordinatorThreadId: string | null;
@@ -125,8 +126,8 @@ export interface FullOverview extends Summary {
   };
   questions: { num: number; title: string; body: string }[];
   answeredQuestions?: { num: number; title: string; body: string }[];
-  tasks: { num: number; title: string; summary: string; status: string; worker?: string | null }[];
-  updates: { num: number; summary: string; body: string }[];
+  tasks: { num: number; title: string; summary: string; status: string; progress?: string | null; worker?: string | null }[];
+  updates: { thread_id?: string | null; num: number; summary: string; body: string }[];
 }
 const driveInput = projectInput.extend({ path });
 const change = z.discriminatedUnion("kind", [

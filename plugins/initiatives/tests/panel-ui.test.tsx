@@ -42,9 +42,9 @@ Object.defineProperties(HTMLDialogElement.prototype, {
     },
   },
 });
-function mount() {
+function mount(data = overview) {
   const rpc = {
-    overview: vi.fn(async () => overview),
+    overview: vi.fn(async () => data),
     command: vi.fn(async () => ({})),
     prs: vi.fn(async () => ({ rows: [], errors: [], loading: false })),
     driveList: vi.fn(async () => ({ entries: [], root: "", truncated: false })),
@@ -127,4 +127,25 @@ test("homepage filters initiatives and shows attention strip", async () => {
   } finally {
     slot.unmount();
   }
+});
+test("tasks open by priority, switch filters, search and close or reopen inline", async () => {
+  const tasks = ["done", "blocked", "in_progress", "cancelled", ...Array(8).fill("planned")].map((status, i) =>
+    ({ num: i+1, status, title: "Task " + (i+1), summary: "", progress: i === 1 ? "Waiting for review" : null }));
+  const { slot, rpc } = mount({ ...overview, tasks });
+  try {
+    await slot.findByText("Open (10)");
+    expect(slot.queryByText("Task 1")).toBeNull();
+    expect(slot.getAllByText(/^Task \d+$/).slice(0,3).map(e => e.textContent)).toEqual(["Task 3", "Task 2", "Task 12"]);
+    fireEvent.change(slot.getByLabelText("Search tasks"), { target: { value: "T12" } });
+    expect(slot.getAllByText(/^Task \d+$/)).toHaveLength(1);
+    fireEvent.click(slot.getByText("Blocked (1)"));
+    expect(slot.getByText("Waiting for review")).toBeTruthy();
+    fireEvent.click(slot.getByText("Done"));
+    await waitFor(() => expect(rpc.command).toHaveBeenCalledWith({ projectId: "p", command: { tool: "task", action: "close", task: "T2" } }));
+    fireEvent.click(slot.getByText("Done (2)"));
+    fireEvent.click(slot.getAllByText("Reopen")[0]);
+    await waitFor(() => expect(rpc.command).toHaveBeenCalledWith({ projectId: "p", command: { tool: "task", action: "reopen", task: "T1" } }));
+    fireEvent.click(slot.getByText("All (12)"));
+    expect(slot.getAllByText(/^Task \d+$/)).toHaveLength(12);
+  } finally { slot.unmount(); }
 });

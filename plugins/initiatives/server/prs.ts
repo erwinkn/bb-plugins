@@ -1,4 +1,5 @@
 import { canonicalPrUrl, workerPrToolSchema, prToolSchema } from "../shared/pr";
+import { advanceTasks } from "./lifecycle";
 import { Store } from "./db";
 
 interface Actor {
@@ -148,6 +149,7 @@ export class GithubPrs {
     readonly sdk: BbPluginApi["sdk"],
     readonly changed: () => void,
     readonly graph: GraphQl = githubGraphQl(token),
+    readonly schedule?: (id: string) => void,
   ) {}
   private q = (sql: string) => this.reads.store.statement(sql);
   dispose() {
@@ -383,6 +385,8 @@ export class GithubPrs {
             30000,
           )) as Record<string, unknown> & { viewer: { login: string } };
           if (this.disposed) return;
+          const merged = new Set<string>();
+          let tasksChanged = false;
           this.reads.store.db.transaction(() => {
             for (const [i, row] of known.entries()) {
               const facts = parseWatch(data["p" + i]);
@@ -407,6 +411,15 @@ export class GithubPrs {
                 ).changes
               )
                 continue;
+              if (facts.state === "MERGED" && !this.q("select 1 from pr_states where url=? and state='MERGED'").get(row.url)) {
+                merged.add(row.project_id);
+                const assignment = this.q(`select a.num from pr_records r join assignments a on a.project_id=r.project_id
+                  where r.project_id=? and r.url=? and (r.assignment='A'||a.num or
+                  (r.assignment is null and r.worker='W'||a.worker_num and a.created_at<=r.updated_at))
+                  order by a.num desc limit 1`).pluck().get(row.project_id, row.url);
+                if (typeof assignment === "number" && advanceTasks(this.reads.store, row.project_id, assignment, "done", "Merged " + row.url))
+                  tasksChanged = true;
+              }
               this.q(
                 "insert into pr_states(url,state,checked_at) values(?,?,?) on conflict(url) do update set state=excluded.state,checked_at=excluded.checked_at",
               ).run(row.url, facts.state, now);
@@ -433,6 +446,11 @@ export class GithubPrs {
                 );
             }
           })();
+          if (tasksChanged) {
+            this.reads.store.treeRev++;
+            this.reads.store.changed(false);
+          }
+          for (const id of merged) this.schedule?.(id);
           this.changed();
         } catch (error) {
           console.warn("PR watch batch", error);

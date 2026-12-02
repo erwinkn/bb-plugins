@@ -147,6 +147,14 @@ export function SettingsTab({ data, dialog }: { data: FullOverview; dialog: (k: 
         </div>
       </SettingsCard>
 
+      <SettingsCard title="Task tracking">
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={p.housekeeper !== false} disabled={write.isPending}
+            onChange={(e) => write.mutate({ action: "edit", housekeeper: e.target.checked })} />
+          Auto-track tasks &amp; updates (GPT-6 Luna)
+        </label>
+      </SettingsCard>
+
       <ProfilesCard title="Execution profiles"
         description="Override the model and reasoning level for any role in this Initiative. Unset roles inherit global defaults."
         values={p.profiles} defaults={{ ...DEFAULT_PROFILES, ...parseProfiles(JSON.parse(defaults.data?.executionProfiles ?? "{}")) }}

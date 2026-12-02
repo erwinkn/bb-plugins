@@ -222,6 +222,10 @@ export function runtime(
     "thread.deleted",
   ] as const) {
     bb.events.on(name, async (e) => {
+      if (name === "thread.idle") {
+        const member = life.member(e.thread.id);
+        if (member && !member.worker) life.schedule?.(member.projectId);
+      }
       await observe(e.thread, name.slice(7));
       if (name === "thread.failed") await fallback(e.thread, { error: "error" in e ? e.error : null });
       if (name === "thread.active" && outages.size) await fallback(e.thread, {});
