@@ -1,74 +1,95 @@
-import type { BbPluginApi, PluginProviderDeclaration } from "@get-bb/plugin-sdk";
+import path from "node:path";
+import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { createAntigravityCli } from "./src/cli.js";
+import { appContract, POOL_CHANGED_CHANNEL, PROVIDER_ID } from "./src/contract.js";
+import { LocalHostResolver } from "./src/local-host.js";
+import { AntigravityPool } from "./src/pool.js";
 import { registerUsageSource } from "./src/usage-source.js";
-import { AntigravityService } from "./src/agy.js";
-import { appContract, PROVIDER_ID } from "./src/contract.js";
 
-export const ANTIGRAVITY_LAUNCH_SPEC = {
-  displayName: "Antigravity",
-  command: "agy",
-  args: ["acp"],
-  env: { AGY_ACP_FORCE_FILE_STORAGE: "1" },
-  permissionCli: { full: ["--dangerously-skip-permissions"], insertAfterArgs: 1 },
-  nativeSkillRoots: {
-    user: [".gemini/config/skills", ".gemini/antigravity-cli/skills"],
-    project: [".gemini/skills", ".agents/skills", ".agent/skills"],
-  },
-};
+const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
 
-export const ANTIGRAVITY_PROVIDER: PluginProviderDeclaration = {
-  id: PROVIDER_ID,
-  displayName: "Antigravity",
-  family: "acp",
-  icon: "./icons/antigravity.svg",
-  strings: {
-    signInHint: "Sign in to Antigravity from Settings → Antigravity, then reload.",
-    expiredHint: "Your Antigravity sign-in expired. Sign in again from Settings → Antigravity.",
-    installUrl: "https://antigravity.google/docs/getting-started",
-    iconTint: { light: "#3186FF", dark: "#6FA8FF" },
-  },
-  serviceTiers: [
-    { id: "default", label: "Default" },
-    { id: "fast", label: "Fast" },
-  ],
-  experimental_visibility: "installed",
-  experimental_nativeSkillRoots: {
-    user: [...ANTIGRAVITY_LAUNCH_SPEC.nativeSkillRoots.user],
-    project: [...ANTIGRAVITY_LAUNCH_SPEC.nativeSkillRoots.project],
-  },
-  experimental_bridgeOptions: {
-    acpDialect: "acp",
-    acpLaunchSpec: ANTIGRAVITY_LAUNCH_SPEC,
-  },
-  models: { scope: "host" },
-  maintenance: { health: true, usage: true, installation: false },
-  capabilities: {
-    supportsServiceTier: true,
-    supportsNativeUserQuestion: false,
-    supportsManualCompaction: false,
-    supportsThreadArchive: false,
-    supportsThreadRename: false,
-    fork: "none",
-    permissionModes: ["accept-edits", "full"],
-    reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
-  },
-  composerActions: [],
-};
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    timer.unref();
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
-export default function antigravityPlugin(bb: BbPluginApi): void {
-  const registered = bb.providers.register(ANTIGRAVITY_PROVIDER);
-  registerUsageSource(bb);
-  const service = new AntigravityService();
-  bb.onDispose(() => {
-    service.dispose();
-    registered.dispose();
+export default async function antigravityPlugin(bb: BbPluginApi): Promise<void> {
+  const pluginDataDir = path.join(bb.server.experimental_dataDir, "plugins", bb.pluginId);
+  const localHost = LocalHostResolver.fromPlugin(bb);
+  const pool = new AntigravityPool({
+    kv: bb.storage.kv,
+    pluginDataDir,
+    onChanged: () => bb.realtime.publish(POOL_CHANGED_CHANNEL, { at: Date.now() }),
+    logWarn: (message) => bb.log.warn(message),
   });
 
+  await pool.initialize();
+  bb.onDispose(() => {
+    pool.dispose();
+  });
+
+  // Per-thread and host-scoped environment contribution for BB's built-in `acp-antigravity`.
+  bb.providers.experimental_contributeEnv(PROVIDER_ID, async (context) => {
+    if (!(await localHost.isLocalHostId(context.hostId))) {
+      return [];
+    }
+    return pool.contributeEnv(context);
+  });
+
+  bb.providers.experimental_contributeEnvHealth(PROVIDER_ID, async (context) => {
+    if (!(await localHost.isLocalHostId(context.hostId))) {
+      return null;
+    }
+    return pool.contributeEnvHealth();
+  });
+
+  bb.events.on("thread.deleted", async ({ thread }) => {
+    await pool.unpinThread(thread.id);
+  });
+
+  registerUsageSource(bb, pool, localHost);
+
   bb.rpc.register(appContract, {
-    status: () => service.status(),
-    usage: (input) => service.usage(input?.force === true),
-    signInStart: () => service.signInStart(),
-    signInSubmit: ({ flowId, response }) => service.signInSubmit(flowId, response),
-    signInCancel: ({ flowId }) => service.signInCancel(flowId),
-    signOut: () => service.signOut(),
+    status: () => pool.status(),
+    refreshUsage: (input) =>
+      pool.refreshUsage({
+        accountId: input?.accountId,
+        force: input?.force ?? true,
+      }),
+    signInStart: (input) => pool.signInStart(input),
+    signInSubmit: ({ flowId, response }) => pool.signInSubmit(flowId, response),
+    signInCancel: ({ flowId }) => pool.signInCancel(flowId),
+    updateAccount: (input) => pool.updateAccount(input),
+    removeAccount: ({ accountId }) => pool.removeAccount(accountId),
+  });
+
+  bb.cli.register(createAntigravityCli(pool));
+
+  bb.background.service("usage-refresh", {
+    async start(signal) {
+      // Warm local host cache once the server is bound.
+      await localHost.get().catch(() => null);
+      while (!signal.aborted) {
+        try {
+          await pool.refreshStaleAccounts(signal);
+        } catch (error) {
+          bb.log.warn(
+            `Background Antigravity usage refresh failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        await sleepAbortable(USAGE_REFRESH_INTERVAL_MS, signal);
+      }
+    },
   });
 }

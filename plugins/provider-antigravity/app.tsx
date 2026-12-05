@@ -1,15 +1,33 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
-import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { definePluginApp, useRpc } from "@get-bb/plugin-sdk/app";
-import type { appContract, SignInFlow, Status, UsageState } from "./src/contract";
+import {
+  QueryClient,
+  QueryClientProvider,
+  hashKey,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
+import {
+  definePluginApp,
+  useRealtime,
+  useRealtimeConnectionState,
+  useRpc,
+} from "@get-bb/plugin-sdk/app";
+import type {
+  AccountSummary,
+  appContract,
+  PoolStatus,
+  SignInFlow,
+  UsageWindow,
+} from "./src/contract";
 
-const INSTALL_URL = "https://antigravity.google/docs/getting-started";
+const INSTALL_URL = "https://antigravity.google/docs/cli";
+const POOL_CHANGED_CHANNEL = "antigravity:changed";
+const SIGNAL_DEBOUNCE_MS = 200;
+
 const queryKeys = {
-  status: ["antigravity-status"] as const,
-  // One entry per Google account: switching accounts never shows the previous
-  // account's limits, while loading or after a failed read.
-  usage: ["antigravity-usage"] as const,
-  usageFor: (email: string | null) => ["antigravity-usage", email ?? ""] as const,
+  status: ["antigravity-pool-status"] as const,
 };
 
 const queryClient = new QueryClient({
@@ -19,30 +37,101 @@ const queryClient = new QueryClient({
   },
 });
 
+const refreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/**
+ * Coalesces realtime change signals for `queryKey` without cancelling an
+ * in-flight fetch (matching `plugins/sidebar/lib/query.ts`). If a read is
+ * already running, lets it finish and schedules one trailing refetch.
+ */
+function refreshQuery(client: QueryClient, queryKey: QueryKey) {
+  const hash = hashKey(queryKey);
+  clearTimeout(refreshTimers.get(hash));
+  refreshTimers.set(
+    hash,
+    setTimeout(() => {
+      refreshTimers.delete(hash);
+      const options = { cancelRefetch: false };
+      for (const query of client.getQueryCache().findAll({ queryKey })) {
+        const inFlight = query.promise;
+        if (inFlight && query.state.fetchStatus === "fetching") {
+          void inFlight
+            .catch(() => {})
+            .then(() =>
+              client.invalidateQueries({ queryKey: query.queryKey, exact: true }, options),
+            );
+        }
+      }
+      void client.invalidateQueries({ queryKey }, options);
+    }, SIGNAL_DEBOUNCE_MS),
+  );
+}
+
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function Button({
   tone = "outline",
+  size = "sm",
   className = "",
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: "primary" | "outline" | "danger" }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  tone?: "primary" | "outline" | "danger" | "ghost";
+  size?: "sm" | "xs";
+}) {
   const tones = {
     primary: "bg-foreground text-background hover:bg-foreground/90",
-    outline: "border border-input bg-transparent hover:bg-state-hover hover:text-foreground",
+    outline: "border border-input bg-transparent text-foreground hover:bg-state-hover",
     danger: "border border-input bg-transparent text-destructive-text hover:bg-state-hover",
+    ghost: "bg-transparent text-muted-foreground hover:bg-state-hover hover:text-foreground",
+  };
+  const sizes = {
+    sm: "h-7 px-2.5 text-xs",
+    xs: "h-6 px-2 text-[11px]",
   };
   return (
     <button
       type="button"
-      className={`inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 ${tones[tone]} ${className}`}
+      className={`inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 ${sizes[size]} ${tones[tone]} ${className}`}
       {...props}
     />
   );
 }
 
-function Note({ tone = "muted", children }: { tone?: "muted" | "error" | "success"; children: ReactNode }) {
+function Badge({
+  tone = "neutral",
+  children,
+}: {
+  tone?: "neutral" | "muted" | "warning" | "danger";
+  children: ReactNode;
+}) {
+  const styles = {
+    neutral: "border-border bg-muted/60 text-foreground",
+    muted: "border-border bg-transparent text-muted-foreground",
+    warning: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+    danger: "border-destructive/40 bg-destructive/10 text-destructive-text",
+  };
+  return (
+    <span
+      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none ${styles[tone]}`}
+    >
+      {children}
+    </span>
+  );
+}
+
+function Note({
+  tone = "muted",
+  children,
+}: {
+  tone?: "muted" | "error" | "success";
+  children: ReactNode;
+}) {
   const color =
-    tone === "error" ? "text-destructive-text" : tone === "success" ? "text-foreground" : "text-muted-foreground";
+    tone === "error"
+      ? "text-destructive-text"
+      : tone === "success"
+        ? "text-foreground"
+        : "text-muted-foreground";
   return <p className={`text-xs leading-snug ${color}`}>{children}</p>;
 }
 
@@ -57,50 +146,53 @@ function formatReset(iso: string | null): string {
   return `resets in ${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
-/**
- * Stores a status the plugin's server just returned from a sign-in or sign-out
- * call. A status read still in flight was started before that call finished
- * and may carry the old state, so it is cancelled first: the answer of the
- * call always wins. With `dropUsage` (a finished sign-in or a sign-out) every
- * account's cached limits go too, so the next read starts clean (removed, not
- * refetched, so a read for the old account is cancelled with them).
- */
-function useApplyStatus() {
+function useApplyPoolStatus() {
   const client = useQueryClient();
-  return async (next: Status, dropUsage = false) => {
+  return async (next: PoolStatus) => {
     await client.cancelQueries({ queryKey: queryKeys.status });
     client.setQueryData(queryKeys.status, next);
-    if (dropUsage) client.removeQueries({ queryKey: queryKeys.usage });
   };
 }
 
 function FlowPanel({ flow }: { flow: SignInFlow }) {
   const api = useRpc<typeof appContract>();
-  const apply = useApplyStatus();
+  const apply = useApplyPoolStatus();
   const [response, setResponse] = useState("");
   const submit = useMutation({
     mutationFn: () => api.call("signInSubmit", { flowId: flow.id, response }),
-    onSuccess: (next) => apply(next, true),
+    onSuccess: (next) => apply(next),
   });
   const cancel = useMutation({
     mutationFn: () => api.call("signInCancel", { flowId: flow.id }),
     onSuccess: (next) => apply(next),
   });
 
+  const heading =
+    flow.mode === "reauth"
+      ? `Re-authenticate ${flow.label ?? flow.accountId}`
+      : flow.label
+        ? `Add account “${flow.label}”`
+        : "Add Google account";
+
   if (flow.phase !== "waiting" || !flow.authorizationUrl) {
     return (
-      <div className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
-        <Note>{flow.message ?? "Working…"}</Note>
+      <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-muted/20 px-3 py-2.5">
+        <div className="space-y-0.5">
+          <div className="text-xs font-medium text-foreground">{heading}</div>
+          <Note>{flow.message ?? "Working…"}</Note>
+        </div>
         <Button disabled={cancel.isPending} onClick={() => cancel.mutate()}>
           Cancel
         </Button>
       </div>
     );
   }
+
   return (
-    <div className="space-y-2.5 rounded-md border border-border px-3 py-2.5">
+    <div className="space-y-2.5 rounded-md border border-border bg-muted/20 px-3 py-2.5">
+      <div className="text-xs font-medium text-foreground">{heading}</div>
       <div className="flex items-center justify-between gap-3">
-        <Note>1. Open Google&apos;s sign-in page and choose your account.</Note>
+        <Note>1. Open Google&apos;s sign-in page and choose the account to add.</Note>
         <a
           href={flow.authorizationUrl}
           target="_blank"
@@ -114,6 +206,7 @@ function FlowPanel({ flow }: { flow: SignInFlow }) {
         className="space-y-1.5"
         onSubmit={(event) => {
           event.preventDefault();
+          if (submit.isPending || response.trim() === "") return;
           submit.mutate();
         }}
       >
@@ -125,179 +218,392 @@ function FlowPanel({ flow }: { flow: SignInFlow }) {
             spellCheck={false}
             value={response}
             onChange={(event) => setResponse(event.target.value)}
-            placeholder="Authorization code"
+            placeholder="Authorization code or callback URL"
             className="h-7 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           />
           <Button tone="primary" type="submit" disabled={submit.isPending || response.trim() === ""}>
-            Sign in
+            {submit.isPending ? "Signing in…" : "Sign in"}
           </Button>
           <Button disabled={cancel.isPending} onClick={() => cancel.mutate()}>
             Cancel
           </Button>
         </div>
         {submit.isError ? <Note tone="error">{errorText(submit.error)}</Note> : null}
+        {cancel.isError ? <Note tone="error">{errorText(cancel.error)}</Note> : null}
       </form>
     </div>
   );
 }
 
-function UsageBlock({ enabled, email }: { enabled: boolean; email: string | null }) {
-  const api = useRpc<typeof appContract>();
-  const client = useQueryClient();
-  // Set by Refresh for the one read it starts; read (and cleared) by the query.
-  const forceNext = useRef(false);
-  // One query, one entry per account: a read that started under account A lands
-  // in A's entry, whatever happens to the page meanwhile, so a late answer never
-  // reaches another account's limits. Nothing writes to these entries by hand.
-  const usage = useQuery<UsageState>({
-    queryKey: queryKeys.usageFor(email),
-    queryFn: () => {
-      const force = forceNext.current;
-      forceNext.current = false;
-      return api.call("usage", force ? { force: true } : {});
-    },
-    enabled,
-  });
-  const data = usage.data;
-  // Limits are shown only when they name the account the page believes is signed
-  // in. An answer for another account, or "not signed in" while the status says
-  // signed in, means the status is out of date (credentials changed behind the
-  // page's back): read it again. The page then reads usage under the account the
-  // status names. Once per answer, so a mismatch the status does not explain ends
-  // there instead of looping.
-  const staleStatus =
-    enabled && (data?.status === "unauthenticated" || (data?.status === "ok" && data.accountEmail !== email));
-  useEffect(() => {
-    if (staleStatus) void client.invalidateQueries({ queryKey: queryKeys.status });
-  }, [staleStatus, usage.dataUpdatedAt, client]);
-  const refresh = () => {
-    forceNext.current = true;
-    void usage.refetch().finally(() => {
-      forceNext.current = false;
-    });
-  };
-
-  if (!enabled) return null;
+function UsageBar({ window: w }: { window: UsageWindow }) {
+  const pct = Math.max(0, Math.min(100, Math.round(w.usedPercent)));
+  const isFull = pct >= 99;
+  const barColor = isFull ? "bg-destructive" : pct >= 80 ? "bg-amber-500" : "bg-foreground";
   return (
-    <div className="space-y-2 border-t border-border pt-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="text-xs font-medium text-foreground">Usage limits</div>
-        <Button disabled={usage.isFetching} onClick={refresh}>
-          {usage.isFetching && data ? "Refreshing…" : "Refresh"}
-        </Button>
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="text-foreground">{w.label}</span>
+        <span className={isFull ? "text-destructive-text" : "text-muted-foreground"}>
+          {pct}% used · {formatReset(w.resetsAt)}
+        </span>
       </div>
-      {usage.isPending && !data ? (
-        <Note>Reading Antigravity quota…</Note>
-      ) : usage.isError ? (
-        <Note tone="error">{errorText(usage.error)}</Note>
-      ) : staleStatus ? (
-        <Note>Checking which account these limits belong to…</Note>
-      ) : data?.status === "ok" ? (
-        <div className="space-y-2">
-          {data.windows.map((w) => {
-            const pct = Math.max(0, Math.min(100, Math.round(w.usedPercent)));
-            return (
-              <div key={w.label} className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-foreground">{w.label}</span>
-                  <span className="text-muted-foreground">
-                    {pct}% used · {formatReset(w.resetsAt)}
-                  </span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                  <div className="h-full rounded-full bg-foreground" style={{ width: `${pct}%` }} />
-                </div>
-              </div>
-            );
-          })}
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+        <div className={`h-full rounded-full transition-all ${barColor}`} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function AccountCard({
+  account,
+  flowActive,
+}: {
+  account: AccountSummary;
+  flowActive: boolean;
+}) {
+  const api = useRpc<typeof appContract>();
+  const apply = useApplyPoolStatus();
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [editingLabel, setEditingLabel] = useState(false);
+  const [draftLabel, setDraftLabel] = useState(account.label);
+
+  useEffect(() => {
+    if (!editingLabel) setDraftLabel(account.label);
+  }, [account.label, editingLabel]);
+
+  const refresh = useMutation({
+    mutationFn: () => api.call("refreshUsage", { accountId: account.id, force: true }),
+    onSuccess: (next) => apply(next),
+  });
+  const toggleEnabled = useMutation({
+    mutationFn: () => api.call("updateAccount", { accountId: account.id, enabled: !account.enabled }),
+    onSuccess: (next) => apply(next),
+  });
+  const saveLabel = useMutation({
+    mutationFn: () => api.call("updateAccount", { accountId: account.id, label: draftLabel }),
+    onSuccess: async (next) => {
+      setEditingLabel(false);
+      await apply(next);
+    },
+  });
+  const reauth = useMutation({
+    mutationFn: () => api.call("signInStart", { accountId: account.id }),
+    onSuccess: (next) => apply(next),
+  });
+  const remove = useMutation({
+    mutationFn: () => api.call("removeAccount", { accountId: account.id }),
+    onSuccess: async (next) => {
+      setConfirmRemove(false);
+      await apply(next);
+    },
+  });
+
+  const actionError =
+    refresh.error ?? toggleEnabled.error ?? saveLabel.error ?? reauth.error ?? remove.error;
+
+  const usage = account.usage;
+  const threadText =
+    account.pinnedThreadCount === 1
+      ? "1 thread"
+      : `${account.pinnedThreadCount} threads`;
+
+  return (
+    <div
+      className={`space-y-2.5 rounded-md border border-border px-3 py-3 ${
+        account.enabled ? "" : "opacity-75"
+      }`}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 space-y-1">
+          {editingLabel ? (
+            <form
+              className="flex items-center gap-1.5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (saveLabel.isPending) return;
+                saveLabel.mutate();
+              }}
+            >
+              <input
+                aria-label={`Rename ${account.label}`}
+                value={draftLabel}
+                onChange={(event) => setDraftLabel(event.target.value)}
+                maxLength={80}
+                className="h-6 w-44 rounded-md border border-input bg-transparent px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              />
+              <Button size="xs" tone="primary" type="submit" disabled={saveLabel.isPending}>
+                Save
+              </Button>
+              <Button size="xs" onClick={() => setEditingLabel(false)}>
+                Cancel
+              </Button>
+            </form>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="truncate text-sm font-medium text-foreground">
+                {account.label || account.email || account.id}
+              </span>
+              {!account.managed ? <Badge tone="neutral">Default</Badge> : null}
+              {!account.enabled ? <Badge tone="muted">Disabled</Badge> : null}
+              {!account.signedIn ? (
+                <Badge tone="danger">Signed out</Badge>
+              ) : usage?.status === "expired" ? (
+                <Badge tone="danger">Expired</Badge>
+              ) : account.exhausted ? (
+                <Badge tone="warning">Exhausted</Badge>
+              ) : null}
+              <Badge tone="muted">{threadText}</Badge>
+            </div>
+          )}
+          {account.email && account.email !== account.label ? (
+            <div className="truncate text-xs text-muted-foreground">{account.email}</div>
+          ) : null}
         </div>
-      ) : data?.status === "expired" ? (
-        <Note tone="error">Sign-in expired. Click Switch account to sign in again.</Note>
-      ) : data?.status === "error" ? (
-        <Note tone="error">{data.message}</Note>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            size="xs"
+            disabled={refresh.isPending || !account.signedIn}
+            onClick={() => refresh.mutate()}
+          >
+            {refresh.isPending ? "Refreshing…" : "Refresh"}
+          </Button>
+          <Button
+            size="xs"
+            disabled={toggleEnabled.isPending}
+            onClick={() => toggleEnabled.mutate()}
+          >
+            {account.enabled ? "Disable" : "Enable"}
+          </Button>
+          {!editingLabel ? (
+            <Button size="xs" onClick={() => setEditingLabel(true)}>
+              Rename
+            </Button>
+          ) : null}
+          <Button
+            size="xs"
+            disabled={flowActive || reauth.isPending}
+            onClick={() => reauth.mutate()}
+          >
+            Re-authenticate
+          </Button>
+          {!confirmRemove ? (
+            <Button size="xs" tone="danger" onClick={() => setConfirmRemove(true)}>
+              Remove
+            </Button>
+          ) : null}
+        </div>
+      </div>
+
+      {confirmRemove ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-2">
+          <Note>
+            {account.managed
+              ? "Remove this account and delete its isolated profile directory?"
+              : "Unlink this default account from the pool? Your files in ~/.gemini/antigravity-cli on disk will be kept."}
+          </Note>
+          <div className="flex shrink-0 gap-1.5">
+            <Button
+              size="xs"
+              tone="danger"
+              disabled={remove.isPending}
+              onClick={() => remove.mutate()}
+            >
+              {remove.isPending ? "Removing…" : "Confirm remove"}
+            </Button>
+            <Button size="xs" onClick={() => setConfirmRemove(false)}>
+              Keep
+            </Button>
+          </div>
+        </div>
       ) : null}
+
+      {actionError ? <Note tone="error">{errorText(actionError)}</Note> : null}
+
+      <div className="border-t border-border/60 pt-2">
+        {!account.signedIn ? (
+          <Note tone="error">Not signed in. Click Re-authenticate to sign in with Google.</Note>
+        ) : usage === null ? (
+          <Note>Quota not checked yet. Click Refresh to check limits.</Note>
+        ) : usage.status === "ok" ? (
+          usage.windows.length > 0 ? (
+            <div className="space-y-2">
+              {usage.windows.map((w) => (
+                <UsageBar key={w.id} window={w} />
+              ))}
+            </div>
+          ) : (
+            <Note>No active quota windows reported.</Note>
+          )
+        ) : usage.status === "expired" ? (
+          <Note tone="error">Sign-in expired. Click Re-authenticate to sign in again.</Note>
+        ) : usage.status === "error" ? (
+          <Note tone="error">{usage.message}</Note>
+        ) : usage.status === "not_installed" ? (
+          <Note tone="error">agy CLI is not installed on this server.</Note>
+        ) : (
+          <Note tone="error">Not authenticated.</Note>
+        )}
+      </div>
     </div>
   );
 }
 
 function AntigravitySettings() {
   const api = useRpc<typeof appContract>();
-  const [confirmSignOut, setConfirmSignOut] = useState(false);
-  const statusQuery = useQuery({
+  const client = useQueryClient();
+  const apply = useApplyPoolStatus();
+  const connectionState = useRealtimeConnectionState();
+  const previousConnection = useRef(connectionState);
+  const [addingOpen, setAddingOpen] = useState(false);
+  const [newLabel, setNewLabel] = useState("");
+
+  const statusQuery = useQuery<PoolStatus>({
     queryKey: queryKeys.status,
     queryFn: () => api.call("status", {}),
   });
-  const apply = useApplyStatus();
-  // Starting a flow changes nothing about who is signed in: keep the limits.
-  const start = useMutation({
-    mutationFn: () => api.call("signInStart", {}),
+
+  useRealtime(POOL_CHANGED_CHANNEL, () => {
+    refreshQuery(client, queryKeys.status);
+  });
+
+  useEffect(() => {
+    const prev = previousConnection.current;
+    previousConnection.current = connectionState;
+    if (prev !== "connected" && connectionState === "connected") {
+      refreshQuery(client, queryKeys.status);
+    }
+  }, [connectionState, client]);
+
+  const refreshAll = useMutation({
+    mutationFn: () => api.call("refreshUsage", { force: true }),
     onSuccess: (next) => apply(next),
   });
-  const signOut = useMutation({
-    mutationFn: () => api.call("signOut", {}),
+
+  const startAdd = useMutation({
+    mutationFn: () =>
+      api.call(
+        "signInStart",
+        newLabel.trim() ? { label: newLabel.trim() } : {},
+      ),
     onSuccess: async (next) => {
-      setConfirmSignOut(false);
-      await apply(next, true);
+      setAddingOpen(false);
+      setNewLabel("");
+      await apply(next);
     },
   });
 
-  if (statusQuery.isPending) return <Note>Checking Antigravity…</Note>;
+  if (statusQuery.isPending) return <Note>Loading Antigravity accounts…</Note>;
   if (statusQuery.isError) return <Note tone="error">{errorText(statusQuery.error)}</Note>;
-  const s = statusQuery.data;
-  if (!s.installed) {
+
+  const data = statusQuery.data;
+  if (!data.installed) {
     return (
       <Note>
         <code>agy</code> is not installed on this server.{" "}
-        <a href={INSTALL_URL} target="_blank" rel="noreferrer noopener" className="underline underline-offset-2">
+        <a
+          href={INSTALL_URL}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="underline underline-offset-2"
+        >
           Install Antigravity CLI
         </a>
       </Note>
     );
   }
-  const flow = s.flow;
+
+  const flow = data.flow;
+  const activeCount = data.accounts.filter(
+    (a) =>
+      a.enabled &&
+      a.signedIn &&
+      !a.exhausted &&
+      a.usage?.status !== "expired" &&
+      a.usage?.status !== "unauthenticated",
+  ).length;
+  const summaryText =
+    data.accounts.length === 0
+      ? "No accounts in pool"
+      : `${data.accounts.length} ${data.accounts.length === 1 ? "account" : "accounts"} · ${activeCount} ready`;
+
   return (
     <div className="space-y-3 border-t border-border pt-3">
-      <div className="flex items-start justify-between gap-4">
-        <div className="text-sm text-foreground">
-          {s.signedIn ? `Signed in as ${s.email ?? "a Google account"}` : "Not signed in"}
-        </div>
-        {flow?.active || confirmSignOut ? null : (
-          <div className="flex shrink-0 gap-2">
-            {s.signedIn ? (
-              <>
-                <Button disabled={start.isPending} onClick={() => start.mutate()}>
-                  Switch account
-                </Button>
-                <Button tone="danger" onClick={() => setConfirmSignOut(true)}>
-                  Sign out
-                </Button>
-              </>
-            ) : (
-              <Button tone="primary" disabled={start.isPending} onClick={() => start.mutate()}>
-                Sign in with Google
-              </Button>
-            )}
-          </div>
-        )}
-      </div>
-      {confirmSignOut ? (
-        <div className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
-          <Note>Remove the saved Antigravity token on this server?</Note>
-          <div className="flex shrink-0 gap-2">
-            <Button tone="danger" disabled={signOut.isPending} onClick={() => signOut.mutate()}>
-              Sign out
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-sm text-foreground">{summaryText}</div>
+        <div className="flex shrink-0 items-center gap-2">
+          {data.accounts.length > 0 ? (
+            <Button
+              disabled={refreshAll.isPending}
+              onClick={() => refreshAll.mutate()}
+            >
+              {refreshAll.isPending ? "Refreshing…" : "Refresh all"}
             </Button>
-            <Button onClick={() => setConfirmSignOut(false)}>Keep</Button>
-          </div>
+          ) : null}
+          {!flow?.active && !addingOpen ? (
+            <Button tone="primary" onClick={() => setAddingOpen(true)}>
+              Add account
+            </Button>
+          ) : null}
         </div>
+      </div>
+
+      {addingOpen && !flow?.active ? (
+        <form
+          className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/20 px-3 py-2.5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (startAdd.isPending) return;
+            startAdd.mutate();
+          }}
+        >
+          <input
+            aria-label="Account label (optional)"
+            value={newLabel}
+            onChange={(event) => setNewLabel(event.target.value)}
+            placeholder="Label (optional, e.g. Work or Ultra #2)"
+            maxLength={80}
+            className="h-7 min-w-[200px] flex-1 rounded-md border border-input bg-transparent px-2 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          />
+          <Button tone="primary" type="submit" disabled={startAdd.isPending}>
+            {startAdd.isPending ? "Starting…" : "Continue with Google"}
+          </Button>
+          <Button
+            onClick={() => {
+              setAddingOpen(false);
+              setNewLabel("");
+            }}
+          >
+            Cancel
+          </Button>
+        </form>
       ) : null}
-      {flow?.active ? <FlowPanel flow={flow} /> : null}
+
+      {flow?.active ? <FlowPanel key={flow.id} flow={flow} /> : null}
       {flow && !flow.active && flow.message ? (
         <Note tone={flow.phase === "failed" ? "error" : "success"}>{flow.message}</Note>
       ) : null}
-      {start.isError ? <Note tone="error">{errorText(start.error)}</Note> : null}
-      {signOut.isError ? <Note tone="error">{errorText(signOut.error)}</Note> : null}
-      <UsageBlock enabled={s.signedIn} email={s.email} />
+      {startAdd.isError ? <Note tone="error">{errorText(startAdd.error)}</Note> : null}
+      {refreshAll.isError ? <Note tone="error">{errorText(refreshAll.error)}</Note> : null}
+
+      {data.accounts.length === 0 ? (
+        <div className="rounded-md border border-dashed border-border px-3 py-4 text-center">
+          <Note>
+            Add a Google account to route Antigravity threads across pooled quotas and report
+            limits in Provider Usage.
+          </Note>
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {data.accounts.map((account) => (
+            <AccountCard
+              key={account.id}
+              account={account}
+              flowActive={Boolean(flow?.active)}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -305,8 +611,9 @@ function AntigravitySettings() {
 export default definePluginApp((app) => {
   app.slots.settingsSection({
     id: "account",
-    title: "Google account & usage",
-    description: "Antigravity uses your Google sign-in and its plan limits.",
+    title: "Accounts & usage",
+    description:
+      "Pool multiple Google Antigravity accounts with per-thread quota-aware routing and Provider Usage reporting.",
     component: () => (
       <QueryClientProvider client={queryClient}>
         <AntigravitySettings />

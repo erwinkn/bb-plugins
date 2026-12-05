@@ -1,5 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { PROVIDER_ID } from "./contract.js";
+import type { LocalHostResolver } from "./local-host.js";
+import type { AntigravityPool } from "./pool.js";
 import {
   usageSourceRpcContract,
   usageListMethod,
@@ -7,120 +9,93 @@ import {
   type UsageMeasurement,
 } from "./usage-contract.js";
 
-export function registerUsageSource(bb: BbPluginApi) {
-  const observed = new Map<string, number>();
-  const providerOn = async (hostId: string) => {
-    const providers = await bb.sdk.providers.list({
-      hostId,
-      capability: "usage",
-    });
-    return providers.find(
-      (p) => p.id === PROVIDER_ID && p.pluginId === "provider-antigravity",
-    );
-  };
-
+export function registerUsageSource(
+  bb: BbPluginApi,
+  pool: AntigravityPool,
+  localHost: LocalHostResolver,
+) {
   bb.rpc.register(
     usageSourceRpcContract,
     {
       async [usageListMethod]() {
-        const hosts = await bb.sdk.hosts.list();
-        const resources = (
-          await Promise.all(
-            hosts.map(async (host) => {
-              const provider = await providerOn(host.id);
-              return provider
-                ? [
-                    {
-                      id: host.id,
-                      providerId: PROVIDER_ID,
-                      accountKey: null,
-                      label: provider.displayName,
-                      scope: {
-                        kind: "host" as const,
-                        hostId: host.id,
-                        hostName: host.name,
-                      },
-                    },
-                  ]
-                : [];
-            }),
-          )
-        ).flat();
-        const current = new Set(resources.map((resource) => resource.id));
-        for (const id of observed.keys())
-          if (!current.has(id)) observed.delete(id);
-        return { resources };
-      },
-      async [usageFetchMethod]({
-        resourceId: hostId,
-        refresh,
-      }): Promise<UsageMeasurement> {
-        const host = await bb.sdk.hosts.get({ hostId });
-        const account = { plan: null, planLabel: null, accountEmail: null };
-        const previous = {
+        const host = await localHost.get();
+        const accounts = pool.listStoredAccounts();
+        const single = accounts.length === 1;
+        const scope = host
+          ? { kind: "host" as const, hostId: host.id, hostName: host.name }
+          : { kind: "shared" as const };
+
+        const resources = accounts.map((account) => ({
+          id: account.id,
+          providerId: PROVIDER_ID,
           accountKey: null,
-          observedAt: observed.get(hostId) ?? null,
-        };
-        if (host.status === "disconnected") {
-          return {
-            ...previous,
-            usage: {
-              ...account,
-              status: "error",
-              message: "Machine is disconnected.",
-            },
-          };
-        }
-        if (!(await providerOn(hostId))) {
+          label: single
+            ? "Antigravity"
+            : `Antigravity · ${account.label || account.email || account.id}`,
+          scope,
+        }));
+
+        return host ? { resources } : { label: "Antigravity", resources };
+      },
+
+      async [usageFetchMethod]({ resourceId, refresh }): Promise<UsageMeasurement> {
+        if (!pool.getStoredAccount(resourceId)) {
           throw new Error("Usage resource no longer exists.");
         }
-        try {
-          const result = await bb.sdk.system.usageLimits({
-            hostId,
-            providerId: PROVIDER_ID,
-            refresh,
-          });
-          const usage = result[PROVIDER_ID];
-          if (!usage)
-            throw new Error("Provider returned no usage information.");
-          if (usage.status !== "ok")
-            return { ...previous, usage: { ...account, ...usage } };
-          const observedAt = Date.now();
-          observed.set(hostId, observedAt);
+        const { account, observedAt, snapshot } = await pool.getAccountUsage(resourceId, {
+          force: refresh,
+        });
+        const accountFields = {
+          plan: null,
+          planLabel: null,
+          accountEmail: account.email,
+        };
+
+        if (snapshot.status === "ok") {
           return {
             accountKey: null,
             observedAt,
             usage: {
-              ...account,
-              ...usage,
-              windows: usage.windows.map((w, index) => ({
-                ...w,
-                id: String(index) + ":" + w.label,
-                kind: w.label.endsWith(" 5h")
-                  ? "five-hour"
-                  : w.label.endsWith(" 7d")
-                    ? "weekly"
-                    : "custom",
+              ...accountFields,
+              status: "ok",
+              windows: snapshot.windows.map((w) => ({
+                id: w.id,
+                kind: w.kind,
+                label: w.label,
+                usedPercent: w.usedPercent,
+                resetsAt: w.resetsAt,
                 model: null,
-                cost: w.cost ?? null,
+                cost: null,
               })),
             },
           };
-        } catch {
+        }
+
+        if (snapshot.status === "error") {
           return {
-            ...previous,
+            accountKey: null,
+            observedAt,
             usage: {
-              ...account,
+              ...accountFields,
               status: "error",
-              message: "Usage could not be collected from this machine.",
+              message: snapshot.message,
             },
           };
         }
+
+        return {
+          accountKey: null,
+          observedAt,
+          usage: {
+            ...accountFields,
+            status: snapshot.status,
+          },
+        };
       },
     },
     {
       experimental_discoverable: true,
-      experimental_description: "Antigravity CLI usage limits on each machine.",
+      experimental_description: "Antigravity pooled account usage limits on this host.",
     },
   );
 }

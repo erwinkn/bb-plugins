@@ -1,33 +1,30 @@
-# Antigravity provider
+# Antigravity Pool & Usage
 
-Run Google's Antigravity CLI in BB 0.50.1 or later. The provider ID is
-`acp-antigravity`. Remove any ACP custom agent that already registers that ID
-before installing this plugin. Existing Antigravity threads keep their provider ID.
+Pool multiple Google Antigravity accounts on BB 0.51.0+ with per-thread
+quota-aware routing and Provider Usage reporting.
+
+BB 0.51.0's built-in `provider-acp` registers `acp-antigravity` natively. This
+plugin extends it without shadowing the provider:
+
+- **Multi-account pooling**: auto-imports `~/.gemini/antigravity-cli` on first
+  boot (referencing it in place without copying `conversation_summaries.db`),
+  and stores additional accounts in isolated `0700` profile directories under
+  the plugin data directory.
+- **Per-thread quota-aware routing** (`experimental_contributeEnv` +
+  `experimental_contributeEnvHealth`): runs only on the local server host,
+  never blocks on subprocesses, pins each thread to its chosen account, and
+  routes new threads to the enabled signed-in account with the most Gemini
+  headroom (`max(weekly, 5h)`).
+- **Profile isolation**: keeps `HOME` untouched so `git`, `gh`, `ssh`, and
+  `~/.agents/skills` stay intact. Managed profiles use a small `agy` shim
+  passing `--gemini-dir` and `--app-data-dir` to `agy acp` (verified on `agy`
+  1.5.24, where `ANTIGRAVITY_APP_DATA_DIR` alone is ignored by `agy acp`).
+- **Provider Usage** (`provider-usage.v1`): publishes one resource per account
+  under the local host, polling `agy usage --json` via a temporary symlinked
+  `HOME` and omitting `disabled: true` buckets.
+- **Settings UI & CLI**: manage accounts in **Settings → Antigravity** or via
+  `bb antigravity status|list|usage|enable|disable|remove|pin`.
 
 ```sh
 bb plugin install path:/home/erwin/Code/bb-plugins/plugins/provider-antigravity --yes
 ```
-
-**Settings → Antigravity** handles sign-in, switching accounts and sign-out.
-Sign-in runs `agy acp --login` with `AGY_ACP_FORCE_FILE_STORAGE=1`. Open the
-Google OAuth link, then paste the response into Settings.
-
-Settings and BB's Provider usage panel read quota windows from
-`agy -p /usage --output-format json`. The plugin publishes one
-`provider-usage.v1` resource per host with this provider. Listing machines
-doesn't run the quota command. Fetching one resource uses that machine's
-`provider/usage` bridge handler.
-
-## Background work
-
-BB's SDK bridge manages sessions, models and permissions. For thread launches,
-the host bundles a small stdio adapter in front of `agy acp`. A command,
-subagent or timer can outlive agy's first `end_turn`. The adapter holds that
-answer, forwards the agent's updates, and prompts agy when the work reports.
-BB receives the final answer in the original turn, including when a command
-completes silently or its completion arrives alongside the initial answer.
-
-A held turn ends after ten minutes without activity. The adapter sends at most
-ten follow-ups. After two hours it cancels any pending follow-up and gives agy
-four seconds to respond before terminating the process. A user interrupt
-releases a held answer immediately.

@@ -2,44 +2,54 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent } from "@testing-library/react";
 import { loadPluginApp, renderSlot, type CapturedPluginApp, type RenderedSlot } from "@get-bb/plugin-sdk/testing/app";
-import type { SignInFlow, Status, UsageState } from "../src/contract";
+import type { AccountSummary, PoolStatus, SignInFlow } from "../src/contract";
 
-// What the Settings section asks the plugin's server, and how often: on mount,
-// on remount, while it sits open, and around sign-in, refresh and sign-out.
-// The queries are the plugin's only readers, with no timers of their own, so
-// an open section sends nothing until something changes.
+function makeAccount(overrides: Partial<AccountSummary> = {}): AccountSummary {
+  return {
+    id: "default",
+    label: "Default",
+    email: "a@example.com",
+    managed: false,
+    enabled: true,
+    signedIn: true,
+    exhausted: false,
+    pinnedThreadCount: 2,
+    createdAt: 1000,
+    lastUsedAt: 2000,
+    lastAssignedAt: 1500,
+    observedAt: 2000,
+    usage: {
+      status: "ok",
+      accountEmail: "a@example.com",
+      fetchedAt: "2026-12-05T01:00:00.000Z",
+      windows: [
+        {
+          id: "gemini-5h",
+          label: "Gemini 5h",
+          kind: "five-hour",
+          group: "gemini",
+          usedPercent: 18,
+          resetsAt: "2026-12-05T05:00:00.000Z",
+        },
+        {
+          id: "gemini-weekly",
+          label: "Gemini 7d",
+          kind: "weekly",
+          group: "gemini",
+          usedPercent: 42,
+          resetsAt: "2026-12-10T00:00:00.000Z",
+        },
+      ],
+    },
+    ...overrides,
+  };
+}
 
-type Server = {
-  status: Status;
-  usage: Record<string, UsageState>;
-  usageDelayMs: number;
-  // Answer for the next forced read (a Refresh click), with its own delay.
-  forced: { delayMs: number; answer: UsageState } | null;
-  nextStatus: Status | null;
-  // Answer for the next ordinary read, with its own delay.
-  slowRead: { delayMs: number; answer: UsageState } | null;
-  // Answer for the next status read only: a status that is out of date.
-  staleStatus: Status | null;
-  // Answer for every status read after the first, delayed: a read that is still
-  // in flight when the user signs in or out.
-  slowStatus: { delayMs: number; answer: Status } | null;
-  statusCalls: number;
-};
-
-const ok = (email: string, used: number): UsageState => ({
-  status: "ok",
-  accountEmail: email,
-  windows: [{ label: "Gemini 5h", usedPercent: used, resetsAt: null }],
-  fetchedAt: "2026-11-20T19:00:00.000Z",
-});
-const signedIn = (email: string | null, flow: SignInFlow | null = null): Status => ({
-  installed: true,
-  signedIn: true,
-  email,
-  flow,
-});
 const waitingFlow: SignInFlow = {
   id: "flow-1",
+  mode: "add",
+  accountId: "acct_2",
+  label: "Work",
   phase: "waiting",
   authorizationUrl: "https://accounts.google.com/o/oauth2/v2/auth?state=s",
   message: null,
@@ -47,57 +57,90 @@ const waitingFlow: SignInFlow = {
 };
 
 let app: CapturedPluginApp;
-let server: Server;
+let state: PoolStatus;
 const slots: RenderedSlot[] = [];
 
 function handlers() {
   return {
-    status: async () => {
-      server.statusCalls += 1;
-      if (server.slowStatus && server.statusCalls > 1) {
-        const { delayMs, answer } = server.slowStatus;
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
-        return answer;
+    status: async () => structuredClone(state),
+    refreshUsage: async (raw: unknown) => {
+      const input = (raw ?? {}) as { accountId?: string };
+      for (const acct of state.accounts) {
+        if (!input.accountId || acct.id === input.accountId) {
+          if (acct.usage?.status === "ok" && acct.usage.windows[0]) {
+            acct.usage.windows[0].usedPercent = 55;
+          }
+        }
       }
-      const stale = server.staleStatus;
-      server.staleStatus = null;
-      return stale ?? server.status;
+      return structuredClone(state);
     },
-    usage: async (raw: unknown) => {
-      const input = raw as { force?: boolean } | null;
-      if (input?.force && server.forced) {
-        const { delayMs, answer } = server.forced;
-        server.forced = null;
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
-        return answer;
-      }
-      if (server.slowRead) {
-        const { delayMs, answer } = server.slowRead;
-        server.slowRead = null;
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
-        return answer;
-      }
-      const email = server.status.email ?? "";
-      if (server.usageDelayMs) await new Promise((resolve) => setTimeout(resolve, server.usageDelayMs));
-      const answer = server.usage[email];
-      if (!answer) throw new Error(`no usage for ${email}`);
-      return answer;
+    signInStart: async (raw: unknown) => {
+      const input = (raw ?? {}) as { accountId?: string; label?: string };
+      state = {
+        ...state,
+        flow: {
+          ...waitingFlow,
+          mode: input.accountId ? "reauth" : "add",
+          accountId: input.accountId ?? "acct_2",
+          label: input.label ?? null,
+        },
+      };
+      return structuredClone(state);
     },
-    signInStart: () => {
-      server.status = { ...server.status, flow: waitingFlow };
-      return server.status;
+    signInSubmit: async () => {
+      state = {
+        ...state,
+        accounts: [
+          ...state.accounts,
+          makeAccount({
+            id: "acct_2",
+            label: "Work",
+            email: "work@example.com",
+            managed: true,
+            pinnedThreadCount: 0,
+            exhausted: true,
+          }),
+        ],
+        flow: {
+          id: "flow-1",
+          mode: "add",
+          accountId: "acct_2",
+          label: "Work",
+          phase: "succeeded",
+          authorizationUrl: null,
+          message: "Added work@example.com to the Antigravity pool.",
+          active: false,
+        },
+      };
+      return structuredClone(state);
     },
-    signInSubmit: () => {
-      server.status = server.nextStatus ?? server.status;
-      return server.status;
+    signInCancel: async () => {
+      state = { ...state, flow: null };
+      return structuredClone(state);
     },
-    signInCancel: () => {
-      server.status = { ...server.status, flow: null };
-      return server.status;
+    updateAccount: async (raw: unknown) => {
+      const input = raw as { accountId: string; label?: string; enabled?: boolean };
+      state = {
+        ...state,
+        accounts: state.accounts.map((a) =>
+          a.id === input.accountId
+            ? {
+                ...a,
+                label: input.label !== undefined ? input.label : a.label,
+                enabled: input.enabled !== undefined ? input.enabled : a.enabled,
+              }
+            : a,
+        ),
+      };
+      return structuredClone(state);
     },
-    signOut: () => {
-      server.status = { installed: true, signedIn: false, email: null, flow: null };
-      return server.status;
+    removeAccount: async (raw: unknown) => {
+      const input = raw as { accountId: string };
+      state = {
+        ...state,
+        accounts: state.accounts.filter((a) => a.id !== input.accountId),
+      };
+      return structuredClone(state);
     },
   };
 }
@@ -105,18 +148,11 @@ function handlers() {
 beforeEach(async () => {
   vi.useFakeTimers();
   vi.resetModules();
-  server = {
-    status: signedIn("a@example.com"),
-    usage: { "a@example.com": ok("a@example.com", 10), "b@example.com": ok("b@example.com", 70) },
-    usageDelayMs: 0,
-    forced: null,
-    nextStatus: null,
-    slowRead: null,
-    staleStatus: null,
-    slowStatus: null,
-    statusCalls: 0,
+  state = {
+    installed: true,
+    accounts: [makeAccount()],
+    flow: null,
   };
-  // A fresh import gives a fresh query cache: each test is a first page load.
   app = await loadPluginApp(() => import("../app"));
 });
 
@@ -144,303 +180,102 @@ const counts = (slot: RenderedSlot) => {
   return byMethod;
 };
 
-const click = async (slot: RenderedSlot, name: string) => {
-  fireEvent.click(slot.getByText(name));
-  await advance(100);
-};
-
-describe("request rate of the Settings section", () => {
-  it("reads status and usage once on mount, then stays quiet while open", async () => {
+describe("Antigravity multi-account Settings UI", () => {
+  it("reads status once on mount and stays completely quiet while open (no polling)", async () => {
     const slot = await mount();
-    expect(slot.getByText("Signed in as a@example.com")).toBeTruthy();
-    expect(slot.getByText(/10% used/u)).toBeTruthy();
-    expect(counts(slot)).toEqual({ status: 1, usage: 1 });
+    expect(slot.getByText("1 account · 1 ready")).toBeTruthy();
+    expect(slot.getByText("a@example.com")).toBeTruthy();
+    expect(slot.getByText("2 threads")).toBeTruthy();
+    expect(slot.getByText(/18% used/u)).toBeTruthy();
+    expect(counts(slot)).toEqual({ status: 1 });
+
     await advance(10 * 60_000);
-    expect(counts(slot)).toEqual({ status: 1, usage: 1 });
+    expect(counts(slot)).toEqual({ status: 1 });
   });
 
-  it("remounting inside the stale window reads nothing, after it re-reads each query once", async () => {
-    const first = await mount();
-    first.unmount();
-    slots.length = 0;
-    const second = await mount();
-    expect(counts(second)).toEqual({});
-    expect(second.getByText(/10% used/u)).toBeTruthy();
-    second.unmount();
-    slots.length = 0;
-
-    await advance(31_000);
-    const third = await mount();
-    // The cached limits show at once; one read of each query refreshes them.
-    expect(counts(third)).toEqual({ status: 1, usage: 1 });
-    expect(third.getByText(/10% used/u)).toBeTruthy();
-  });
-
-  it("a Refresh click is one forced usage read", async () => {
+  it("supports adding a second account with label, refreshing, disabling, and removing default account safely", async () => {
     const slot = await mount();
-    server.usage["a@example.com"] = ok("a@example.com", 55);
-    await click(slot, "Refresh");
-    expect(slot.inspection.rpcCalls.filter((call) => call.method === "usage").map((call) => call.input)).toEqual([
-      {},
-      { force: true },
-    ]);
-    expect(counts(slot)).toEqual({ status: 1, usage: 2 });
+
+    // Refresh single account
+    fireEvent.click(slot.getByText("Refresh"));
+    await advance(100);
     expect(slot.getByText(/55% used/u)).toBeTruthy();
-  });
+    expect(counts(slot)).toEqual({ status: 1, refreshUsage: 1 });
 
-  it("starting a flow reads nothing else; finishing it re-reads usage once, not status", async () => {
-    const slot = await mount();
-    await click(slot, "Switch account");
-    expect(counts(slot)).toEqual({ status: 1, usage: 1, signInStart: 1 });
-
-    server.nextStatus = signedIn("b@example.com", {
-      id: "flow-1",
-      phase: "succeeded",
-      authorizationUrl: null,
-      message: "Signed in to Antigravity.",
-      active: false,
-    });
-    fireEvent.change(slot.getByLabelText("Authorization code"), { target: { value: "4/code" } });
-    await click(slot, "Sign in");
-    expect(counts(slot)).toEqual({ status: 1, usage: 2, signInStart: 1, signInSubmit: 1 });
-    expect(slot.getByText("Signed in as b@example.com")).toBeTruthy();
-    expect(slot.getByText(/70% used/u)).toBeTruthy();
-    expect(slot.queryByText(/10% used/u)).toBeNull();
-    await advance(5 * 60_000);
-    expect(counts(slot)).toEqual({ status: 1, usage: 2, signInStart: 1, signInSubmit: 1 });
-  });
-
-  it("cancelling a flow reads no usage", async () => {
-    const slot = await mount();
-    await click(slot, "Switch account");
-    await click(slot, "Cancel");
-    expect(counts(slot)).toEqual({ status: 1, usage: 1, signInStart: 1, signInCancel: 1 });
-  });
-
-  it("signing out reads no usage and drops the cached limits", async () => {
-    const slot = await mount();
-    await click(slot, "Sign out");
-    await click(slot, "Sign out");
-    expect(counts(slot)).toEqual({ status: 1, usage: 1, signOut: 1 });
-    expect(slot.getByText("Not signed in")).toBeTruthy();
-    expect(slot.queryByText(/% used/u)).toBeNull();
-    await advance(5 * 60_000);
-    expect(counts(slot)).toEqual({ status: 1, usage: 1, signOut: 1 });
-  });
-});
-
-describe("usage per account", () => {
-  it("never shows the previous account's limits while the new account loads", async () => {
-    const slot = await mount();
-    expect(slot.getByText(/10% used/u)).toBeTruthy();
-    server.usageDelayMs = 5_000;
-    server.nextStatus = signedIn("b@example.com");
-    await click(slot, "Switch account");
-    fireEvent.change(slot.getByLabelText("Authorization code"), { target: { value: "4/code" } });
-    await click(slot, "Sign in");
-    expect(slot.getByText("Signed in as b@example.com")).toBeTruthy();
-    expect(slot.queryByText(/10% used/u)).toBeNull();
-    expect(slot.getByText("Reading Antigravity quota…")).toBeTruthy();
-    await advance(5_000);
-    expect(slot.getByText(/70% used/u)).toBeTruthy();
-  });
-
-  it("an account that changed behind the page's back starts from an empty entry", async () => {
-    (await mount()).unmount();
-    slots.length = 0;
-    // Another tab or the CLI signed in as b@example.com; the next open re-reads
-    // status (stale after 30 s) and must not show a@example.com's cached limits.
-    server.status = signedIn("b@example.com");
-    server.usageDelayMs = 5_000;
-    await advance(31_000);
-    const slot = await mount();
-    expect(slot.getByText("Signed in as b@example.com")).toBeTruthy();
-    expect(slot.queryByText(/10% used/u)).toBeNull();
-    expect(slot.getByText("Reading Antigravity quota…")).toBeTruthy();
-    await advance(5_000);
-    expect(slot.getByText(/70% used/u)).toBeTruthy();
-  });
-
-  it("shows the new account's error, not the previous account's limits", async () => {
-    const slot = await mount();
-    delete server.usage["b@example.com"];
-    server.nextStatus = signedIn("b@example.com");
-    await click(slot, "Switch account");
-    fireEvent.change(slot.getByLabelText("Authorization code"), { target: { value: "4/code" } });
-    await click(slot, "Sign in");
-    await advance(5_000);
-    expect(slot.getByText("no usage for b@example.com")).toBeTruthy();
-    expect(slot.queryByText(/10% used/u)).toBeNull();
-  });
-
-  it("a refresh answered for another account is never shown as the asking account's limits", async () => {
-    const slot = await mount();
-    server.usageDelayMs = 1_000;
-    server.usage["a@example.com"] = ok("b@example.com", 99);
-    fireEvent.click(slot.getByText("Refresh"));
-    await advance(1_000);
-    // The answer names b@example.com: it is never shown as a@example.com's limits.
-    expect(slot.queryByText(/99% used/u)).toBeNull();
-  });
-
-  it.each([
-    ["expired", { status: "expired" }, "Sign-in expired. Click Switch account to sign in again."],
-    ["error", { status: "error", message: "agy crashed" }, "agy crashed"],
-  ] as const)("a late %s answer to a refresh started under another account does not replace the new account's limits", async (_name, answer, text) => {
-    const slot = await mount();
-    server.forced = { delayMs: 3_000, answer };
-    fireEvent.click(slot.getByText("Refresh"));
+    // Add account flow
+    fireEvent.click(slot.getByText("Add account"));
+    await advance(50);
+    fireEvent.change(slot.getByLabelText("Account label (optional)"), { target: { value: "Work" } });
+    fireEvent.click(slot.getByText("Continue with Google"));
     await advance(100);
-    server.nextStatus = signedIn("b@example.com");
-    await click(slot, "Switch account");
+    expect(slot.getByText("Open sign-in page ↗")).toBeTruthy();
+
     fireEvent.change(slot.getByLabelText("Authorization code"), { target: { value: "4/code" } });
-    await click(slot, "Sign in");
-    await advance(500);
-    expect(slot.getByText("Signed in as b@example.com")).toBeTruthy();
-    expect(slot.getByText(/70% used/u)).toBeTruthy();
-    await advance(3_000);
-    expect(slot.getByText(/70% used/u)).toBeTruthy();
-    expect(slot.queryByText(text)).toBeNull();
-  });
-
-  async function signInAs(slot: RenderedSlot, email: string, button: string) {
-    server.nextStatus = signedIn(email);
-    await click(slot, button);
-    fireEvent.change(slot.getByLabelText("Authorization code"), { target: { value: "4/code" } });
-    await click(slot, "Sign in");
-    await advance(500);
-  }
-
-  it.each([
-    ["expired", { status: "expired" }, "Sign-in expired. Click Switch account to sign in again."],
-    ["error", { status: "error", message: "agy crashed" }, "agy crashed"],
-  ] as const)("a late %s answer from A does not replace A's fresh limits after A -> B -> A", async (_name, answer, text) => {
-    const slot = await mount();
-    server.forced = { delayMs: 10_000, answer };
-    fireEvent.click(slot.getByText("Refresh"));
+    fireEvent.click(slot.getByText("Sign in"));
     await advance(100);
-    await signInAs(slot, "b@example.com", "Switch account");
-    expect(slot.getByText(/70% used/u)).toBeTruthy();
-    await signInAs(slot, "a@example.com", "Switch account");
-    expect(slot.getByText("Signed in as a@example.com")).toBeTruthy();
-    expect(slot.getByText(/10% used/u)).toBeTruthy();
-    await advance(10_000);
-    expect(slot.getByText(/10% used/u)).toBeTruthy();
-    expect(slot.queryByText(text)).toBeNull();
-  });
+    expect(slot.getByText("work@example.com")).toBeTruthy();
+    expect(slot.getByText("Exhausted")).toBeTruthy();
 
-  it.each([
-    ["expired", { status: "expired" }, "Sign-in expired. Click Switch account to sign in again."],
-    ["error", { status: "error", message: "agy crashed" }, "agy crashed"],
-  ] as const)("a late %s answer from A does not replace A's limits after sign-out, remount and sign-in as A", async (_name, answer, text) => {
-    const first = await mount();
-    server.forced = { delayMs: 10_000, answer };
-    fireEvent.click(first.getByText("Refresh"));
+    // Disable first account
+    fireEvent.click(slot.getAllByText("Disable")[0]!);
     await advance(100);
-    await click(first, "Sign out");
-    await click(first, "Sign out");
-    expect(first.getByText("Not signed in")).toBeTruthy();
-    first.unmount();
-    slots.splice(slots.indexOf(first), 1);
-    const second = await mount();
-    await signInAs(second, "a@example.com", "Sign in with Google");
-    expect(second.getByText("Signed in as a@example.com")).toBeTruthy();
-    expect(second.getByText(/10% used/u)).toBeTruthy();
-    await advance(10_000);
-    expect(second.getByText(/10% used/u)).toBeTruthy();
-    expect(second.queryByText(text)).toBeNull();
-  });
+    expect(slot.getByText("Disabled")).toBeTruthy();
 
-  it("a late ordinary read for A that names B does not overwrite B's fresher limits", async () => {
-    // A's first read is slow and, when it lands, carries stale limits for B.
-    server.slowRead = { delayMs: 10_000, answer: ok("b@example.com", 99) };
-    const slot = await mount();
-    await signInAs(slot, "b@example.com", "Switch account");
-    expect(slot.getByText("Signed in as b@example.com")).toBeTruthy();
-    expect(slot.getByText(/70% used/u)).toBeTruthy();
-    await advance(10_000);
-    expect(slot.getByText(/70% used/u)).toBeTruthy();
-    expect(slot.queryByText(/99% used/u)).toBeNull();
-  });
-
-  it("never shows an ordinary usage answer that names another account", async () => {
-    server.usage["a@example.com"] = ok("b@example.com", 99);
-    const slot = await mount();
-    await advance(5_000);
-    expect(slot.getByText("Signed in as a@example.com")).toBeTruthy();
-    expect(slot.queryByText(/99% used/u)).toBeNull();
-  });
-
-  it("a read that names another account re-reads the status and then shows that account's limits", async () => {
-    // Credentials were swapped to B behind the page: the first status read is
-    // out of date (A), the usage read already answers for B.
-    server.status = signedIn("b@example.com");
-    server.staleStatus = signedIn("a@example.com");
-    const slot = await mount();
-    await advance(5_000);
-    expect(slot.getByText("Signed in as b@example.com")).toBeTruthy();
-    expect(slot.getByText(/70% used/u)).toBeTruthy();
-    expect(slot.queryByText(/Checking which account/u)).toBeNull();
-    expect(counts(slot).status).toBe(2);
-  });
-
-  it("a refresh that names another account re-reads the status and then shows that account's limits", async () => {
-    const slot = await mount();
-    expect(slot.getByText(/10% used/u)).toBeTruthy();
-    server.status = signedIn("b@example.com");
-    await click(slot, "Refresh");
-    await advance(5_000);
-    expect(slot.getByText("Signed in as b@example.com")).toBeTruthy();
-    expect(slot.getByText(/70% used/u)).toBeTruthy();
-    expect(slot.queryByText(/10% used/u)).toBeNull();
-  });
-
-  it("a mismatch that the status does not explain neither loops nor caches", async () => {
-    server.usage["a@example.com"] = ok("b@example.com", 99);
-    const slot = await mount();
-    await advance(60_000);
-    expect(slot.queryByText(/99% used/u)).toBeNull();
-    // One status read on mount, one more because of the mismatch; the usage
-    // read is not retried and nothing re-reads on its own.
-    expect(counts(slot)).toEqual({ status: 2, usage: 1 });
-  });
-
-  it("a Refresh in flight turns the button off, so clicks do not stack reads", async () => {
-    const slot = await mount();
-    server.forced = { delayMs: 3_000, answer: ok("a@example.com", 55) };
-    fireEvent.click(slot.getByText("Refresh"));
+    // Remove confirmation for default account explicitly notes disk files are kept
+    fireEvent.click(slot.getAllByText("Remove")[0]!);
+    await advance(50);
+    expect(slot.getByText(/~\/\.gemini\/antigravity-cli on disk will be kept/u)).toBeTruthy();
+    fireEvent.click(slot.getByText("Confirm remove"));
     await advance(100);
-    // The button is off while the read runs, so a second click cannot start another.
-    expect((slot.getByText("Refreshing…") as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(slot.getByText("Refreshing…"));
-    await advance(3_000);
-    expect(counts(slot)).toEqual({ status: 1, usage: 2 });
-    expect(slot.getByText(/55% used/u)).toBeTruthy();
+    expect(slot.queryByText("a@example.com")).toBeNull();
+    expect(slot.getByText("work@example.com")).toBeTruthy();
+
+    // Rename remaining account
+    fireEvent.click(slot.getByText("Rename"));
+    await advance(50);
+    fireEvent.change(slot.getByLabelText("Rename Work"), { target: { value: "Ultra Pro" } });
+    fireEvent.click(slot.getByText("Save"));
+    await advance(100);
+    expect(slot.getByText("Ultra Pro")).toBeTruthy();
+
+    // Refresh all
+    fireEvent.click(slot.getByText("Refresh all"));
+    await advance(100);
+    expect(counts(slot).refreshUsage).toBe(2);
   });
 
-  it("a status read still in flight cannot undo a finished sign-out", async () => {
-    // The mismatch makes the page re-read its status; that read is slow and
-    // answers "signed in as A", the state before the user signs out.
-    server.usage["a@example.com"] = ok("b@example.com", 99);
-    server.slowStatus = { delayMs: 5_000, answer: signedIn("a@example.com") };
+  it("shows install guidance when agy is not installed", async () => {
+    state = { installed: false, accounts: [], flow: null };
     const slot = await mount();
-    await click(slot, "Sign out");
-    await click(slot, "Sign out");
-    expect(slot.getByText("Not signed in")).toBeTruthy();
-    await advance(5_000);
-    expect(slot.getByText("Not signed in")).toBeTruthy();
-    expect(slot.queryByText(/Signed in as/u)).toBeNull();
-    expect(slot.queryByText(/% used/u)).toBeNull();
+    expect(slot.getByText("Install Antigravity CLI")).toBeTruthy();
   });
 
-  it("a status read still in flight cannot undo a finished sign-in", async () => {
-    server.usage["a@example.com"] = ok("b@example.com", 99);
-    server.slowStatus = { delayMs: 5_000, answer: signedIn("a@example.com") };
+  it("excludes expired accounts from ready count and coalesces realtime signals without polling", async () => {
+    state = {
+      installed: true,
+      accounts: [
+        makeAccount({ id: "a1", label: "Ready", email: "ok@example.com" }),
+        makeAccount({
+          id: "a2",
+          label: "ExpiredAcct",
+          email: "exp@example.com",
+          managed: true,
+          usage: { status: "expired" },
+        }),
+      ],
+      flow: null,
+    };
     const slot = await mount();
-    await signInAs(slot, "b@example.com", "Switch account");
-    expect(slot.getByText("Signed in as b@example.com")).toBeTruthy();
-    await advance(5_000);
-    expect(slot.getByText("Signed in as b@example.com")).toBeTruthy();
-    expect(slot.getByText(/70% used/u)).toBeTruthy();
+    expect(slot.getByText("2 accounts · 1 ready")).toBeTruthy();
+    expect(counts(slot)).toEqual({ status: 1 });
+
+    // Burst of realtime signals coalesces into one status refresh
+    state.accounts[0]!.label = "Updated via signal";
+    await slot.emitRealtime("antigravity:changed", { at: 1 });
+    await slot.emitRealtime("antigravity:changed", { at: 2 });
+    await slot.emitRealtime("antigravity:changed", { at: 3 });
+    await advance(300);
+    expect(counts(slot)).toEqual({ status: 2 });
+    expect(slot.getByText("Updated via signal")).toBeTruthy();
   });
 });

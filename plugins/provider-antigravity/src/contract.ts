@@ -2,35 +2,23 @@ import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
 export const PROVIDER_ID = "acp-antigravity";
+export const POOL_CHANGED_CHANNEL = "antigravity:changed";
 
-export const signInFlowSchema = z.object({
-  id: z.string(),
-  phase: z.enum(["starting", "waiting", "verifying", "succeeded", "failed"]),
-  authorizationUrl: z.string().nullable(),
-  message: z.string().nullable(),
-  active: z.boolean(),
-});
-
-export type SignInFlow = z.infer<typeof signInFlowSchema>;
-
-export const statusSchema = z.object({
-  installed: z.boolean(),
-  signedIn: z.boolean(),
-  email: z.string().nullable(),
-  flow: signInFlowSchema.nullable(),
-});
-
-export type Status = z.infer<typeof statusSchema>;
+export const usageWindowKindSchema = z.enum(["five-hour", "weekly", "custom"]);
+export const usageWindowGroupSchema = z.enum(["gemini", "third-party", "other"]);
 
 export const usageWindowSchema = z.object({
-  label: z.string(),
-  usedPercent: z.number(),
+  id: z.string().min(1),
+  label: z.string().min(1),
+  kind: usageWindowKindSchema,
+  group: usageWindowGroupSchema,
+  usedPercent: z.number().nonnegative(),
   resetsAt: z.string().nullable(),
 });
 
 export type UsageWindow = z.infer<typeof usageWindowSchema>;
 
-export const usageSchema = z.discriminatedUnion("status", [
+export const usageSnapshotSchema = z.discriminatedUnion("status", [
   z.object({
     status: z.literal("ok"),
     accountEmail: z.string().nullable(),
@@ -43,33 +31,93 @@ export const usageSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("error"), message: z.string() }),
 ]);
 
-export type UsageState = z.infer<typeof usageSchema>;
+export type UsageSnapshot = z.infer<typeof usageSnapshotSchema>;
+
+export const signInFlowSchema = z.object({
+  id: z.string(),
+  mode: z.enum(["add", "reauth"]),
+  accountId: z.string(),
+  label: z.string().nullable(),
+  phase: z.enum(["starting", "waiting", "verifying", "succeeded", "failed"]),
+  authorizationUrl: z.string().nullable(),
+  message: z.string().nullable(),
+  active: z.boolean(),
+});
+
+export type SignInFlow = z.infer<typeof signInFlowSchema>;
+
+export const accountSummarySchema = z.object({
+  id: z.string().min(1),
+  label: z.string(),
+  email: z.string().nullable(),
+  managed: z.boolean(),
+  enabled: z.boolean(),
+  signedIn: z.boolean(),
+  exhausted: z.boolean(),
+  pinnedThreadCount: z.number().int().nonnegative(),
+  createdAt: z.number().int().nonnegative(),
+  lastUsedAt: z.number().int().nonnegative().nullable(),
+  lastAssignedAt: z.number().int().nonnegative().nullable(),
+  usage: usageSnapshotSchema.nullable(),
+  observedAt: z.number().int().nonnegative().nullable(),
+});
+
+export type AccountSummary = z.infer<typeof accountSummarySchema>;
+
+export const poolStatusSchema = z.object({
+  installed: z.boolean(),
+  accounts: z.array(accountSummarySchema),
+  flow: signInFlowSchema.nullable(),
+});
+
+export type PoolStatus = z.infer<typeof poolStatusSchema>;
 
 export const appContract = defineRpcContract({
-  // `bb plugin rpc call` sends null when given no input, so the read-only
-  // methods take null as well as an object.
+  // `bb plugin rpc call` sends null when given no input, so read-only methods
+  // accept null as well as an object.
   status: {
     input: z.object({}).strict().nullable(),
-    output: statusSchema,
+    output: poolStatusSchema,
   },
-  usage: {
-    input: z.object({ force: z.boolean().optional() }).strict().nullable(),
-    output: usageSchema,
+  refreshUsage: {
+    input: z
+      .object({
+        accountId: z.string().min(1).optional(),
+        force: z.boolean().optional(),
+      })
+      .strict()
+      .nullable(),
+    output: poolStatusSchema,
   },
   signInStart: {
-    input: z.object({}).strict(),
-    output: statusSchema,
+    input: z
+      .object({
+        accountId: z.string().min(1).optional(),
+        label: z.string().max(80).optional(),
+      })
+      .strict(),
+    output: poolStatusSchema,
   },
   signInSubmit: {
     input: z.object({ flowId: z.string().min(1), response: z.string() }).strict(),
-    output: statusSchema,
+    output: poolStatusSchema,
   },
   signInCancel: {
     input: z.object({ flowId: z.string().min(1) }).strict(),
-    output: statusSchema,
+    output: poolStatusSchema,
   },
-  signOut: {
-    input: z.object({}).strict(),
-    output: statusSchema,
+  updateAccount: {
+    input: z
+      .object({
+        accountId: z.string().min(1),
+        label: z.string().max(80).optional(),
+        enabled: z.boolean().optional(),
+      })
+      .strict(),
+    output: poolStatusSchema,
+  },
+  removeAccount: {
+    input: z.object({ accountId: z.string().min(1) }).strict(),
+    output: poolStatusSchema,
   },
 });
