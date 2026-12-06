@@ -237,5 +237,11 @@ CREATE TABLE IF NOT EXISTS pr_wakes (
   , thread_id TEXT);
 CREATE INDEX IF NOT EXISTS pr_wakes_state ON pr_wakes(state, id);
 CREATE INDEX IF NOT EXISTS pr_wakes_url ON pr_wakes(url, id);
+CREATE TABLE IF NOT EXISTS question_tool_roles (
+    thread_id TEXT PRIMARY KEY, published INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS worker_question_notices (
+    interaction_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, sender TEXT NOT NULL, body TEXT
+);
 CREATE INDEX IF NOT EXISTS projects_by_coordinator ON projects(coordinator_thread_id);
 `;

@@ -261,6 +261,14 @@ export default async function plugin(bb: BbPluginApi) {
     questions_submit: (input) => service.submit(input),
   });
 
+  // Initiatives sets initiativeWorker in the Questions namespace for active workers.
+  bb.agents.configure(({ thread, pluginMetadata }) => ({
+    tools: thread.parentThreadId !== null || pluginMetadata.role === "worker" || pluginMetadata.initiativeWorker === true
+      ? []
+      : ["questions_ask", "questions_image", "questions_read", "questions_summary"],
+    skills: [],
+  }));
+
   const askInstructions = [
     "Use questions_ask when you need several answers from the user before you continue.",
     "The call waits for the user on providers that support long tool calls. On Cursor and other configured short-timeout providers, it returns status waiting immediately; end your turn and wait for the answers as a new message. Do not poll or ask again. The native BB prompt renews hourly until submission, cancellation, or plugin reload. Questions are required unless optional is true. The user submits a complete round, not partial answers.",

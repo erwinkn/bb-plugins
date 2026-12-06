@@ -23,6 +23,7 @@ export function harness(changed = vi.fn()) {
     get: vi.fn(async ({ threadId }) => ({ id: threadId, projectId: "repo", status: "idle" })),
     stop: vi.fn(async () => ({ ok: true })),
     archive: vi.fn(async () => ({ ok: true })),
+    updatePluginMetadata: vi.fn(async () => ({})),
     unarchive: vi.fn(async () => ({ ok: true })),
     list: vi.fn(async () => []),
   };

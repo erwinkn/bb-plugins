@@ -396,6 +396,19 @@ export class Lifecycle {
         this.warn(error);
       }
   }
+  private recentMessages: { sender: string; target: string; text: string; at: number }[] = [];
+  private pruneMessages() {
+    this.recentMessages = this.recentMessages.filter((m) => Date.now() - m.at <= 60_000);
+  }
+  alreadyAsked(sender: string, target: string, titles: string[]) {
+    this.pruneMessages();
+    const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}_]+|[^\s]/gu)?.join(" ") ?? "";
+    const messages = this.recentMessages.filter((m) => m.sender === sender && m.target === target);
+    return titles.every((title) => {
+      const phrase = words(title.trim().replace(/[?？]$/, ""));
+      return phrase.length > 0 && messages.some((m) => (" " + words(m.text) + " ").includes(" " + phrase + " "));
+    });
+  }
   async message(id: string, c: z.infer<typeof a.message>, sender: string) {
     const p = this.open(id);
     if (["coordinator", "lead"].includes(c.to)) {
@@ -410,7 +423,12 @@ export class Lifecycle {
         if (typeof reply === "string" && reply.startsWith("thr_") && this.member(reply)?.projectId === id)
           target = reply;
       }
-      return this.send(target, c.text, sender);
+      const delivery = await this.send(target, c.text, sender);
+      if (target === p.coordinator_thread_id && this.member(sender)?.worker) {
+        this.pruneMessages();
+        this.recentMessages.push({ sender, target, text: c.text, at: Date.now() });
+      }
+      return delivery;
     }
     const w = num(c.to, "W");
     const row = this.q(

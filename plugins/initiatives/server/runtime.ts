@@ -1,4 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { syncQuestionTools } from "./question-tools";
+import { workerQuestions } from "./worker-questions";
 import { Lifecycle, input } from "./lifecycle";
 import { GithubPrs } from "./prs";
 import { runningBgjobs } from "./bgjobs";
@@ -30,6 +32,8 @@ export function runtime(
   let jobs: ReadonlyMap<string, number> = new Map(),
     stopped = false,
     sweeping = false;
+  const publishRoles = syncQuestionTools(life);
+  const retryQuestions = workerQuestions(bb, life);
   const attempts = new Set<string>(),
     outages = life.outages;
   const claimed = new Set<string>();
@@ -298,6 +302,8 @@ export function runtime(
           .catch(() => {
             jobs = new Map();
           }),
+        publishRoles().catch(warn),
+        retryQuestions().catch(warn),
         life.flushReports().catch(warn),
         life.reconcileDeliveries().catch(warn),
         prs.poll().catch(warn),
@@ -308,6 +314,7 @@ export function runtime(
   }
   const timer = setInterval(() => void sweep(), 60_000);
   return {
+    publishRoles,
     childPage,
     sweep,
     dispose() {

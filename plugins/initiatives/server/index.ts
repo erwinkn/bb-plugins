@@ -31,6 +31,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (structural && !timer)
       timer = setTimeout(() => {
         timer = undefined;
+        void rt.publishRoles().catch((e) => bb.log.warn(String(e)));
         void bb.sdk.plugins
           .callRpc({
             pluginId: "sidebar",

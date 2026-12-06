@@ -242,6 +242,8 @@ a guarantee.
 
 ## Desired upstream changes
 
+- Give plugins a per-thread way to route provider questions to a coordinator before BB opens a prompt. In 0.51.0, a native question that requires a fixed choice cannot be dismissed through the SDK.
+
 Custom thread lists need a public way to warm BB's thread detail and timeline
 cache on hover or focus. SDK 0.6.157 exposes thread navigation and row
 metadata. The fork's cancellable hover prefetch has no public equivalent.

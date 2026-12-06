@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { createFakePluginHost, makeQueueEntry, makeThreadResponse, experimental_scanPublicSdkOnly } from "@get-bb/plugin-sdk/testing";
+import { createFakePluginHost, makePluginAgentConfigurationContext, makeQueueEntry, makeThreadResponse, experimental_scanPublicSdkOnly } from "@get-bb/plugin-sdk/testing";
 import plugin from "../server";
 import { MIGRATIONS, QuestionsStore } from "../server/store";
 import { QuestionsService } from "../server/service";
@@ -68,6 +68,21 @@ async function setup(beforePlugin?: (host: ReturnType<typeof createFakePluginHos
 }
 
 describe("Questions backend", () => {
+  it("only exposes Questions tools on top-level threads without a worker role", async () => {
+    const { harness } = await setup();
+    const names = async (parentThreadId: string | null, pluginMetadata = {}) => {
+      const ctx = makePluginAgentConfigurationContext({ thread: { parentThreadId }, pluginMetadata });
+      const config = await harness.behavior.resolveAgentConfiguration(ctx);
+      return config.tools.map((tool) => tool.name).sort();
+    };
+    const tools = ["questions_ask", "questions_image", "questions_read", "questions_summary"];
+    expect(await names(null)).toEqual(tools);
+    expect(await names(null, { role: "coordinator" })).toEqual(tools);
+    expect(await names("parent")).toEqual([]);
+    expect(await names(null, { initiativeWorker: true })).toEqual([]);
+    expect(await names(null, { role: "worker" })).toEqual([]);
+  });
+
   it.each(["panel", "inline"])("holds the native %s prompt for Cursor after the tool returns", async (mode) => {
     const h = await setup(({ harness }) => {
       harness.sdk.stub("threads.get", async ({ threadId }: { threadId: string }) => makeThreadResponse({ id: threadId, providerId: "acp-cursor", projectId: "proj_t" }));
