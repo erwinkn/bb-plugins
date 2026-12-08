@@ -1,5 +1,5 @@
 /* Initiatives plugin styles: container queries, sidebar-compatible 8-step hue wheel,
-   a semantic oklch palette, and native <dialog> chrome. */
+   a semantic oklch palette, and the portaled dialog's chrome. */
 .initiatives { container-type: inline-size; color: var(--foreground); background: var(--background); }
 
 /* Project accent: the sidebar's 8-step hue wheel at the host's file-link lightness. */
@@ -12,8 +12,8 @@
    Hues follow plugins/theme's role tokens: agents 295, commands 200, files 250, done 155, errors 22, attention 70.
    A hue class (.ini-violet) only sets --ini-h; .ini-tint (text + surface + border), .ini-ink (text),
    .ini-bar (left accent) and .ini-hover-tint apply it. */
-.initiatives { --ini-l: 0.49; --ini-c: 0.135; }
-.dark .initiatives, .initiatives.dark { --ini-l: 0.8; --ini-c: 0.12; }
+.initiatives, .ini-dialog-backdrop { --ini-l: 0.49; --ini-c: 0.135; }
+.dark .initiatives, .initiatives.dark, .dark .ini-dialog-backdrop { --ini-l: 0.8; --ini-c: 0.12; }
 .ini-success { --ini-h: 155; } .ini-warning { --ini-h: 50; } .ini-attention { --ini-h: 68; } .ini-danger { --ini-h: 18; }
 .ini-info { --ini-h: 242; } .ini-violet { --ini-h: 295; } .ini-cyan { --ini-h: 205; } .ini-indigo { --ini-h: 272; }
 .ini-coral { --ini-h: 38; } .ini-teal { --ini-h: 175; }
@@ -24,12 +24,17 @@ button.ini-tint:not(:disabled):hover { background-color: color-mix(in oklab, var
 .ini-bar { box-shadow: inset 3px 0 0 var(--ini-fg); }
 .ini-danger-card { border-color: color-mix(in oklab, var(--destructive) 32%, var(--border)); }
 
-dialog.ini-dialog {
-  width: min(34rem, calc(100vw - 2rem)); max-height: min(85vh, 46rem); margin: auto; padding: 0; overflow: hidden;
+/* Portaled to <body> (not .initiatives), so it carries the palette tokens itself. z-40: above the panel's
+   header (z-20) and menu (z-30), below BB's popovers (z-50) such as the model picker's menu. */
+.ini-dialog-backdrop {
+  position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 1rem;
+  background: rgb(0 0 0 / 0.52); backdrop-filter: blur(2px);
+}
+.ini-dialog {
+  width: min(34rem, calc(100vw - 2rem)); max-height: min(85vh, 46rem); overflow: hidden; outline: none;
   border-radius: 0.75rem; border: 1px solid var(--border); background: var(--card); color: var(--foreground);
   box-shadow: var(--shadow-xl, 0 20px 45px -12px rgb(0 0 0 / 0.45));
 }
-dialog.ini-dialog::backdrop { background: rgb(0 0 0 / 0.52); backdrop-filter: blur(2px); }
 
 .ini-panel-inner { max-width: 64rem; margin-inline: auto; width: 100%; }
 .ini-header-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.625rem; }

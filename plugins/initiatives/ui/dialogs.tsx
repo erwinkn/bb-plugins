@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { experimental_ProviderModelPicker as Picker, type ExperimentalProviderModelPickerValue } from "@get-bb/plugin-sdk/app";
 import { DEFAULT_PROFILES, parseProfiles, REASONING_LEVELS, type Profile, type ReasoningLevel } from "../shared/types";
@@ -17,7 +18,7 @@ const META: Record<DialogKind, { title: string; icon: string; confirm: string; d
 export function Dialog({ kind, data, thread, onClose, onCreated }: {
   kind: DialogKind; data?: FullOverview; thread?: string; onClose: () => void; onCreated?: (id: string) => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null), api = useApi(), id = data?.project.id;
+  const ref = useRef<HTMLDivElement>(null), api = useApi(), id = data?.project.id;
   const [text, setText] = useState(""), [name, setName] = useState(""), [members, setMembers] = useState<string[]>([]), [picked, setPicked] = useState<Profile>();
   const inventory = useQuery({ ...queries.inventory(api), enabled: kind === "create" });
   const defaults = useQuery({ ...queries.defaults(api), enabled: kind === "replace" });
@@ -42,10 +43,18 @@ export function Dialog({ kind, data, thread, onClose, onCreated }: {
     refetchInterval: (q) => (draft && !q.state.data ? 5000 : false),
   });
   useEffect(() => { if (result.data) { setText(result.data); setDraft(undefined); } }, [result.data]);
+  // A portaled overlay, not a native <dialog>: showModal() puts the dialog in the Top Layer and makes
+  // everything outside it inert, so BB's popovers (the model picker's menu, portaled to <body> at z-50)
+  // would render behind the backdrop. The overlay sits at z-40: above our header and menu, below BB's popovers.
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
-    const d = ref.current!;
-    if (!d.open) d.showModal();
-    return () => { if (d.open) d.close(); };
+    const previous = document.activeElement as HTMLElement | null, box = ref.current!;
+    if (!box.contains(document.activeElement)) box.focus();
+    // An open popover inside the dialog (the picker's menu) handles Escape first and marks it handled.
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); close.current(); } };
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("keydown", onKey); previous?.focus?.(); };
   }, []);
 
   const write = useCommand(id), meta = META[kind];
@@ -60,10 +69,9 @@ export function Dialog({ kind, data, thread, onClose, onCreated }: {
     });
   }
 
-  return (
-    <dialog ref={ref} aria-label={meta.title} className="ini-dialog"
-      onCancel={(e) => { e.preventDefault(); onClose(); }}
-      onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+  return createPortal(
+    <div className="ini-dialog-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={meta.title} tabIndex={-1} className="ini-dialog">
       <form className="flex max-h-[85vh] flex-col" onSubmit={(e) => { e.preventDefault(); confirm(); }}>
         <header className="flex items-center justify-between gap-3 border-b border-border px-5 py-3.5">
           <div className="flex items-center gap-2.5">
@@ -147,6 +155,8 @@ export function Dialog({ kind, data, thread, onClose, onCreated }: {
           </Btn>
         </footer>
       </form>
-    </dialog>
+      </div>
+    </div>,
+    document.body,
   );
 }

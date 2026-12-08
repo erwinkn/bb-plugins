@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { afterEach, expect, test, vi } from "vitest";
 import type { FullOverview } from "../shared/contract";
@@ -27,20 +27,6 @@ afterEach(() => {
   resetQueryClient();
   localStorage.clear();
   vi.useRealTimers();
-});
-Object.defineProperties(HTMLDialogElement.prototype, {
-  showModal: {
-    configurable: true,
-    value: function (this: HTMLDialogElement) {
-      this.open = true;
-    },
-  },
-  close: {
-    configurable: true,
-    value: function (this: HTMLDialogElement) {
-      this.open = false;
-    },
-  },
 });
 function mount(data = overview) {
   const rpc = {
@@ -73,7 +59,7 @@ test("four tabs and a separate confirmation dialog", async () => {
     );
     fireEvent.click(slot.getByLabelText("Initiative actions"));
     fireEvent.click(slot.getByText("Replace Coordinator…"));
-    expect(slot.getByRole("dialog", { name: "Replace Coordinator" }).closest(".menu")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Replace Coordinator" }).closest(".menu")).toBeNull();
     expect(rpc.draft).not.toHaveBeenCalled();
     fireEvent.click(slot.getByText("Cancel"));
     fireEvent.click(slot.getByLabelText("Initiative actions"));
@@ -82,6 +68,41 @@ test("four tabs and a separate confirmation dialog", async () => {
     await waitFor(() =>
       expect(rpc.command).toHaveBeenCalledWith({ projectId: "p", command: { action: "archive" } }),
     );
+  } finally {
+    slot.unmount();
+  }
+});
+test("the dialog is a portaled overlay that leaves BB's popovers above it", async () => {
+  const { slot } = mount();
+  const open = () => {
+    fireEvent.click(slot.getByLabelText("Initiative actions"));
+    fireEvent.click(slot.getByText("Archive Initiative…"));
+    return screen.getByRole("dialog", { name: "Confirm Archive" });
+  };
+  try {
+    await slot.findByText("Adventure");
+    // Not a native <dialog>: showModal() would lift it into the Top Layer, above the picker's z-50 menu.
+    const dialog = open();
+    expect(dialog).not.toBeInstanceOf(HTMLDialogElement);
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(dialog.parentElement?.className).toBe("ini-dialog-backdrop");
+    expect(dialog.parentElement?.parentElement).toBe(document.body);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    // Escape already handled by a popover inside the dialog (the picker's menu) leaves the dialog open.
+    const handled = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    handled.preventDefault();
+    document.dispatchEvent(handled);
+    expect(screen.getByRole("dialog", { name: "Confirm Archive" })).toBe(dialog);
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // A click inside the box keeps it; a click on the backdrop closes it.
+    const again = open();
+    fireEvent.click(again);
+    expect(screen.getByRole("dialog", { name: "Confirm Archive" })).toBe(again);
+    fireEvent.click(again.parentElement!);
+    expect(screen.queryByRole("dialog")).toBeNull();
   } finally {
     slot.unmount();
   }
