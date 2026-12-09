@@ -3,7 +3,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { createAntigravityCli } from "./src/cli.js";
 import { appContract, POOL_CHANGED_CHANNEL, PROVIDER_ID } from "./src/contract.js";
 import { LocalHostResolver } from "./src/local-host.js";
-import { AntigravityPool } from "./src/pool.js";
+import { AntigravityPool, rateLimitFromTurnFailure } from "./src/pool.js";
 import { registerUsageSource } from "./src/usage-source.js";
 
 const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
@@ -32,6 +32,17 @@ export default async function antigravityPlugin(bb: BbPluginApi): Promise<void> 
     pluginDataDir,
     onChanged: () => bb.realtime.publish(POOL_CHANGED_CHANNEL, { at: Date.now() }),
     logWarn: (message) => bb.log.warn(message),
+    logInfo: (message) => bb.log.info(message),
+    resolveProviderThreadId: async (threadId, signal) => {
+      const [row] = await bb.sdk.threads.events.list({
+        threadId,
+        types: ["thread/identity"],
+        order: "desc",
+        limit: "1",
+        signal,
+      });
+      return row?.type === "thread/identity" ? row.data.providerThreadId : null;
+    },
   });
 
   await pool.initialize();
@@ -56,6 +67,16 @@ export default async function antigravityPlugin(bb: BbPluginApi): Promise<void> 
 
   bb.events.on("thread.deleted", async ({ thread }) => {
     await pool.unpinThread(thread.id);
+  });
+
+  // A turn that fails on quota benches its account at once, so BB's retry or the
+  // next turn resumes the session on a healthy account. Only pinned threads (ones
+  // this plugin routed) count; the pool ignores every other thread.
+  bb.events.on("turn.failed", (event) => {
+    const rateLimit = rateLimitFromTurnFailure(event, PROVIDER_ID);
+    if (rateLimit) {
+      pool.noteThreadRateLimit({ threadId: event.threadId, resetsAtMs: rateLimit.resetsAtMs });
+    }
   });
 
   registerUsageSource(bb, pool, localHost);

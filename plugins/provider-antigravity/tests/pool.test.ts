@@ -9,7 +9,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultAppDataDir, tokenFileInDir, type UsageRunner } from "../src/agy.js";
 import type { UsageSnapshot } from "../src/contract.js";
 import { LocalHostResolver, isLocalHostEntry } from "../src/local-host.js";
-import { AntigravityPool, selectBestAccount, type StoredAccount } from "../src/pool.js";
+import { AntigravityPool, rateLimitFromTurnFailure, selectBestAccount, type StoredAccount } from "../src/pool.js";
+import { copySessionFiles } from "../src/session-carryover.js";
 import antigravityPlugin from "../server.js";
 
 const AUTH_URL =
@@ -951,5 +952,544 @@ describe("agy error output", () => {
     expect(flow?.phase).toBe("failed");
     expect(flow?.message).toBe("Login was cancelled.");
     pool.dispose();
+  });
+});
+
+describe("Pinned-thread failover and session carryover", () => {
+  const T0 = Date.parse("2026-12-05T01:00:00.000Z");
+  const HEALTHY = usageJson(0.8, 0.8);
+  const EXHAUSTED = usageJson(0.005, 0.5);
+
+  async function seedAccounts(kv: PluginKvStorage, ids: string[]): Promise<Record<string, string>> {
+    const root = await tmpDir("agy-accts-");
+    const dirsById: Record<string, string> = {};
+    for (const id of ids) {
+      dirsById[id] = path.join(root, id);
+      await writeToken(dirsById[id]!, `${id}@example.com`, `rt-${id}`);
+    }
+    await kv.set("antigravity:accounts:v1", {
+      version: 1,
+      defaultUnlinked: true,
+      accounts: ids.map((id, index) => ({
+        id,
+        label: id,
+        email: `${id}@example.com`,
+        appDataDir: dirsById[id],
+        managed: false,
+        enabled: true,
+        createdAt: index + 1,
+        lastUsedAt: null,
+        lastAssignedAt: null,
+      })),
+      usageCache: {},
+    });
+    return dirsById;
+  }
+
+  async function writeSession(dir: string, sessionId: string, marker: string): Promise<void> {
+    await mkdir(path.join(dir, "conversations"), { recursive: true });
+    await writeFile(path.join(dir, "conversations", `${sessionId}.db`), `db:${marker}`);
+    await writeFile(path.join(dir, "conversations", `${sessionId}.db-wal`), `wal:${marker}`);
+    await writeFile(path.join(dir, "conversations", `${sessionId}.db-shm`), `shm:${marker}`);
+    await mkdir(path.join(dir, "brain", sessionId, "scratch"), { recursive: true });
+    await writeFile(path.join(dir, "brain", sessionId, "scratch", "notes.md"), `brain:${marker}`);
+  }
+
+  async function exists(target: string): Promise<boolean> {
+    return access(target).then(
+      () => true,
+      () => false,
+    );
+  }
+
+  async function setup(
+    ids: string[],
+    deps: Partial<ConstructorParameters<typeof AntigravityPool>[0]> = {},
+  ) {
+    const kv = createMemoryKv();
+    const dirsById = await seedAccounts(kv, ids);
+    const usageByDir = new Map<string, string>(Object.values(dirsById).map((d) => [d, HEALTHY]));
+    const clock = { now: T0 };
+    const runUsage = vi.fn<UsageRunner>(async (_cmd, dir) => ({
+      code: 0,
+      stdout: usageByDir.get(dir) ?? HEALTHY,
+      stderr: "",
+    }));
+    const pool = new AntigravityPool({
+      kv,
+      pluginDataDir: await tmpDir("agy-data-"),
+      home: await tmpDir("agy-home-"),
+      now: () => clock.now,
+      basePath: () => "/usr/bin:/bin",
+      resolveAgy: async () => "/usr/local/bin/agy",
+      runUsage,
+      ...deps,
+    });
+    await pool.initialize();
+    const setUsage = async (id: string, stdout: string) => {
+      usageByDir.set(dirsById[id]!, stdout);
+      await pool.refreshUsage({ accountId: id, force: true });
+    };
+    const route = async (threadId: string) => {
+      const env = await pool.contributeEnv({ threadId, projectId: "proj_1", hostId: "local" });
+      return env.find((e) => e.name === "ANTIGRAVITY_APP_DATA_DIR")?.value ?? null;
+    };
+    return { kv, pool, dirsById, clock, runUsage, setUsage, route };
+  }
+
+  it("moves a pinned thread off an exhausted account, persists the pin and carries the session over without overwriting", async () => {
+    const sessions: Record<string, string> = { thr_1: "sess-1", thr_2: "sess-2" };
+    const { kv, pool, dirsById, setUsage, route } = await setup(["a", "b"], {
+      resolveProviderThreadId: async (threadId) => sessions[threadId] ?? null,
+    });
+    await setUsage("a", HEALTHY);
+    await setUsage("b", usageJson(0.6, 0.6));
+    const dirA = dirsById.a!;
+    const dirB = dirsById.b!;
+
+    expect(await route("thr_1")).toBe(dirA);
+    expect(await route("thr_2")).toBe(dirA);
+    await writeSession(dirA, "sess-1", "a1");
+    await writeSession(dirA, "sess-2", "a2");
+    // b already holds its own copy of sess-2: it must survive untouched.
+    await mkdir(path.join(dirB, "conversations"), { recursive: true });
+    await writeFile(path.join(dirB, "conversations", "sess-2.db"), "db:b2");
+
+    await setUsage("a", EXHAUSTED);
+    expect(await route("thr_1")).toBe(dirB);
+    expect(await route("thr_2")).toBe(dirB);
+    expect(pool.getPinnedAccountId("thr_1")).toBe("b");
+
+    const status = await pool.status();
+    expect(status.accounts.find((a) => a.id === "a")!.pinnedThreadCount).toBe(0);
+    expect(status.accounts.find((a) => a.id === "b")!.pinnedThreadCount).toBe(2);
+    const pins = await kv.get<{ pins: Record<string, { accountId: string }> }>("antigravity:pins:v1");
+    expect(pins!.pins.thr_1!.accountId).toBe("b");
+
+    const conv = path.join(dirB, "conversations");
+    expect(await readFile(path.join(conv, "sess-1.db"), "utf8")).toBe("db:a1");
+    expect(await readFile(path.join(conv, "sess-1.db-wal"), "utf8")).toBe("wal:a1");
+    // -shm is the live process's index; SQLite rebuilds it from the WAL.
+    expect(await exists(path.join(conv, "sess-1.db-shm"))).toBe(false);
+    expect((await stat(path.join(conv, "sess-1.db"))).mode & 0o777).toBe(0o600);
+    expect(await readFile(path.join(dirB, "brain", "sess-1", "scratch", "notes.md"), "utf8")).toBe("brain:a1");
+
+    expect(await readFile(path.join(conv, "sess-2.db"), "utf8")).toBe("db:b2");
+    expect(await exists(path.join(conv, "sess-2.db-wal"))).toBe(false);
+    expect(await exists(path.join(dirB, "brain", "sess-2"))).toBe(false);
+    // The source session stays where it was.
+    expect(await readFile(path.join(dirA, "conversations", "sess-1.db"), "utf8")).toBe("db:a1");
+    pool.dispose();
+  });
+
+  it("keeps the pin while the pinned account is healthy, and when every account is exhausted", async () => {
+    const carryOverSession = vi.fn(async () => ({ copied: [], skipped: null }));
+    const { pool, dirsById, setUsage, route } = await setup(["a", "b"], {
+      resolveProviderThreadId: async () => "sess-1",
+      carryOverSession,
+    });
+    await setUsage("a", HEALTHY);
+    await setUsage("b", usageJson(0.9, 0.9));
+    expect(await route("thr_1")).toBe(dirsById.b);
+
+    // `a` now has more headroom than `b`, but `b` is still healthy: no move.
+    await setUsage("b", usageJson(0.3, 0.3));
+    expect(await route("thr_1")).toBe(dirsById.b);
+
+    // Everything exhausted, `a` resets sooner: staying beats thrashing sessions.
+    await setUsage("a", usageJson(0.005, 0.5, "2026-12-05T02:00:00Z"));
+    await setUsage("b", usageJson(0.005, 0.5, "2026-12-05T04:00:00Z"));
+    expect(await route("thr_1")).toBe(dirsById.b);
+    expect(pool.getPinnedAccountId("thr_1")).toBe("b");
+    expect(carryOverSession).not.toHaveBeenCalled();
+    pool.dispose();
+  });
+
+  it("benches an account on a live rate limit so the next turn moves before the usage poll catches up", async () => {
+    const { pool, dirsById, clock, runUsage, setUsage, route } = await setup(["a", "b"]);
+    await setUsage("a", HEALTHY);
+    await setUsage("b", usageJson(0.6, 0.6));
+    expect(await route("thr_1")).toBe(dirsById.a);
+    runUsage.mockClear();
+
+    expect(pool.noteThreadRateLimit({ threadId: "thr_unknown", resetsAtMs: null })).toBeNull();
+    // A reset an hour and a half away is capped to MAX_RATE_LIMIT_COOLDOWN_MS (1 h).
+    expect(pool.noteThreadRateLimit({ threadId: "thr_1", resetsAtMs: T0 + 90 * 60_000 })).toBe("a");
+    // The usage poll still reads `a` as healthy, yet the thread moves at once.
+    expect(await route("thr_1")).toBe(dirsById.b);
+    expect(runUsage.mock.calls.some(([, dir]) => dir === dirsById.a)).toBe(true);
+    // New threads avoid the benched account too.
+    expect(await route("thr_2")).toBe(dirsById.b);
+
+    clock.now = T0 + 61 * 60_000;
+    expect(await route("thr_3")).toBe(dirsById.a);
+    pool.dispose();
+  });
+
+  it("still switches accounts when the session lookup hangs or the copy fails", async () => {
+    const warns: string[] = [];
+    const hanging = await setup(["a", "b"], {
+      resolveProviderThreadId: () => new Promise<string | null>(() => {}),
+      carryoverTimeoutMs: 50,
+      logWarn: (message) => warns.push(message),
+    });
+    await hanging.setUsage("a", HEALTHY);
+    await hanging.setUsage("b", usageJson(0.6, 0.6));
+    expect(await hanging.route("thr_1")).toBe(hanging.dirsById.a);
+    await hanging.setUsage("a", EXHAUSTED);
+    const started = Date.now();
+    expect(await hanging.route("thr_1")).toBe(hanging.dirsById.b);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(warns.some((w) => /took over 50 ms/.test(w))).toBe(true);
+    hanging.pool.dispose();
+
+    const failing = await setup(["a", "b"], {
+      resolveProviderThreadId: async () => "sess-1",
+      carryOverSession: async () => {
+        throw new Error("EACCES: permission denied");
+      },
+      logWarn: (message) => warns.push(message),
+    });
+    await failing.setUsage("a", HEALTHY);
+    await failing.setUsage("b", usageJson(0.6, 0.6));
+    expect(await failing.route("thr_1")).toBe(failing.dirsById.a);
+    await failing.setUsage("a", EXHAUSTED);
+    expect(await failing.route("thr_1")).toBe(failing.dirsById.b);
+    expect(warns.some((w) => /Could not copy .*EACCES/.test(w))).toBe(true);
+    failing.pool.dispose();
+  });
+
+  it("carries the session over when a thread is re-pinned by hand, and refuses unsafe session ids", async () => {
+    const sessions: Record<string, string> = { thr_1: "sess-1", thr_evil: "../../etc" };
+    const { pool, dirsById, setUsage, route } = await setup(["a", "b"], {
+      resolveProviderThreadId: async (threadId) => sessions[threadId] ?? null,
+    });
+    await setUsage("a", HEALTHY);
+    await setUsage("b", usageJson(0.6, 0.6));
+    expect(await route("thr_1")).toBe(dirsById.a);
+    await writeSession(dirsById.a!, "sess-1", "a1");
+
+    await pool.pinThread("thr_1", "b");
+    expect(pool.getPinnedAccountId("thr_1")).toBe("b");
+    expect(await readFile(path.join(dirsById.b!, "conversations", "sess-1.db"), "utf8")).toBe("db:a1");
+    expect(await exists(path.join(dirsById.b!, "brain", "sess-1", "scratch", "notes.md"))).toBe(true);
+
+    expect(await route("thr_evil")).toBe(dirsById.a);
+    await pool.pinThread("thr_evil", "b");
+    expect(await exists(path.join(dirsById.b!, "etc"))).toBe(false);
+    pool.dispose();
+  });
+});
+
+describe("Pinned-thread failover edge cases", () => {
+  const T0 = Date.parse("2026-12-05T01:00:00.000Z");
+  const HEALTHY = usageJson(0.8, 0.8);
+
+  async function setup(deps: Partial<ConstructorParameters<typeof AntigravityPool>[0]> = {}) {
+    const kv = createMemoryKv();
+    const root = await tmpDir("agy-edge-");
+    const dirsById: Record<string, string> = { a: path.join(root, "a"), b: path.join(root, "b") };
+    for (const id of ["a", "b"]) await writeToken(dirsById[id]!, `${id}@example.com`, `rt-${id}`);
+    await kv.set("antigravity:accounts:v1", {
+      version: 1,
+      defaultUnlinked: true,
+      accounts: ["a", "b"].map((id, index) => ({
+        id,
+        label: id,
+        email: `${id}@example.com`,
+        appDataDir: dirsById[id],
+        managed: false,
+        enabled: true,
+        createdAt: index + 1,
+        lastUsedAt: null,
+        lastAssignedAt: null,
+      })),
+      usageCache: {},
+    });
+    const answers = new Map<string, { code: number; stdout: string; stderr: string }>();
+    const clock = { now: T0 };
+    const pool = new AntigravityPool({
+      kv,
+      pluginDataDir: await tmpDir("agy-data-"),
+      home: await tmpDir("agy-home-"),
+      now: () => clock.now,
+      basePath: () => "/usr/bin:/bin",
+      resolveAgy: async () => "/usr/local/bin/agy",
+      runUsage: async (_cmd, dir) => answers.get(dir) ?? { code: 0, stdout: HEALTHY, stderr: "" },
+      resolveProviderThreadId: async () => "sess-1",
+      ...deps,
+    });
+    await pool.initialize();
+    const setUsage = async (id: string, answer: { code: number; stdout: string; stderr: string }) => {
+      answers.set(dirsById[id]!, answer);
+      await pool.refreshUsage({ accountId: id, force: true });
+    };
+    const ok = (stdout: string) => ({ code: 0, stdout, stderr: "" });
+    const failing = { code: 1, stdout: "", stderr: "Error: backend unavailable" };
+    const route = async (threadId: string) =>
+      (await pool.contributeEnv({ threadId, projectId: "p", hostId: "local" })).find(
+        (e) => e.name === "ANTIGRAVITY_APP_DATA_DIR",
+      )?.value ?? null;
+    return { pool, dirsById, clock, setUsage, ok, failing, route };
+  }
+
+  it("moves off a degraded account, but never from an exhausted one onto a degraded one", async () => {
+    const carryOverSession = vi.fn(async () => ({ copied: [], skipped: null }));
+    const { pool, dirsById, setUsage, ok, failing, route } = await setup({ carryOverSession });
+    await setUsage("b", ok(usageJson(0.6, 0.6)));
+    expect(await route("thr_1")).toBe(dirsById.a);
+    await setUsage("a", failing);
+    expect(await route("thr_1")).toBe(dirsById.b);
+    expect(carryOverSession).toHaveBeenCalledTimes(1);
+
+    await setUsage("a", failing);
+    expect(await route("thr_2")).toBe(dirsById.b);
+    await setUsage("b", ok(usageJson(0.005, 0.5)));
+    // b is exhausted, a is degraded: stay.
+    expect(await route("thr_2")).toBe(dirsById.b);
+    pool.dispose();
+  });
+
+  it("carries the session over when the pinned account is disabled", async () => {
+    const carryOverSession = vi.fn(async () => ({ copied: [], skipped: null }));
+    const { pool, dirsById, route } = await setup({ carryOverSession });
+    expect(await route("thr_1")).toBe(dirsById.a);
+    await pool.updateAccount({ accountId: "a", enabled: false });
+    expect(await route("thr_1")).toBe(dirsById.b);
+    expect(carryOverSession).toHaveBeenCalledWith(
+      expect.objectContaining({ providerThreadId: "sess-1", fromDir: dirsById.a, toDir: dirsById.b }),
+    );
+    pool.dispose();
+  });
+
+  it("makes concurrent env requests and manual pins wait for an in-flight copy, and runs moves of one thread in order", async () => {
+    const events: string[] = [];
+    const carryOverSession = vi.fn(async ({ toDir }: { toDir: string }) => {
+      events.push(`start:${path.basename(toDir)}`);
+      await new Promise((r) => setTimeout(r, 60));
+      events.push(`end:${path.basename(toDir)}`);
+      return { copied: [], skipped: null };
+    });
+    const { pool, dirsById, route } = await setup({ carryOverSession });
+    expect(await route("thr_1")).toBe(dirsById.a);
+
+    // A turn that starts while a manual re-pin is copying waits for the copy.
+    const pinning = pool.pinThread("thr_1", "b").then(() => events.push("pinned"));
+    const routed = route("thr_1").then((dir) => events.push(`routed:${path.basename(String(dir))}`));
+    await Promise.all([pinning, routed]);
+    expect(events.slice(0, 2)).toEqual(["start:b", "end:b"]);
+    expect(new Set(events.slice(2))).toEqual(new Set(["pinned", "routed:b"]));
+
+    // Two quick moves: the second copy starts only once the first has landed.
+    events.length = 0;
+    await Promise.all([pool.pinThread("thr_1", "a"), pool.pinThread("thr_1", "b")]);
+    expect(events).toEqual(["start:a", "end:a", "start:b", "end:b"]);
+    pool.dispose();
+  });
+
+  it("benches a rate-limited account for 5 minutes when the failure names no reset", async () => {
+    const { pool, dirsById, clock, setUsage, ok, route } = await setup();
+    await setUsage("b", ok(usageJson(0.6, 0.6)));
+    expect(await route("thr_1")).toBe(dirsById.a);
+    pool.noteThreadRateLimit({ threadId: "thr_1", resetsAtMs: null });
+    clock.now = T0 + 4 * 60_000;
+    expect(await route("thr_2")).toBe(dirsById.b);
+    clock.now = T0 + 5 * 60_000 + 1;
+    expect(await route("thr_3")).toBe(dirsById.a);
+    pool.dispose();
+  });
+});
+
+describe("copySessionFiles", () => {
+  it("drops an orphan WAL in the target and copies nothing for a missing source", async () => {
+    const from = await tmpDir("agy-from-");
+    const to = await tmpDir("agy-to-");
+    expect(await copySessionFiles({ providerThreadId: "s1", fromDir: from, toDir: to })).toEqual({
+      copied: [],
+      skipped: "missing-source",
+    });
+    await mkdir(path.join(from, "conversations"), { recursive: true });
+    await writeFile(path.join(from, "conversations", "s1.db"), "db");
+    await mkdir(path.join(to, "conversations"), { recursive: true });
+    await writeFile(path.join(to, "conversations", "s1.db-wal"), "stale wal");
+    expect(await copySessionFiles({ providerThreadId: "s1", fromDir: from, toDir: to })).toEqual({
+      copied: ["conversations/s1.db"],
+      skipped: null,
+    });
+    await expect(access(path.join(to, "conversations", "s1.db-wal"))).rejects.toThrow();
+    expect(await copySessionFiles({ providerThreadId: "..", fromDir: from, toDir: to })).toEqual({
+      copied: [],
+      skipped: "invalid-id",
+    });
+  });
+});
+
+describe("copySessionFiles guards", () => {
+  async function sourceSession() {
+    const from = await tmpDir("agy-from-");
+    await mkdir(path.join(from, "conversations"), { recursive: true });
+    await writeFile(path.join(from, "conversations", "s1.db"), "db");
+    await writeFile(path.join(from, "conversations", "s1.db-wal"), "wal");
+    await mkdir(path.join(from, "brain", "s1"), { recursive: true });
+    await writeFile(path.join(from, "brain", "s1", "new.md"), "new");
+    return from;
+  }
+
+  it("skips a same-dir copy, drops an orphan -shm, and keeps an existing brain dir", async () => {
+    const from = await sourceSession();
+    expect((await copySessionFiles({ providerThreadId: "s1", fromDir: from, toDir: from })).skipped).toBe("same-dir");
+
+    const to = await tmpDir("agy-to-");
+    await mkdir(path.join(to, "conversations"), { recursive: true });
+    await writeFile(path.join(to, "conversations", "s1.db-shm"), "stale shm");
+    await mkdir(path.join(to, "brain", "s1"), { recursive: true });
+    await writeFile(path.join(to, "brain", "s1", "mine.md"), "mine");
+    const result = await copySessionFiles({ providerThreadId: "s1", fromDir: from, toDir: to });
+    expect(result.copied).toEqual(["conversations/s1.db", "conversations/s1.db-wal"]);
+    await expect(access(path.join(to, "conversations", "s1.db-shm"))).rejects.toThrow();
+    await expect(access(path.join(to, "brain", "s1", "new.md"))).rejects.toThrow();
+    expect(await readFile(path.join(to, "brain", "s1", "mine.md"), "utf8")).toBe("mine");
+  });
+
+  it("places nothing once aborted, and never replaces a database that appeared meanwhile", async () => {
+    const from = await sourceSession();
+    const to = await tmpDir("agy-to-");
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      copySessionFiles({ providerThreadId: "s1", fromDir: from, toDir: to, signal: controller.signal }),
+    ).rejects.toThrow(/abandoned/);
+    await expect(access(path.join(to, "conversations", "s1.db"))).rejects.toThrow();
+    const { readdir } = await import("node:fs/promises");
+    expect(await readdir(path.join(to, "conversations"))).toEqual([]);
+  });
+});
+
+describe("rateLimitFromTurnFailure", () => {
+  const errorInfo = (category: string, httpStatusCode: number | null = null, providerCode: string | null = null) =>
+    ({ category, httpStatusCode, providerCode }) as never;
+  const limits = (providerId: string, windows: Array<{ status: string; resetsAtMs: number | null }>) =>
+    ({
+      kind: "subscription-window",
+      overageReason: null,
+      overageStatus: null,
+      providerId,
+      reachedReason: null,
+      status: "blocked",
+      windows: windows.map((w) => ({ label: null, providerKey: null, ...w })),
+    }) as never;
+
+  it("recognizes rate limits and quota errors and reads the latest blocked reset", () => {
+    expect(rateLimitFromTurnFailure({ errorInfo: errorInfo("rate-limit"), rateLimits: null }, "acp-antigravity")).toEqual({ resetsAtMs: null });
+    expect(rateLimitFromTurnFailure({ errorInfo: errorInfo("unknown", 429), rateLimits: null }, "acp-antigravity")).toEqual({ resetsAtMs: null });
+    expect(rateLimitFromTurnFailure({ errorInfo: errorInfo("internal", null, "RESOURCE_EXHAUSTED"), rateLimits: null }, "acp-antigravity")).toEqual({ resetsAtMs: null });
+    expect(
+      rateLimitFromTurnFailure(
+        {
+          errorInfo: null,
+          rateLimits: limits("acp-antigravity", [
+            { status: "blocked", resetsAtMs: 1_000 },
+            { status: "blocked", resetsAtMs: 5_000 },
+            { status: "allowed", resetsAtMs: 9_000 },
+          ]),
+        },
+        "acp-antigravity",
+      ),
+    ).toEqual({ resetsAtMs: 5_000 });
+    expect(rateLimitFromTurnFailure({ errorInfo: errorInfo("overloaded", 503), rateLimits: null }, "acp-antigravity")).toBeNull();
+    expect(rateLimitFromTurnFailure({ errorInfo: errorInfo("rate-limit"), rateLimits: limits("codex", []) }, "acp-antigravity")).toBeNull();
+  });
+});
+
+describe("server turn.failed wiring", () => {
+  it("benches the thread's account on a rate-limited turn and carries the session via the thread's identity event", async () => {
+    // An empty PATH keeps the real `agy` out of this test: usage reads report not_installed.
+    vi.stubEnv("PATH", await tmpDir("agy-empty-path-"));
+    try {
+      const kv = createMemoryKv();
+      const root = await tmpDir("agy-srv-accts-");
+      const dirA = path.join(root, "a");
+      const dirB = path.join(root, "b");
+      await writeToken(dirA, "a@example.com", "rt-a");
+      await writeToken(dirB, "b@example.com", "rt-b");
+      await kv.set("antigravity:accounts:v1", {
+        version: 1,
+        defaultUnlinked: true,
+        accounts: ["a", "b"].map((id, index) => ({
+          id,
+          label: id,
+          email: `${id}@example.com`,
+          appDataDir: id === "a" ? dirA : dirB,
+          managed: false,
+          enabled: true,
+          createdAt: index + 1,
+          lastUsedAt: null,
+          lastAssignedAt: null,
+        })),
+        usageCache: {},
+      });
+      await kv.set("antigravity:pins:v1", { version: 1, pins: { thr_1: { accountId: "a", lastUsedAt: 1 } } });
+      await mkdir(path.join(dirA, "conversations"), { recursive: true });
+      await writeFile(path.join(dirA, "conversations", "sess-9.db"), "db:a");
+
+      const handlers = new Map<string, (event: unknown) => unknown>();
+      let contributeEnvFn!: (ctx: { threadId: string | null; projectId: string | null; hostId: string }) => Promise<
+        readonly { name: string; value: string }[]
+      >;
+      let disposeHook: (() => void) | undefined;
+      const eventsList = vi.fn(async () => [
+        { id: "e1", scope: {}, threadId: "thr_1", seq: 3, createdAt: 1, type: "thread/identity", data: { providerThreadId: "sess-9" } },
+      ]);
+      const fakeBb = {
+        pluginId: "provider-antigravity",
+        server: { experimental_dataDir: await tmpDir("agy-srv-data-") },
+        storage: { kv },
+        realtime: { publish: vi.fn() },
+        log: { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() },
+        providers: {
+          experimental_contributeEnv: vi.fn((_id, fn) => {
+            contributeEnvFn = fn;
+          }),
+          experimental_contributeEnvHealth: vi.fn(),
+        },
+        events: { on: vi.fn((name: string, fn: (event: unknown) => unknown) => handlers.set(name, fn)) },
+        rpc: { register: vi.fn() },
+        cli: { register: vi.fn() },
+        background: { service: vi.fn() },
+        onDispose: vi.fn((fn) => {
+          disposeHook = fn;
+        }),
+        sdk: {
+          hosts: { list: async () => [{ id: "host_local", name: "hetzner", route: null }] },
+          threads: { events: { list: eventsList } },
+        },
+      } as unknown as BbPluginApi;
+
+      await antigravityPlugin(fakeBb);
+      const appDataDir = async () =>
+        (await contributeEnvFn({ threadId: "thr_1", projectId: "p", hostId: "host_local" })).find(
+          (e) => e.name === "ANTIGRAVITY_APP_DATA_DIR",
+        )?.value;
+      expect(await appDataDir()).toBe(dirA);
+
+      await handlers.get("turn.failed")!({
+        threadId: "thr_1",
+        requestId: "req_1",
+        turnId: null,
+        errorInfo: { category: "rate-limit", httpStatusCode: 429, providerCode: null },
+        inputAccepted: true,
+        rateLimits: null,
+        attemptNumber: 1,
+        originPluginId: null,
+      });
+      expect(await appDataDir()).toBe(dirB);
+      expect(eventsList).toHaveBeenCalledWith(
+        expect.objectContaining({ threadId: "thr_1", types: ["thread/identity"], order: "desc", limit: "1" }),
+      );
+      expect(await readFile(path.join(dirB, "conversations", "sess-9.db"), "utf8")).toBe("db:a");
+      disposeHook?.();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

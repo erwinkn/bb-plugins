@@ -7,6 +7,7 @@ import type {
   ExperimentalPluginProviderEnvEntry,
   ExperimentalPluginProviderEnvHealth,
   PluginKvStorage,
+  PluginTurnFailedEvent,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
@@ -40,6 +41,7 @@ import {
   type UsageSnapshot,
   type UsageWindow,
 } from "./contract.js";
+import { copySessionFiles, type SessionCarryover } from "./session-carryover.js";
 
 const ACCOUNTS_KV_KEY = "antigravity:accounts:v1";
 const PINS_KV_KEY = "antigravity:pins:v1";
@@ -48,6 +50,12 @@ export const USAGE_CACHE_TTL_MS = 3 * 60_000;
 export const BACKGROUND_REFRESH_STALE_MS = 5 * 60_000;
 export const MAX_THREAD_PINS = 2_000;
 const EXHAUSTED_USED_PERCENT = 99;
+/** How long a mid-turn rate limit benches an account when the failure names no reset time. */
+export const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 5 * 60_000;
+/** Upper bound on a mid-turn rate-limit cooldown; past it, polled usage decides alone. */
+export const MAX_RATE_LIMIT_COOLDOWN_MS = 60 * 60_000;
+/** Budget for finding and copying a thread's session when it changes account (BB allows 5 s per contribution). */
+export const SESSION_CARRYOVER_TIMEOUT_MS = 2_500;
 
 const LINK_WAIT_MS = 5_000;
 const SUBMIT_WAIT_MS = 20_000;
@@ -103,6 +111,8 @@ export interface RoutingCandidate {
   account: StoredAccount;
   usage: UsageSnapshot | null;
   lastOkWindows?: readonly UsageWindow[] | null;
+  /** Epoch ms until which a live rate-limit failure benches this account. */
+  cooldownUntilMs?: number | null;
 }
 
 export interface GeminiQuotaAssessment {
@@ -201,6 +211,43 @@ export function assessGeminiQuota(
   };
 }
 
+/** Quota assessment that also counts a live rate-limit cooldown as exhaustion. */
+export function assessCandidate(candidate: RoutingCandidate, now: number): GeminiQuotaAssessment {
+  const quota = assessGeminiQuota(candidate.usage, now, candidate.lastOkWindows);
+  const until = candidate.cooldownUntilMs ?? 0;
+  if (until <= now) return quota;
+  return { ...quota, exhausted: true, unblockAtMs: Math.max(quota.unblockAtMs, until) };
+}
+
+function isHealthy(quota: GeminiQuotaAssessment): boolean {
+  return !quota.exhausted && !quota.degraded;
+}
+
+/**
+ * Reads a `turn.failed` event as a quota or rate-limit failure. Returns when the
+ * account should unblock (null when the event names no time), or null when the
+ * failure is something else.
+ */
+export function rateLimitFromTurnFailure(
+  event: Pick<PluginTurnFailedEvent, "errorInfo" | "rateLimits">,
+  providerId: string,
+): { resetsAtMs: number | null } | null {
+  const { errorInfo, rateLimits } = event;
+  if (rateLimits && rateLimits.providerId !== providerId) return null;
+  const blocked = rateLimits?.status === "blocked";
+  const quotaError =
+    errorInfo !== null &&
+    (errorInfo.category === "rate-limit" ||
+      errorInfo.httpStatusCode === 429 ||
+      /RESOURCE_EXHAUSTED|quota|rate.?limit|429/i.test(errorInfo.providerCode ?? ""));
+  if (!blocked && !quotaError) return null;
+  // An account blocked by several windows unblocks once the last of them resets.
+  const resets = (rateLimits?.windows ?? [])
+    .filter((w) => w.status === "blocked" && w.resetsAtMs !== null)
+    .map((w) => w.resetsAtMs!);
+  return { resetsAtMs: resets.length > 0 ? Math.max(...resets) : null };
+}
+
 /**
  * Selects the best Gemini account from eligible (enabled + signed-in + non-expired)
  * candidates:
@@ -212,6 +259,8 @@ export function assessGeminiQuota(
  *    (`lastAssignedAt ?? 0`), then `createdAt` / `id`.
  * 3. If all candidates are exhausted, pick the earliest unblock reset time,
  *    breaking ties by lowest `bottleneckUsed`, then least-recently-assigned.
+ *
+ * A live rate-limit cooldown (`cooldownUntilMs`) counts as exhaustion until it ends.
  */
 export function selectBestAccount(
   candidates: readonly RoutingCandidate[],
@@ -220,7 +269,7 @@ export function selectBestAccount(
   if (candidates.length === 0) return null;
   const assessed = candidates.map((c) => ({
     account: c.account,
-    quota: assessGeminiQuota(c.usage, now, c.lastOkWindows),
+    quota: assessCandidate(c, now),
   }));
 
   const available = assessed.filter((item) => !item.quota.exhausted);
@@ -261,6 +310,31 @@ function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boolean> 
       resolve(true);
     });
   });
+}
+
+/** Settles with the promise's outcome, or with `{ timedOut: true }` after `ms`. */
+function withDeadline<T>(
+  promise: Promise<T>,
+  ms: number,
+): Promise<{ timedOut: false; value: T } | { timedOut: true }> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve({ timedOut: true }), ms);
+    timer.unref();
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve({ timedOut: false, value });
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -330,6 +404,11 @@ export interface AntigravityPoolDeps {
   runUsage?: UsageRunner;
   onChanged?: () => void;
   logWarn?: (message: string) => void;
+  logInfo?: (message: string) => void;
+  /** Finds the `agy` session id BB keeps for a thread (its latest `thread/identity`). */
+  resolveProviderThreadId?: (threadId: string, signal: AbortSignal) => Promise<string | null>;
+  carryOverSession?: SessionCarryover;
+  carryoverTimeoutMs?: number;
 }
 
 export class AntigravityPool {
@@ -352,12 +431,23 @@ export class AntigravityPool {
   private readonly runUsage: UsageRunner;
   private readonly onChanged: () => void;
   private readonly logWarn: (message: string) => void;
+  private readonly logInfo: (message: string) => void;
+  private readonly resolveProviderThreadId: (
+    threadId: string,
+    signal: AbortSignal,
+  ) => Promise<string | null>;
+  private readonly carryOverSession: SessionCarryover;
+  private readonly carryoverTimeoutMs: number;
   private readonly shutdown = new AbortController();
 
   private accounts: StoredAccount[] = [];
   private defaultUnlinked = false;
   private usageCache = new Map<string, CachedUsageEntry>();
   private pins = new Map<string, ThreadPin>();
+  /** Accounts a live turn failure reported as rate-limited, until epoch ms. In memory only. */
+  private rateLimitedUntil = new Map<string, number>();
+  /** Session copies in progress, by thread, so a second env request waits for the first. */
+  private carryovers = new Map<string, Promise<void>>();
   private cachedAgyPath: string | null = null;
   private shimReady = false;
   private managedShimWarned = false;
@@ -397,6 +487,10 @@ export class AntigravityPool {
     this.runUsage = deps.runUsage ?? defaultRunUsage;
     this.onChanged = deps.onChanged ?? (() => {});
     this.logWarn = deps.logWarn ?? (() => {});
+    this.logInfo = deps.logInfo ?? (() => {});
+    this.resolveProviderThreadId = deps.resolveProviderThreadId ?? (async () => null);
+    this.carryOverSession = deps.carryOverSession ?? copySessionFiles;
+    this.carryoverTimeoutMs = deps.carryoverTimeoutMs ?? SESSION_CARRYOVER_TIMEOUT_MS;
   }
 
   getProfilesRoot(): string {
@@ -910,6 +1004,7 @@ export class AntigravityPool {
         account,
         usage: cached?.snapshot ?? null,
         lastOkWindows: cached?.lastOkWindows ?? null,
+        cooldownUntilMs: this.cooldownUntil(account.id, now),
       });
     }
 
@@ -917,27 +1012,52 @@ export class AntigravityPool {
     let pinChanged = false;
     let accountTimingChanged = false;
 
+    // Set when an existing thread moves to another account: its session follows.
+    let movedFrom: StoredAccount | null = null;
+
     if (context.threadId !== null) {
-      const existingPin = this.pins.get(context.threadId);
-      if (existingPin) {
-        const pinnedCandidate = eligible.find((c) => c.account.id === existingPin.accountId);
-        if (pinnedCandidate) {
-          selected = pinnedCandidate.account;
-          existingPin.lastUsedAt = now;
-          selected.lastUsedAt = now;
-          pinChanged = true;
-          accountTimingChanged = true;
-        }
+      const threadId = context.threadId;
+      const existingPin = this.pins.get(threadId);
+      const pinned = existingPin
+        ? eligible.find((c) => c.account.id === existingPin.accountId)
+        : undefined;
+
+      let target: StoredAccount | null;
+      if (!pinned || isHealthy(assessCandidate(pinned, now))) {
+        target = pinned?.account ?? selectBestAccount(eligible, now);
+      } else {
+        // The pinned account is exhausted, degraded or rate-limited. Move only to
+        // a healthy account: when every account is blocked, moving the session
+        // gains nothing.
+        const best = selectBestAccount(eligible, now);
+        const bestCandidate = eligible.find((c) => c.account === best);
+        target =
+          bestCandidate && isHealthy(assessCandidate(bestCandidate, now))
+            ? bestCandidate.account
+            : pinned.account;
       }
 
-      if (!selected) {
-        selected = selectBestAccount(eligible, now);
-        if (selected) {
-          this.pins.set(context.threadId, { accountId: selected.id, lastUsedAt: now });
-          selected.lastAssignedAt = now;
-          selected.lastUsedAt = now;
-          pinChanged = true;
-          accountTimingChanged = true;
+      if (target && existingPin && target.id === existingPin.accountId) {
+        selected = target;
+        existingPin.lastUsedAt = now;
+        selected.lastUsedAt = now;
+        pinChanged = true;
+        accountTimingChanged = true;
+      } else if (target) {
+        selected = target;
+        this.pins.set(threadId, { accountId: selected.id, lastUsedAt: now });
+        selected.lastAssignedAt = now;
+        selected.lastUsedAt = now;
+        pinChanged = true;
+        accountTimingChanged = true;
+        const previous = existingPin ? this.getStoredAccount(existingPin.accountId) : undefined;
+        if (previous) {
+          movedFrom = previous;
+          this.logInfo(
+            `Antigravity thread ${threadId} moved from account ${previous.id} to ${selected.id}: ${
+              pinned ? "its account is out of quota or rate-limited" : "its account is unavailable"
+            }.`,
+          );
         }
       }
     } else {
@@ -957,7 +1077,101 @@ export class AntigravityPool {
     if (accountTimingChanged) this.persistAccountsQuietly();
 
     if (!selected) return [];
+    if (context.threadId !== null) {
+      if (movedFrom) {
+        this.notifyChanged();
+        await this.carryOverThreadSession(context.threadId, movedFrom, selected);
+      } else {
+        // A concurrent request may be copying this thread's session right now.
+        await this.carryovers.get(context.threadId);
+      }
+    }
     return this.buildEnvEntriesForAccount(selected, managedAgyPath);
+  }
+
+  private cooldownUntil(accountId: string, now: number): number | null {
+    const until = this.rateLimitedUntil.get(accountId);
+    if (until === undefined) return null;
+    if (until <= now) {
+      this.rateLimitedUntil.delete(accountId);
+      return null;
+    }
+    return until;
+  }
+
+  /**
+   * Records that a turn on `threadId` failed on a quota or rate limit. Benches the
+   * thread's account until `resetsAtMs` (or a short default, capped either way), so
+   * the next turn or BB's retry moves to a healthy account without waiting for the
+   * usage poll, and re-reads that account's usage. Returns the benched account id.
+   */
+  noteThreadRateLimit(input: { threadId: string; resetsAtMs: number | null }): string | null {
+    if (this.disposed) return null;
+    const accountId = this.pins.get(input.threadId)?.accountId;
+    if (!accountId || !this.getStoredAccount(accountId)) return null;
+    const now = this.now();
+    const until =
+      input.resetsAtMs !== null && input.resetsAtMs > now
+        ? Math.min(input.resetsAtMs, now + MAX_RATE_LIMIT_COOLDOWN_MS)
+        : now + DEFAULT_RATE_LIMIT_COOLDOWN_MS;
+    this.rateLimitedUntil.set(accountId, Math.max(this.cooldownUntil(accountId, now) ?? 0, until));
+    this.logInfo(
+      `Antigravity account ${accountId} hit a rate limit on thread ${input.threadId}; routing around it until ${new Date(until).toISOString()}.`,
+    );
+    void this.getAccountUsage(accountId, { force: true }).catch(() => {});
+    this.notifyChanged();
+    return accountId;
+  }
+
+  /**
+   * Copies the thread's `agy` session from one account's app-data dir to another's
+   * so BB's `session/resume` finds it after the switch. Never throws and never
+   * takes longer than `carryoverTimeoutMs`: on a miss, BB starts a new session.
+   */
+  private carryOverThreadSession(
+    threadId: string,
+    from: StoredAccount,
+    to: StoredAccount,
+  ): Promise<void> {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([this.shutdown.signal, controller.signal]);
+    // Moves of one thread run in order, so a second move never reads a profile
+    // the first is still writing. The previous copy never rejects.
+    const previous = this.carryovers.get(threadId);
+    const work = (async () => {
+      await previous;
+      const providerThreadId = await this.resolveProviderThreadId(threadId, signal);
+      if (!providerThreadId || signal.aborted) return null;
+      return this.carryOverSession({
+        providerThreadId,
+        fromDir: from.appDataDir,
+        toDir: to.appDataDir,
+        signal,
+      });
+    })();
+    const done = withDeadline(work, this.carryoverTimeoutMs)
+      .then((outcome) => {
+        if (outcome.timedOut) {
+          this.logWarn(
+            `Copying Antigravity thread ${threadId}'s session to account ${to.id} took over ${this.carryoverTimeoutMs} ms; the thread may start a new session.`,
+          );
+        } else if (outcome.value && outcome.value.copied.length > 0) {
+          this.logInfo(
+            `Carried Antigravity thread ${threadId}'s session from account ${from.id} to ${to.id} (${outcome.value.copied.join(", ")}).`,
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        this.logWarn(
+          `Could not copy Antigravity thread ${threadId}'s session to account ${to.id}: ${errorText(error)}`,
+        );
+      })
+      .finally(() => {
+        controller.abort();
+        if (this.carryovers.get(threadId) === done) this.carryovers.delete(threadId);
+      });
+    this.carryovers.set(threadId, done);
+    return done;
   }
 
   private buildEnvEntriesForAccount(
@@ -1065,9 +1279,17 @@ export class AntigravityPool {
     if (!account) {
       throw new Error(`No Antigravity account matches "${identifier}".`);
     }
+    const previousId = this.pins.get(threadId)?.accountId;
+    const previous =
+      previousId && previousId !== account.id ? this.getStoredAccount(previousId) : undefined;
     this.pins.set(threadId, { accountId: account.id, lastUsedAt: this.now() });
+    // Registered before any await, so a turn starting meanwhile waits for the copy.
+    const carryover = previous
+      ? this.carryOverThreadSession(threadId, previous, account)
+      : Promise.resolve();
     await this.persistPins();
     this.notifyChanged();
+    await carryover;
     return account;
   }
 
