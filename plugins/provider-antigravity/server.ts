@@ -4,6 +4,7 @@ import { createAntigravityCli } from "./src/cli.js";
 import { appContract, POOL_CHANGED_CHANNEL, PROVIDER_ID } from "./src/contract.js";
 import { LocalHostResolver } from "./src/local-host.js";
 import { AntigravityPool, rateLimitFromTurnFailure } from "./src/pool.js";
+import { quotaBannerWatcher } from "./src/quota-banner.js";
 import { registerUsageSource } from "./src/usage-source.js";
 
 const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
@@ -65,7 +66,20 @@ export default async function antigravityPlugin(bb: BbPluginApi): Promise<void> 
     return pool.contributeEnvHealth();
   });
 
+  // agy reports Gemini quota exhaustion as a "⚠ Individual quota reached" line in a
+  // completed turn, never as `turn.failed`: read it on idle. Unpinned threads cost nothing.
+  const banners = quotaBannerWatcher({
+    providerId: PROVIDER_ID,
+    pinnedAccountId: (threadId) => pool.getPinnedAccountId(threadId),
+    events: { list: (args) => bb.sdk.threads.events.list(args) },
+    noteRateLimit: (input) => pool.noteThreadRateLimit(input),
+  });
+  bb.events.on("thread.idle", async ({ thread }) => {
+    await banners.idle(thread).catch((error) => bb.log.warn(`Antigravity quota banner check failed: ${String(error)}`));
+  });
+
   bb.events.on("thread.deleted", async ({ thread }) => {
+    banners.forget(thread.id);
     await pool.unpinThread(thread.id);
   });
 
