@@ -235,6 +235,84 @@ function FlowPanel({ flow }: { flow: SignInFlow }) {
   );
 }
 
+/** `url` when it is an absolute http(s) URL, so a bad value never becomes a link. */
+function safeHttpUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
+const COPIED_FEEDBACK_MS = 1_500;
+
+function VerificationBox({
+  url,
+  email,
+  refreshing,
+  onRefresh,
+}: {
+  url: string;
+  email: string | null;
+  refreshing: boolean;
+  onRefresh: () => void;
+}) {
+  // "manual" shows the link in a selectable field when the clipboard is unavailable.
+  const [copy, setCopy] = useState<"idle" | "copied" | "manual">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const copyLink = async () => {
+    clearTimeout(timer.current);
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(url);
+      setCopy("copied");
+      timer.current = setTimeout(() => setCopy("idle"), COPIED_FEEDBACK_MS);
+    } catch {
+      setCopy("manual");
+    }
+  };
+
+  return (
+    <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/5 px-2.5 py-2">
+      <Note>
+        Google needs to verify this account once before Antigravity can use it. Open the link in a
+        browser signed in to{" "}
+        {email ? <span className="text-foreground">{email}</span> : "this account"}, or copy it
+        into that browser profile so it doesn&apos;t open under another Google login.
+      </Note>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="inline-flex h-6 items-center rounded-md bg-foreground px-2 text-[11px] font-medium text-background hover:bg-foreground/90"
+        >
+          Open verification ↗
+        </a>
+        <Button size="xs" onClick={() => void copyLink()}>
+          {copy === "copied" ? "Copied" : "Copy link"}
+        </Button>
+        <Button size="xs" tone="ghost" disabled={refreshing} onClick={onRefresh}>
+          {refreshing ? "Refreshing…" : "Refresh"}
+        </Button>
+      </div>
+      {copy === "manual" ? (
+        <input
+          aria-label="Verification link"
+          readOnly
+          value={url}
+          onFocus={(event) => event.currentTarget.select()}
+          className="h-6 w-full rounded-md border border-input bg-transparent px-2 font-mono text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        />
+      ) : null}
+    </div>
+  );
+}
+
 function UsageBar({ window: w }: { window: UsageWindow }) {
   const pct = Math.max(0, Math.min(100, Math.round(w.usedPercent)));
   const isFull = pct >= 99;
@@ -302,6 +380,7 @@ function AccountCard({
     refresh.error ?? toggleEnabled.error ?? saveLabel.error ?? reauth.error ?? remove.error;
 
   const usage = account.usage;
+  const verificationUrl = usage?.status === "error" ? safeHttpUrl(usage.verificationUrl) : null;
   const threadText =
     account.pinnedThreadCount === 1
       ? "1 thread"
@@ -438,7 +517,17 @@ function AccountCard({
         ) : usage.status === "expired" ? (
           <Note tone="error">Sign-in expired. Click Re-authenticate to sign in again.</Note>
         ) : usage.status === "error" ? (
-          <Note tone="error">{usage.message}</Note>
+          <div className="space-y-2">
+            <Note tone="error">{usage.message}</Note>
+            {verificationUrl ? (
+              <VerificationBox
+                url={verificationUrl}
+                email={account.email}
+                refreshing={refresh.isPending}
+                onRefresh={() => refresh.mutate()}
+              />
+            ) : null}
+          </div>
         ) : usage.status === "not_installed" ? (
           <Note tone="error">agy CLI is not installed on this server.</Note>
         ) : (

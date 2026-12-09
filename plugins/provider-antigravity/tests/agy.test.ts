@@ -6,14 +6,30 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   accountFromTokenText,
+  agyErrorMessage,
   createSymlinkedTempHome,
   ensureProfileShim,
   loginResponse,
   parseAuthorizationUrl,
   prependPathDir,
   resolveAgy,
+  summarizeAgyError,
   usageWindowsFromAnswer,
 } from "../src/agy.js";
+import { usageSnapshotSchema } from "../src/contract.js";
+
+const VERIFY_URL =
+  "https://accounts.google.com/v3/signin/continue?plt=AKgnsbt&continue=https://developers.google.com/gemini-code-assist/auth/auth_success_gemini&flowName=GeneralOAuthLite";
+
+const ELIGIBILITY_OUTPUT = [
+  "Error: Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.",
+  "",
+  "Alternatively, try signing in with another personal Google account.",
+  "",
+  "Please verify your account in your browser to continue:",
+  VERIFY_URL,
+  "",
+].join("\n");
 
 const execFileAsync = promisify(execFile);
 
@@ -236,5 +252,57 @@ printf 'LEAK=%s|%s|%s|%s\\n' "\${BB_ANTIGRAVITY_REAL_BIN:-}" "\${BB_ANTIGRAVITY_
         },
       }),
     ).rejects.toMatchObject({ code: 127 });
+  });
+});
+
+describe("agy error summaries", () => {
+  it("keeps the eligibility message and the verification link, never <link>", () => {
+    const summary = summarizeAgyError(ELIGIBILITY_OUTPUT);
+    expect(summary).toEqual({
+      message:
+        "Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.",
+      verificationUrl: VERIFY_URL,
+    });
+    expect(JSON.stringify(summary)).not.toContain("<link>");
+  });
+
+  it("reads stderr before stdout, prefers Google URLs, and strips inline URLs and ANSI codes", () => {
+    const summary = summarizeAgyError(
+      "\u001b[31mError: see https://example.com/help (or below)\u001b[0m",
+      `Docs: https://example.com/docs\n${VERIFY_URL}.`,
+    );
+    expect(summary.message).toBe("see (or below)");
+    expect(summary.verificationUrl).toBe(VERIFY_URL);
+  });
+
+  it("falls back to the last text line, then the boilerplate, then a generic note", () => {
+    expect(agyErrorMessage("warming up\nquota service unavailable\nhttps://status.example.com")).toBe(
+      "quota service unavailable",
+    );
+    expect(
+      summarizeAgyError(`Please verify your account in your browser to continue:\n${VERIFY_URL}`).message,
+    ).toBe("Please verify your account in your browser to continue:");
+    expect(summarizeAgyError(VERIFY_URL)).toEqual({
+      message: "Verification link provided.",
+      verificationUrl: VERIFY_URL,
+    });
+    expect(summarizeAgyError("", "  \n")).toEqual({ message: null, verificationUrl: null });
+  });
+
+  it("ignores non-http links and clamps long messages", () => {
+    expect(summarizeAgyError("Error: bad\njavascript:alert(1)\nftp://x.example.com/f").verificationUrl).toBeNull();
+    const long = agyErrorMessage(`Error: ${"x".repeat(400)}`);
+    expect(long).toHaveLength(300);
+    expect(long?.endsWith("…")).toBe(true);
+  });
+
+  it("parses error snapshots with and without verificationUrl", () => {
+    expect(usageSnapshotSchema.parse({ status: "error", message: "old cache" })).toEqual({
+      status: "error",
+      message: "old cache",
+    });
+    expect(
+      usageSnapshotSchema.parse({ status: "error", message: "verify", verificationUrl: VERIFY_URL }),
+    ).toMatchObject({ verificationUrl: VERIFY_URL });
   });
 });

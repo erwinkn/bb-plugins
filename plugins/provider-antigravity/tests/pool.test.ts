@@ -858,3 +858,98 @@ describe("Review r1 hardening regressions", () => {
     pool.dispose();
   });
 });
+
+describe("agy error output", () => {
+  const VERIFY_URL = "https://accounts.google.com/v3/signin/continue?plt=abc&continue=https://developers.google.com/x";
+
+  it("stores the eligibility message and verification link, and restores them from the persisted cache", async () => {
+    const home = await tmpDir("agy-verify-home-");
+    const dataDir = await tmpDir("agy-verify-data-");
+    await writeToken(defaultAppDataDir(home), "second@example.com", "rt-v");
+    const kv = createMemoryKv();
+    const deps = {
+      kv,
+      pluginDataDir: dataDir,
+      home,
+      resolveAgy: async () => "/usr/bin/agy",
+      runUsage: (async () => ({
+        code: 1,
+        stdout: "",
+        stderr: [
+          "Error: Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.",
+          "",
+          "Alternatively, try signing in with another personal Google account.",
+          "",
+          "Please verify your account in your browser to continue:",
+          VERIFY_URL,
+        ].join("\n"),
+      })) satisfies UsageRunner,
+    };
+    const expected: UsageSnapshot = {
+      status: "error",
+      message:
+        "Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.",
+      verificationUrl: VERIFY_URL,
+    };
+
+    const pool = new AntigravityPool(deps);
+    await pool.initialize();
+    await pool.refreshUsage({ force: true });
+    expect((await pool.status()).accounts[0]?.usage).toEqual(expected);
+    pool.dispose();
+
+    const reopened = new AntigravityPool(deps);
+    await reopened.initialize();
+    expect((await reopened.status()).accounts[0]?.usage).toEqual(expected);
+    reopened.dispose();
+  });
+
+  it("omits verificationUrl when agy printed no link", async () => {
+    const home = await tmpDir("agy-plainerr-home-");
+    const dataDir = await tmpDir("agy-plainerr-data-");
+    await writeToken(defaultAppDataDir(home), "a@example.com", "rt-a");
+    const pool = new AntigravityPool({
+      kv: createMemoryKv(),
+      pluginDataDir: dataDir,
+      home,
+      resolveAgy: async () => "/usr/bin/agy",
+      runUsage: async () => ({ code: 1, stdout: "", stderr: "temporary network error" }),
+    });
+    await pool.initialize();
+    await pool.refreshUsage({ force: true });
+    expect((await pool.status()).accounts[0]?.usage).toEqual({
+      status: "error",
+      message: "temporary network error",
+    });
+    pool.dispose();
+  });
+
+  it("reports a failed sign-in by its text, not by the URL it printed", async () => {
+    const home = await tmpDir("agy-signfail-home-");
+    const dataDir = await tmpDir("agy-signfail-data-");
+    await writeToken(defaultAppDataDir(home), "a@example.com", "rt-a");
+    const child = fakeChild();
+    const pool = new AntigravityPool({
+      kv: createMemoryKv(),
+      pluginDataDir: dataDir,
+      home,
+      resolveAgy: async () => "/usr/bin/agy",
+      spawnLogin: async () => ({ child, cleanup: async () => {} }),
+      runUsage: async () => ({ code: 0, stdout: usageJson(0.5, 0.5), stderr: "" }),
+    });
+    await pool.initialize();
+
+    const startP = pool.signInStart({ accountId: "default" });
+    await new Promise((r) => setTimeout(r, 15));
+    child.stdout.write(`${AUTH_URL}fail-state\n`);
+    await startP;
+    child.stderr.write(`Error: Login was cancelled.\nRetry at ${AUTH_URL}retry\n`);
+    child.emit("close", 1);
+    await new Promise((r) => setTimeout(r, 15));
+
+    const flow = (await pool.status()).flow;
+    expect(flow?.phase).toBe("failed");
+    expect(flow?.message).toBe("Login was cancelled.");
+    pool.dispose();
+  });
+});

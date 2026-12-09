@@ -89,7 +89,11 @@ function renderUsageDetails(accounts: readonly AccountSummary[], now: number): s
     }
     if (usage.status !== "ok") {
       const detail = usage.status === "error" ? `error: ${usage.message}` : usage.status;
-      blocks.push(`${header}\n  usage: ${detail}`);
+      const verify =
+        usage.status === "error" && usage.verificationUrl
+          ? `\n    verify: ${usage.verificationUrl}`
+          : "";
+      blocks.push(`${header}\n  usage: ${detail}${verify}`);
       continue;
     }
     const windowLines = usage.windows.map((w) => {

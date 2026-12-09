@@ -11,6 +11,7 @@ import type {
 import { z } from "zod";
 import {
   SIGN_IN_PROMPT,
+  agyErrorMessage,
   copyTokenAtomically,
   defaultAppDataDir,
   defaultRunUsage,
@@ -18,13 +19,13 @@ import {
   ensureProfileShim,
   ensureProfilesRoot,
   killChild,
-  lastLine,
   loginResponse,
   parseAuthorizationUrl,
   parseJsonTail,
   prependPathDir,
   readTokenInDir,
   resolveAgy,
+  summarizeAgyError,
   usageWindowsFromAnswer,
   type LoginSpawner,
   type TokenInfo,
@@ -777,11 +778,12 @@ export class AntigravityPool {
           observedAt = now;
           lastOkWindows = windows;
         } else {
-          const detail =
-            lastLine(result.stderr) ??
-            lastLine(result.stdout) ??
-            "agy usage --json returned an unreadable answer.";
-          snapshot = { status: "error", message: detail };
+          const { message, verificationUrl } = summarizeAgyError(result.stderr, result.stdout);
+          snapshot = {
+            status: "error",
+            message: message ?? "agy usage --json returned an unreadable answer.",
+            ...(verificationUrl ? { verificationUrl } : {}),
+          };
         }
       }
 
@@ -1369,7 +1371,7 @@ export class AntigravityPool {
           label: flow.requestedLabel,
           phase: "failed",
           authorizationUrl: null,
-          message: lastLine(flow.output) ?? `agy sign-in exited with code ${code ?? "error"}.`,
+          message: agyErrorMessage(flow.output) ?? `agy sign-in exited with code ${code ?? "error"}.`,
           active: false,
         };
         this.notifyChanged();

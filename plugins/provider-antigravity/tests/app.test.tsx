@@ -278,4 +278,72 @@ describe("Antigravity multi-account Settings UI", () => {
     expect(counts(slot)).toEqual({ status: 2 });
     expect(slot.getByText("Updated via signal")).toBeTruthy();
   });
+
+  it("shows the verification box with open, copy, and refresh for an account Google must verify", async () => {
+    const url = "https://accounts.google.com/v3/signin/continue?plt=abc";
+    state.accounts = [
+      makeAccount({
+        id: "acct_2",
+        label: "Second",
+        email: "second@example.com",
+        managed: true,
+        usage: {
+          status: "error",
+          message:
+            "Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.",
+          verificationUrl: url,
+        },
+      }),
+    ];
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const slot = await mount();
+
+    expect(slot.getByText(/Eligibility check failed: Your current account is not eligible/u)).toBeTruthy();
+    expect(slot.queryByText(/<link>/u)).toBeNull();
+    const open = slot.getByText("Open verification ↗").closest("a")!;
+    expect(open.getAttribute("href")).toBe(url);
+    expect(open.getAttribute("target")).toBe("_blank");
+    expect(open.getAttribute("rel")).toBe("noreferrer noopener");
+    expect(slot.getAllByText("second@example.com").length).toBeGreaterThan(0);
+
+    fireEvent.click(slot.getByText("Copy link"));
+    await advance(10);
+    expect(writeText).toHaveBeenCalledWith(url);
+    expect(slot.getByText("Copied")).toBeTruthy();
+    await advance(2_000);
+    expect(slot.getByText("Copy link")).toBeTruthy();
+
+    // Refresh appears in the card header and in the verification box; both re-check usage.
+    const refreshButtons = slot.getAllByText("Refresh");
+    expect(refreshButtons).toHaveLength(2);
+    fireEvent.click(refreshButtons[1]!);
+    await advance(100);
+    expect(counts(slot)).toEqual({ status: 1, refreshUsage: 1 });
+  });
+
+  it("falls back to a selectable link when the clipboard is unavailable, and never links unsafe URLs", async () => {
+    state.accounts = [
+      makeAccount({
+        id: "a1",
+        usage: { status: "error", message: "Verify first", verificationUrl: "https://accounts.google.com/x" },
+      }),
+      makeAccount({
+        id: "a2",
+        label: "Unsafe",
+        email: "u@example.com",
+        usage: { status: "error", message: "Unsafe link", verificationUrl: "javascript:alert(1)" },
+      }),
+    ];
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    const slot = await mount();
+
+    expect(slot.getAllByText("Open verification ↗")).toHaveLength(1);
+    expect(slot.getByText("Unsafe link")).toBeTruthy();
+    fireEvent.click(slot.getByText("Copy link"));
+    await advance(10);
+    expect((slot.getByLabelText("Verification link") as HTMLInputElement).value).toBe(
+      "https://accounts.google.com/x",
+    );
+  });
 });

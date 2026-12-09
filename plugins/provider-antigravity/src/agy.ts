@@ -259,13 +259,101 @@ export function parseJsonTail(text: string): unknown {
   }
 }
 
-export function lastLine(output: string): string | null {
-  const line = output
+const MAX_ERROR_MESSAGE_LENGTH = 300;
+const ANSI_ESCAPE = /\u001b\[[0-9;]*[A-Za-z]/gu;
+const URL_IN_TEXT = /https?:\/\/[^\s<>"'`]+/giu;
+const VERIFY_BOILERPLATE = /^please verify your account in your browser to continue:?$/iu;
+const ERROR_PREFIX = /^error:\s*/iu;
+const PREFERRED_URL_HOSTS = new Set(["accounts.google.com", "developers.google.com"]);
+export const VERIFICATION_LINK_FALLBACK = "Verification link provided.";
+
+function textLines(output: string): string[] {
+  return output
+    .replace(ANSI_ESCAPE, "")
     .split(/\r?\n/u)
-    .map((l) => l.replace(/https?:\/\/\S+/gu, "<link>").trim())
-    .filter(Boolean)
-    .at(-1);
-  return line ? line.slice(0, 300) : null;
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function clampMessage(text: string): string {
+  return text.length <= MAX_ERROR_MESSAGE_LENGTH
+    ? text
+    : `${text.slice(0, MAX_ERROR_MESSAGE_LENGTH - 1).trimEnd()}…`;
+}
+
+/** Parses `candidate` and returns it only when it is an absolute http(s) URL. */
+export function safeHttpUrl(candidate: string): string | null {
+  try {
+    const url = new URL(candidate);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The human-readable error in agy's output, never a URL. Prefers an
+ * `Error: …` line (prefix dropped), else the last line left once URLs are
+ * removed. The "Please verify your account…" lead-in only counts when there
+ * is nothing better. Outputs are given in priority order (stderr first).
+ */
+export function agyErrorMessage(...outputs: string[]): string | null {
+  const perOutput = outputs.map((output) =>
+    textLines(output)
+      .map((line) => line.replace(URL_IN_TEXT, "").replace(/\s+/gu, " ").trim())
+      .filter((line) => line !== "" && !/^[:\-–—]+$/u.test(line)),
+  );
+  for (const lines of perOutput) {
+    const errorLine = lines.find((line) => ERROR_PREFIX.test(line));
+    const text = errorLine?.replace(ERROR_PREFIX, "").trim();
+    if (text) return clampMessage(text);
+  }
+  for (const lines of perOutput) {
+    const meaningful = lines.filter((line) => !VERIFY_BOILERPLATE.test(line));
+    const line = meaningful.at(-1) ?? lines.at(-1);
+    if (line) return clampMessage(line);
+  }
+  return null;
+}
+
+/**
+ * The link agy asks the user to open (Google account verification), taken
+ * only from URL tokens. A Google accounts/developers URL wins over others.
+ */
+export function agyVerificationUrl(...outputs: string[]): string | null {
+  const urls: string[] = [];
+  for (const output of outputs) {
+    for (const line of textLines(output)) {
+      for (const match of line.matchAll(URL_IN_TEXT)) {
+        const url = safeHttpUrl(match[0].replace(/[),.;:!?\]]+$/u, ""));
+        if (url) urls.push(url);
+      }
+    }
+  }
+  return urls.find((url) => PREFERRED_URL_HOSTS.has(new URL(url).hostname)) ?? urls[0] ?? null;
+}
+
+export interface AgyErrorSummary {
+  message: string | null;
+  verificationUrl: string | null;
+}
+
+/**
+ * Splits a failed agy run's output into a readable message and the
+ * verification link it carries, e.g. for an account that still needs
+ * Google's one-time eligibility check:
+ *
+ *   Error: Eligibility check failed: Your current account is not eligible…
+ *   Please verify your account in your browser to continue:
+ *   https://accounts.google.com/v3/signin/continue?…
+ *
+ * gives `{ message: "Eligibility check failed: …", verificationUrl: "https://accounts.google.com/…" }`.
+ */
+export function summarizeAgyError(...outputs: string[]): AgyErrorSummary {
+  const verificationUrl = agyVerificationUrl(...outputs);
+  const message =
+    agyErrorMessage(...outputs) ?? (verificationUrl ? VERIFICATION_LINK_FALLBACK : null);
+  return { message, verificationUrl };
 }
 
 export function killChild(child: ChildProcess, signal: NodeJS.Signals = "SIGTERM"): void {

@@ -132,3 +132,39 @@ describe("bb antigravity CLI", () => {
     pool.dispose();
   });
 });
+
+describe("bb antigravity usage errors", () => {
+  it("prints the eligibility error and its verification link", async () => {
+    const home = await tmpDir("agy-cli-home-");
+    const dataDir = await tmpDir("agy-cli-data-");
+    const defaultDir = defaultAppDataDir(home);
+    await mkdir(defaultDir, { recursive: true });
+    await writeFile(
+      tokenFileInDir(defaultDir),
+      JSON.stringify({ token: { refresh_token: "rt-1" }, id_token_email: "second@example.com" }),
+      "utf8",
+    );
+    const url = "https://accounts.google.com/v3/signin/continue?plt=abc";
+    const pool = new AntigravityPool({
+      kv: createMemoryKv(),
+      pluginDataDir: dataDir,
+      home,
+      resolveAgy: async () => "/usr/bin/agy",
+      runUsage: async () => ({
+        code: 1,
+        stdout: "",
+        stderr: `Error: Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.\n\nPlease verify your account in your browser to continue:\n${url}\n`,
+      }),
+    });
+    await pool.initialize();
+    const cli = createAntigravityCli(pool, () => Date.parse("2026-12-05T01:00:00Z"));
+
+    const res = await cli.run(["usage", "--refresh"], { signal: new AbortController().signal });
+    expect(res.exitCode).toBe(0);
+    expect(res.stdout).toContain(
+      "  usage: error: Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.\n    verify: https://accounts.google.com/v3/signin/continue?plt=abc",
+    );
+    expect(res.stdout).not.toContain("<link>");
+    pool.dispose();
+  });
+});

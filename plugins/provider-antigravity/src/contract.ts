@@ -28,7 +28,13 @@ export const usageSnapshotSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("not_installed") }),
   z.object({ status: z.literal("unauthenticated") }),
   z.object({ status: z.literal("expired") }),
-  z.object({ status: z.literal("error"), message: z.string() }),
+  z.object({
+    status: z.literal("error"),
+    message: z.string(),
+    // A link agy asks the user to open (Google account verification). Absent
+    // from caches persisted before it existed.
+    verificationUrl: z.string().nullable().optional(),
+  }),
 ]);
 
 export type UsageSnapshot = z.infer<typeof usageSnapshotSchema>;
