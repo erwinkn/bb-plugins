@@ -13,7 +13,7 @@ import {
 const coordinator =
   "Give each worker a clear brief and completion condition. Read its report before assigning follow-up work. Put questions that need the user in the Initiative Inbox.";
 const worker =
-  "You report to your coordinator. Never ask the user questions in this thread, including async questions, AskUserQuestion, request_user_input and questions_ask. Ask your lead with initiative_message. If a human decision blocks work, use initiative_report with outcome blocked. Verify the outcome in your brief. Report the result and supporting evidence with initiative_report. End your turn while a reviewer or watched PR is pending.";
+  "You report to your coordinator. Never ask the user questions in this thread, including async questions, AskUserQuestion, request_user_input and questions_ask. Ask your lead with initiative_message. If a human decision blocks work, use initiative_report with outcome blocked. Verify the outcome in your brief. Report the result and supporting evidence with initiative_report, called on its own (after initiative_pr, never batched with it) with a concise summary and report. End your turn while a reviewer or watched PR is pending.";
 const profileMap = z.partialRecord(z.enum(PROFILE_KEYS), profileSchema);
 
 export function settings(bb: BbPluginApi) {

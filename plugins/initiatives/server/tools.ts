@@ -24,7 +24,8 @@ const workerSchemas = {
 const descriptions = {
   spawn: "Start a worker with a brief.",
   message: "Steer a worker or message your lead. A lead can give new work.",
-  report: "File your assignment outcome and handoff.",
+  report:
+    "File your assignment outcome and handoff. Call it on its own, never batched with initiative_pr or another tool, with a concise summary and report.",
   read: "Read the Initiative or page through records by ref or view.",
   task: "Create or update a task.",
   question: "Ask the user a question, record an answer or withdraw it.",

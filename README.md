@@ -2351,3 +2351,27 @@ returning `{ values, issues: [{ key, stored, reason }] }`, or a settings-issues
 event. Apply the same schema on read as on save, and keep the effective default.
 Show the issue in the Settings form too. No issue filed. Suggested title:
 `Expose replaced or invalid stored plugin setting values to plugins`.
+
+### Antigravity (`agy acp`) executor errors end turns as completed text (2026-12-09)
+
+On `agy` 1.5.21 and 1.5.24 (`acp-antigravity`), executor errors from Google
+Cloud Code PA (`INVALID_ARGUMENT (code 400)` mid-stream on `gemini-4-neon-high`
+during `call_mcp_tool` calls, `RESOURCE_EXHAUSTED (code 429)` / `Individual
+quota reached`, and `UNAVAILABLE (code 503)`) are caught inside `agy acp`,
+streamed as a plain `agent_message_chunk` (`\n⚠ <error>\n`), and completed with
+`stopReason: "end_turn"`.
+
+Effect: BB records `turn/completed` with `status: "completed"` and moves the
+thread to `idle`. Neither `provider/error` nor `turn.failed` nor `thread.failed`
+fires, so BB's built-in retry, Initiatives failure handling, and
+`provider-antigravity`'s live quota cooldown never trigger natively. On Dec 8-9,
+20 of 107 `initiative_report` calls on `gemini-4-neon-high` aborted mid-stream
+with `INVALID_ARGUMENT (code 400)` and left worker threads silently idle.
+
+Ask: upstream in `agy` / Google Cloud Code, fix the mid-stream `INVALID_ARGUMENT
+(code 400)` during `call_mcp_tool` generation on `gemini-4-neon-high` and return
+proper ACP turn errors instead of `⚠ ...` assistant text with `end_turn`. In BB
+(`provider-acp`), optionally classify trailing `⚠ ...` `agy` executor-error
+banners as `turn.failed` / `provider/error` with structured error info so core
+retries and plugins see them uniformly. No issue filed. Suggested title:
+`Surface agy acp ⚠ executor error banners as turn failures in provider-acp`.

@@ -5,6 +5,7 @@ import { Lifecycle, input } from "./lifecycle";
 import { GithubPrs } from "./prs";
 import { runningBgjobs } from "./bgjobs";
 import { classifyReviewerFailure, outageResetAt, type FailureHint } from "./reviewer";
+import { failureText, workerHealth } from "./worker-health";
 type Thread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["get"]>>;
 export function holdWake(initiator: string, member: boolean, job: boolean) {
   return initiator === "system" && member && job
@@ -17,6 +18,7 @@ export function runtime(
   prs: GithubPrs,
   changed: () => void,
   scanJobs = runningBgjobs,
+  graceMs?: number,
 ) {
   const threads = bb.sdk.threads,
     childPages = new Map<
@@ -43,6 +45,7 @@ export function runtime(
       scan = undefined;
     }));
   const warn = (e: unknown) => bb.log.warn(String(e));
+  const health = workerHealth({ threads, life, jobs: activeJobs, warn, graceMs });
   const childPage = (id: string, parent: string, offset: number) => {
     const project = life.reads.project(id);
     const associated = life.store
@@ -230,6 +233,10 @@ export function runtime(
         const member = life.member(e.thread.id);
         if (member && !member.worker) life.schedule?.(member.projectId);
       }
+      if (name === "thread.idle") void health.idle(e.thread.id);
+      else if (name === "thread.active") health.active(e.thread.id);
+      else if (name === "thread.failed") health.failed(e.thread.id, "error" in e ? e.error : null);
+      else health.forget(e.thread.id);
       await observe(e.thread, name.slice(7));
       if (name === "thread.failed") await fallback(e.thread, { error: "error" in e ? e.error : null });
       if (name === "thread.active" && outages.size) await fallback(e.thread, {});
@@ -246,6 +253,7 @@ export function runtime(
     });
   }
   bb.events.on("turn.failed", async (e) => {
+    health.failed(e.threadId, failureText(e.errorInfo));
     const t = await threads.get({ threadId: e.threadId });
     await fallback(t, {
       error: null,
@@ -320,6 +328,7 @@ export function runtime(
     dispose() {
       stopped = true;
       clearInterval(timer);
+      health.dispose();
       childPages.clear();
       prs.dispose();
     },
