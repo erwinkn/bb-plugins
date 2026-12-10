@@ -55,6 +55,16 @@ const prefixes: Record<string, string> = {
   inbox: "D",
   updates: "U",
 };
+function zodMessage(name: string, error: z.ZodError, raw: unknown) {
+  const issues = error.issues.map((i) => {
+    const path = i.path.join(".");
+    if (i.code === "unrecognized_keys") return `${path ? path + ": " : ""}unknown field(s) ${i.keys.join(", ")}`;
+    const value = i.path.reduce<unknown>((v, k) => (v as Record<PropertyKey, unknown> | undefined)?.[k], raw);
+    const got = i.code === "too_big" && typeof value === "string" ? ` (got ${value.length} chars)` : "";
+    return `${path || "input"}: ${i.message}${got}`;
+  });
+  return `Invalid initiative_${name} input: ${issues.join("; ")}`;
+}
 const byteSize = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 const READ_BYTES = 32768;
 function compact(value: unknown, limit: number): unknown {
@@ -269,6 +279,13 @@ export class Actions {
     };
   }
   async execute(name: string, raw: unknown, actor: Actor): Promise<unknown> {
+    try {
+      return await this.run(name, raw, actor);
+    } catch (e) {
+      throw e instanceof z.ZodError ? Error(zodMessage(name, e, raw)) : e;
+    }
+  }
+  private async run(name: string, raw: unknown, actor: Actor): Promise<unknown> {
     if (!Object.hasOwn(a.schemas, name)) throw Error("Unknown Initiative action " + name);
     if (actor.worker) {
       if (!Object.hasOwn(workerSchemas, name)) throw Error("Coordinator action");

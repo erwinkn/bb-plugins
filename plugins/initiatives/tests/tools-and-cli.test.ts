@@ -50,6 +50,19 @@ test("tools and CLI registrations, worker schemas and execution guards", async (
       h.actions.actor("lead"),
     );
     expect(result).toMatchObject({ results: [{ ok: true }, { ok: false }] });
+    const spawn = register.mock.calls[0][0].parameters.properties;
+    for (const k of ["label", "purpose", "text"]) expect(spawn[k].description).toBeTruthy();
+    const long = { label: "W", purpose: "x".repeat(601), text: "Brief", extra: 1 },
+      error = /^Invalid initiative_spawn input: purpose: .*600.* \(got 601 chars\); unknown field\(s\) extra$/;
+    await expect(h.actions.execute("spawn", long, h.actions.actor("lead"))).rejects.toThrow(error);
+    const batched = await h.actions.execute(
+      "batch",
+      { actions: [{ tool: "spawn", ...long }] },
+      h.actions.actor("lead"),
+    );
+    expect((batched as { results: { error: string }[] }).results[0].error).toMatch(
+      /^Error: Invalid initiative_spawn input: purpose: /,
+    );
     const cliDef = registerCli.mock.calls[0][0];
     expect(cliDef.commands.map((v: { name: string }) => v.name).sort()).toEqual(
       "list overview read create spawn message report task question pr retire-idle command describe"

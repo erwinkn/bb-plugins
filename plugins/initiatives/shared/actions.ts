@@ -33,9 +33,9 @@ export const create = z.strictObject({
   ]),
 });
 export const spawn = z.strictObject({
-  label: text(200),
-  purpose: text(300),
-  text: text(20000),
+  label: text(200).describe("Short worker name shown in lists."),
+  purpose: text(600).describe("Short one-line scope/area summary; put the full brief in text."),
+  text: text(20000).describe("The full brief the worker starts from."),
   project: ref.optional(),
   tasks: refs.optional(),
   handoffs: refs.max(3).optional(),
@@ -52,8 +52,8 @@ export const message = z.strictObject({
 });
 export const report = z.strictObject({
   outcome: z.enum(["done", "blocked", "failed"]),
-  summary: text(4000),
-  report: text(20000),
+  summary: text(4000).describe("A few lines: the outcome at a glance."),
+  report: text(20000).describe("Full handoff: changes, evidence, checks run, open points."),
   question: text(1000).optional(),
   options: options.optional(),
   recommendation: text(1000).optional(),
@@ -61,9 +61,9 @@ export const report = z.strictObject({
 export const task = z.strictObject({
   action: z.enum(["create", "update", "status", "close", "reopen"]),
   task: ref.optional(),
-  title: text(200).optional(),
-  text: text(20000).optional(),
-  note: text(2000).optional(),
+  title: text(200).optional().describe("One-line task name."),
+  text: text(20000).optional().describe("Task description; replaces the current one."),
+  note: text(2000).optional().describe("Progress note appended to the task."),
   reason: text(2000).optional(),
   status: z.enum(["auto", "done", "cancelled", "planned", "in_progress", "blocked"]).optional(),
 });
