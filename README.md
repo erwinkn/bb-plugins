@@ -7,6 +7,7 @@
 - [Muse](plugins/muse) runs Meta's Muse Code as a BB provider.
 - [Plans](plugins/plans) lets users review, annotate, and approve agent plans.
 - [Antigravity](plugins/provider-antigravity) runs Google's Antigravity CLI as a BB provider.
+- [fx](plugins/provider-fx) pools Google AI Ultra accounts for the fx agent, with per-thread routing and rate-limit failover.
 - [Questions](plugins/questions) collects structured answers inline or in a thread panel.
 - [Sidebar](plugins/sidebar) groups threads by Initiative, project, or status.
 - [Theme](plugins/theme) pairs BB interface palettes with code themes.

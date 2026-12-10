@@ -1,0 +1,42 @@
+{
+  "name": "bb-plugin-provider-fx",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "bb": ">=0.51.0",
+    "bbPluginSdk": ">=0.6.157"
+  },
+  "bb": {
+    "name": "fx",
+    "description": "Pool several Google AI Ultra accounts for the fx agent, with per-thread routing, rate-limit failover and one-click re-authentication.",
+    "branding": {
+      "icon": "./icons/fx.svg"
+    },
+    "server": "./server.ts",
+    "app": "./app.tsx",
+    "skills": []
+  },
+  "dependencies": {
+    "@get-bb/plugin-sdk": "0.6.157",
+    "@tanstack/react-query": "^5.104.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "jsdom": "^26.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.2.0"
+  },
+  "scripts": {
+    "build": "bb plugin build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  }
+}
