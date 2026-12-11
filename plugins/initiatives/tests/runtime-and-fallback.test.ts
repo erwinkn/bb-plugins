@@ -110,7 +110,7 @@ test("an untitled acp-fx review failing on a blocked quota reruns once on Antigr
     expect(h.life.outages.get("acp-fx/gemini-4-neon")).toBe(until);
   } finally { rt.dispose(); h.db.close(); }
 });
-import { DEFAULT_PROFILES, PROFILE_ROLE_LABELS, canonicalWorkerKind, workerKindSchema } from "../shared/types";
+import { DEFAULT_PROFILES, PROFILE_ROLE_LABELS, canonicalWorkerKind, profileSchema, workerKindSchema } from "../shared/types";
 import { formatReviewerGuidance, isTargetHostLocal, modelFamily, resolveReviewerPair, runtimeFallbackTarget } from "../server/reviewer";
 import { registerTools } from "../server/tools";
 import type { Drives } from "../server/drive";
@@ -132,7 +132,8 @@ test("FX->AGY routing, remote host fallback, spawn throw retry, coordinator pinn
   try {
     expect(DEFAULT_PROFILES.coordinator.providerId).toBe("acp-antigravity");
     expect(DEFAULT_PROFILES.implementation).toMatchObject({ providerId: "acp-fx", model: "gemini-4-neon" });
-    expect(DEFAULT_PROFILES.philosopher).toMatchObject({ providerId: "codex", model: "gpt-6.2-astra" });
+    expect(DEFAULT_PROFILES.philosopher).toMatchObject({ providerId: "codex", model: "gpt-6.3-astra" });
+    expect(profileSchema.parse({ providerId: "codex", model: "gpt-6.3-astra", reasoningLevel: "persistent" }).reasoningLevel).toBe("persistent");
     expect(PROFILE_ROLE_LABELS.philosopher).toBe("Senior worker");
     expect(workerKindSchema.parse("philosopher")).toBe("philosopher");
     expect(canonicalWorkerKind("philosopher")).toBe("senior");
@@ -173,9 +174,9 @@ test("FX->AGY routing, remote host fallback, spawn throw retry, coordinator pinn
     expect(h.threads.spawn).toHaveBeenLastCalledWith(expect.objectContaining({ providerId: "acp-antigravity" }));
     h.db.prepare("update workers set provider_id=null,model=null where thread_id=?").run(retried.threadId);
     expect(h.life.workerModel(retried.threadId)).toBeNull();
-    // Legacy philosopher & senior both spawn GPT-6.2 Astra and store kind='senior'.
+    // Legacy philosopher & senior both spawn GPT-6.3 Astra and store kind='senior'.
     const leg = await h.life.spawn(id, { label: "W-phil", purpose: "Arch", text: "Design", kind: "philosopher" }, lead);
-    expect(h.threads.spawn).toHaveBeenLastCalledWith(expect.objectContaining({ providerId: "codex", model: "gpt-6.2-astra" }));
+    expect(h.threads.spawn).toHaveBeenLastCalledWith(expect.objectContaining({ providerId: "codex", model: "gpt-6.3-astra" }));
     expect(h.db.prepare("select kind from workers where thread_id=?").pluck().get(leg.threadId)).toBe("senior");
     // Handover keeps coordinator on Antigravity.
     await h.life.manage(id, { action: "handover", note: "Next" });
@@ -207,7 +208,7 @@ test("model-aware review pairing and runtime fallback enforce Neon-only rule and
     expect(modelFamily("acp-fx", "gemini-4-neon")).toBe("gemini");
     expect(modelFamily("acp-antigravity", "claude-opus-5-5")).toBe("claude");
     expect(modelFamily("claude-code", "claude-opus-5-5")).toBe("claude");
-    expect(modelFamily("codex", "gpt-6.2-astra")).toBe("codex");
+    expect(modelFamily("codex", "gpt-6.3-astra")).toBe("codex");
     // Bounce guard: never fall back to a provider already in outages.
     expect(runtimeFallbackTarget({ providerId: "acp-fx", model: "gemini-4-neon" }, { providerId: "acp-fx", model: "gemini-4-neon" }, DEFAULT_PROFILES, () => true, (p) => p.providerId === "acp-antigravity")).toBeNull();
     const claudePolicy = {
@@ -223,7 +224,7 @@ test("model-aware review pairing and runtime fallback enforce Neon-only rule and
     expect(neonNoFx).not.toContain("claude-opus");
     expect(neonNoFx).not.toContain("Fallback reviewer command");
     // Codex worker gets self-review policy + optional Neon second opinion.
-    const codexGuide = formatReviewerGuidance({ providerId: "codex", model: "gpt-6.2-astra" }, DEFAULT_PROFILES, { fxAvailable: () => true, isOut: () => false });
+    const codexGuide = formatReviewerGuidance({ providerId: "codex", model: "gpt-6.3-astra" }, DEFAULT_PROFILES, { fxAvailable: () => true, isOut: () => false });
     expect(codexGuide).toContain("Self-review thoroughly before reporting");
     expect(codexGuide).toContain("'acp-fx' '--model' 'gemini-4-neon'");
     expect(codexGuide).not.toContain("Reviewer command");
