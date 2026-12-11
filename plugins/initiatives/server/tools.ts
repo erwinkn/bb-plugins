@@ -5,7 +5,7 @@ import { workerPrToolSchema, prToolSchema, canonicalPrUrl } from "../shared/pr";
 import { parseReport, canonicalWorkerKind } from "../shared/types";
 import { Lifecycle, num } from "./lifecycle";
 import { GithubPrs, PullRequests } from "./prs";
-import { reviewerCommand } from "./settings";
+import { formatReviewerGuidance } from "./reviewer";
 import type { Drives } from "./drive";
 
 export interface Actor {
@@ -403,24 +403,22 @@ export function registerTools(bb: BbPluginApi, actions: Actions, drives: Drives)
       }
     }
     if (!member) return { tools: [], skills: [] };
-    const p = actions.life.reads.project(member.projectId),
-      defaults = actions.life.defaults.current();
-    const profiles = actions.life.defaults.profiles(p.policy);
+    const p = actions.life.reads.project(member.projectId), defaults = actions.life.defaults.current(), profiles = actions.life.defaults.profiles(p.policy);
+    const workerProfile = ctx.provider?.id && ctx.provider?.model ? { providerId: ctx.provider.id, model: ctx.provider.model } : (actions.life.workerModel(ctx.thread.id) ?? profiles.implementation);
+    const reviewGuidance = member.worker
+      ? formatReviewerGuidance(workerProfile, profiles, {
+          fxAvailable: (model) => actions.life.isHostLocal(ctx.host?.id) && actions.life.fxAvailable(model),
+          isOut: actions.life.isOut,
+        })
+      : "";
     return {
       skills: [member.worker ? "initiative-worker" : "initiative-coordinator"],
       tools: member.worker ? workerTools : names.filter((n) => n !== "report").map((n) => "initiative_" + n),
       instructions: [
-        member.worker
-          ? `You are ${member.worker} for ${p.name}. ${defaults.workerInstructions}`
-          : `You coordinate ${p.name}. ${defaults.coordinatorInstructions}`,
+        member.worker ? `You are ${member.worker} for ${p.name}. ${defaults.workerInstructions}` : `You coordinate ${p.name}. ${defaults.coordinatorInstructions}`,
         drives.indexLine(p.id),
-        member.worker
-          ? "Reviewer command\n" +
-            reviewerCommand(actions.life.reviewer(profiles)) +
-            "\nFallback reviewer command\n" +
-            reviewerCommand(profiles.reviewFallback)
-          : "",
-      ].join("\n\n"),
+        reviewGuidance,
+      ].filter(Boolean).join("\n\n"),
     };
   });
 }

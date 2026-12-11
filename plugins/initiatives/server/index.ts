@@ -46,7 +46,7 @@ export default async function plugin(bb: BbPluginApi) {
     preferences = settings(bb),
     keeper = new Housekeeper(bb, store),
     life = new Lifecycle(bb.sdk, store, reads, preferences, (e) => bb.log.warn(String(e)), keeper.schedule);
-  await preferences.ready;
+  await Promise.all([preferences.ready, life.refreshFxAvailability(), life.refreshHosts()]);
   const github = new GithubPrs(reads, bb.sdk, () => bb.realtime.publish("prs-changed", {}), undefined, keeper.schedule);
   const drives = new Drives(join(dirname(store.db.name), "drives")),
     context = new Context(reads);

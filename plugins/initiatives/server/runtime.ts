@@ -4,7 +4,7 @@ import { workerQuestions } from "./worker-questions";
 import { Lifecycle, input } from "./lifecycle";
 import { GithubPrs } from "./prs";
 import { runningBgjobs } from "./bgjobs";
-import { classifyReviewerFailure, outageResetAt, type FailureHint } from "./reviewer";
+import { classifyReviewerFailure, modelFamily, outageResetAt, runtimeFallbackTarget, type FailureHint } from "./reviewer";
 import { failureText, workerHealth } from "./worker-health";
 type Thread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["get"]>>;
 export function holdWake(initiator: string, member: boolean, job: boolean) {
@@ -89,19 +89,21 @@ export function runtime(
     if (!owner?.worker) return;
     await life.defaults.ready;
     const profiles = life.defaults.profiles(life.reads.project(owner.projectId).policy);
-    const primary = profiles.reviewer,
-      secondary = profiles.reviewFallback;
-    if (
-      t.providerId !== primary.providerId ||
-      (primary.providerId === secondary.providerId && primary.model === secondary.model)
-    )
-      return;
-    const key = primary.providerId + "/" + primary.model;
-    if (attempts.has(t.id) || claimed.has(t.id)) return;
+    const worker = life.workerModel(t.parentThreadId) ?? profiles.implementation, family = modelFamily(worker.providerId, worker.model);
+    const cfg = profiles.reviewer;
+    const ok = family === "gemini" || family === "codex"
+      ? t.providerId === "acp-fx" || t.providerId === "acp-antigravity"
+      : t.providerId === cfg.providerId || (cfg.providerId === "acp-fx" && t.providerId === "acp-antigravity");
+    if (!ok || attempts.has(t.id) || claimed.has(t.id)) return;
     attempts.add(t.id);
     try {
       const current = await threads.defaultExecutionOptions({ threadId: t.id });
-      if (current?.model !== primary.model) return;
+      const secondary = current && runtimeFallbackTarget(worker, { providerId: t.providerId, model: current.model }, profiles, life.fxAvailable, life.isOut);
+      const envHost = secondary?.providerId === "acp-fx" && t.environmentId
+        ? await life.sdk.environments?.get?.({ environmentId: t.environmentId }).then((e) => e.hostId).catch(() => undefined)
+        : undefined;
+      if (!current || !secondary || (secondary.providerId === "acp-fx" && !life.isHostLocal(envHost))) return;
+      const key = t.providerId + "/" + current.model;
       if (h.error !== undefined || h.errorInfo || h.rateLimitBlocked) {
         const [request] = await threads.events.list({
           threadId: t.id,
@@ -124,6 +126,7 @@ export function runtime(
         h = { ...h, error: data?.detail ?? data?.message ?? h.error, errorInfo: data?.errorInfo ?? h.errorInfo };
       }
       const why = classifyReviewerFailure(h.errorInfo ?? null, h.error ?? null, h.rateLimitBlocked);
+      if (t.providerId === "acp-fx" && h.fromTurnFailed && life.fxPoolReady() && why && why.reason !== "unavailable") return;
       if (!why && (outages.get(key) ?? 0) <= Date.now()) return;
       const completed = async () =>
         (
@@ -139,7 +142,10 @@ export function runtime(
       const prompt = (first?.data as { input?: Parameters<typeof threads.send>[0]["input"] })?.input;
       if (!prompt?.length) return;
       const until = why ? outageResetAt(h.error ?? null, h.resetsAtMs) : outages.get(key)!;
-      outages.set(key, until);
+      if (t.providerId !== "acp-fx" || !life.fxPoolReady() || why?.reason === "unavailable") {
+        outages.set(key, until);
+        if (t.providerId === "acp-fx" && why?.reason === "unavailable") life.markModelUnavailable(key);
+      }
       claimed.add(t.id);
       await threads.stop({ threadId: t.id });
       if (await completed()) return;
@@ -160,7 +166,7 @@ export function runtime(
         threadId: t.parentThreadId,
         mode: "steer-if-active",
         input: input(
-          `Reviewer ${t.id} rerun on ${secondary.model} in ${replacement.id}. Use the fallback until ${new Date(until).toISOString()}.`,
+          `Reviewer ${t.id} rerun on ${secondary.providerId}/${secondary.model} in ${replacement.id}. Use the fallback until ${new Date(until).toISOString()}.`,
         ),
       });
     } catch (e) {
@@ -248,21 +254,18 @@ export function runtime(
         life.member(e.thread.parentThreadId)?.worker
       ) {
         const model = await threads.defaultExecutionOptions({ threadId: e.thread.id });
-        if (model) outages.delete(e.thread.providerId + "/" + model.model);
+        if (model) life.clearOutage(e.thread.providerId + "/" + model.model);
       }
     });
   }
   bb.events.on("turn.failed", async (e) => {
     health.failed(e.threadId, failureText(e.errorInfo));
-    const t = await threads.get({ threadId: e.threadId });
+    const t = await threads.get({ threadId: e.threadId }), rateLimitBlocked = e.rateLimits?.status === "blocked";
+    const fxErr = rateLimitBlocked || ["rate-limit", "unauthorized", "billing", "budget-exceeded"].includes(e.errorInfo?.category ?? "") || e.errorInfo?.httpStatusCode === 429 || e.errorInfo?.httpStatusCode === 401;
+    if ((t.providerId === "acp-fx" || e.rateLimits?.providerId === "acp-fx") && fxErr) await life.refreshFxAvailability();
     await fallback(t, {
-      error: null,
-      errorInfo: e.errorInfo,
-      rateLimitBlocked: e.rateLimits?.status === "blocked",
-      resetsAtMs: Math.max(
-        0,
-        ...(e.rateLimits?.windows ?? []).filter((w) => w.status === "blocked").map((w) => w.resetsAtMs ?? 0),
-      ),
+      error: null, errorInfo: e.errorInfo, rateLimitBlocked, fromTurnFailed: true,
+      resetsAtMs: Math.max(0, ...(e.rateLimits?.windows ?? []).filter((w) => w.status === "blocked").map((w) => w.resetsAtMs ?? 0)),
     });
   });
   for (const name of ["message.dispatched", "message.cancelled"] as const)
@@ -314,6 +317,8 @@ export function runtime(
         retryQuestions().catch(warn),
         life.flushReports().catch(warn),
         life.reconcileDeliveries().catch(warn),
+        life.refreshFxAvailability().catch(warn),
+        life.refreshHosts().catch(warn),
         prs.poll().catch(warn),
       ]);
     } finally {

@@ -2,10 +2,16 @@ import { randomUUID, createHash } from "node:crypto";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import * as a from "../shared/actions";
-import { WORKER_KIND_PROFILE, type Profile, type Report } from "../shared/types";
+import { canonicalWorkerKind, WORKER_KIND_PROFILE, type Profile, type Report } from "../shared/types";
 import { Store } from "./db";
 import { Reads } from "./read";
-import { settings, reviewerCommand } from "./settings";
+import { settings } from "./settings";
+import { formatReviewerGuidance, isTargetHostLocal, routeProfile, type HostCandidate } from "./reviewer";
+
+const fxStatusSchema = z.object({
+  installed: z.boolean(),
+  accounts: z.array(z.object({ enabled: z.boolean(), signedIn: z.boolean(), cooldownUntil: z.number().nullable().optional() })),
+});
 
 type Sdk = BbPluginApi["sdk"];
 export const num = (ref: string | undefined, prefix: string) => {
@@ -41,9 +47,38 @@ export class Lifecycle {
   ) {}
   readonly outages = new Map<string, number>();
   readonly pendingCoordinators = new Set<string>();
-  reviewer(profiles: ReturnType<typeof this.defaults.profiles>) {
-    const p = profiles.reviewer;
-    return (this.outages.get(p.providerId + "/" + p.model) ?? 0) > Date.now() ? profiles.reviewFallback : p;
+  private fxPoolAvailable = false;
+  private fxModelOutages = new Set<string>();
+  private hosts: readonly HostCandidate[] = [];
+  isOut = (p: { providerId: string; model: string }) => (this.outages.get(p.providerId + "/" + p.model) ?? 0) > Date.now();
+  fxPoolReady = () => this.fxPoolAvailable;
+  fxAvailable = (model = "gemini-4-neon") => this.fxPoolAvailable && !this.isOut({ providerId: "acp-fx", model });
+  isHostLocal = (hostId?: string) => isTargetHostLocal(this.hosts, hostId);
+  markModelUnavailable(key: string) { this.fxModelOutages.add(key); }
+  clearOutage(key: string) { this.outages.delete(key); this.fxModelOutages.delete(key); }
+  workerModel(threadId: string) {
+    const r = this.q("select provider_id,model from workers where thread_id=? order by num desc limit 1").get(threadId) as
+      | { provider_id: string | null; model: string | null }
+      | undefined;
+    return r?.provider_id && r?.model ? { providerId: r.provider_id, model: r.model } : null;
+  }
+  async refreshHosts() {
+    try { this.hosts = (await this.sdk.hosts.list()) as readonly HostCandidate[]; } catch {}
+    return this.hosts;
+  }
+  async refreshFxAvailability() {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const raw = await Promise.race([
+        this.sdk.plugins.callRpc({ pluginId: "provider-fx", method: "status", input: {}, outputSchema: fxStatusSchema }),
+        new Promise<null>((r) => { timer = setTimeout(() => r(null), 1500); timer.unref?.(); }),
+      ]);
+      const p = fxStatusSchema.safeParse(raw), now = Date.now();
+      this.fxPoolAvailable = p.success && p.data.installed && p.data.accounts.some((a) => a.enabled && a.signedIn && (!a.cooldownUntil || a.cooldownUntil <= now));
+      for (const key of [...this.fxModelOutages]) if ((this.outages.get(key) ?? 0) <= now) this.fxModelOutages.delete(key);
+      if (this.fxPoolAvailable) for (const key of [...this.outages.keys()]) if (key.startsWith("acp-fx/") && !this.fxModelOutages.has(key)) this.outages.delete(key);
+    } catch { this.fxPoolAvailable = false; } finally { if (timer) clearTimeout(timer); }
+    return this.fxPoolAvailable;
   }
   private q = (sql: string) => this.store.statement(sql);
   member(thread: string) {
@@ -163,35 +198,30 @@ export class Lifecycle {
     const memberIds: string[] = JSON.parse(p.member_project_ids),
       project = c.project ?? memberIds[0];
     if (!memberIds.includes(project)) throw Error("Choose a member project");
-    await this.defaults.ready;
-    const kind = c.kind ?? "worker",
-      profiles = this.defaults.profiles(p.policy),
-      profile = c.profile ?? profiles[WORKER_KIND_PROFILE[kind]];
+    await Promise.all([this.defaults.ready, this.refreshFxAvailability(), this.refreshHosts()]);
+    const kind = canonicalWorkerKind(c.kind ?? "worker"),
+      profiles = this.defaults.profiles(p.policy);
     const tasks = this.tasks(id, c.tasks);
-    const brief = [
-      c.text,
-      ...(c.handoffs ?? []).map((ref) => {
-        const column = ref.startsWith("W") ? "worker_num" : "num";
-        const r = this.q(
-          `select report from assignments where project_id=? and ${column}=? and report is not null order by num desc limit 1`,
-        )
-          .pluck()
-          .get(id, num(ref, column === "num" ? "A" : "W"));
-        if (typeof r !== "string") throw Error("Missing handoff " + ref);
-        return ref + " handoff\n" + r;
-      }),
-      "Reviewer command\n" + reviewerCommand(this.reviewer(profiles)),
-      "Fallback reviewer command\n" + reviewerCommand(profiles.reviewFallback),
-    ].join("\n\n");
-    const host = c.host && (await this.sdk.hosts.list()).find((h) => h.id === c.host || h.name === c.host);
+    const handoffs = (c.handoffs ?? []).map((ref) => {
+      const column = ref.startsWith("W") ? "worker_num" : "num";
+      const r = this.q(
+        `select report from assignments where project_id=? and ${column}=? and report is not null order by num desc limit 1`,
+      )
+        .pluck()
+        .get(id, num(ref, column === "num" ? "A" : "W"));
+      if (typeof r !== "string") throw Error("Missing handoff " + ref);
+      return ref + " handoff\n" + r;
+    });
+    const host = c.host && this.hosts.find((h) => h.id === c.host || h.name === c.host);
     if (c.host && !host) throw Error("Unknown host " + c.host);
     const wantsWorktree = Boolean(c.worktree || c.environment?.type === "worktree");
-    const worktreeHostId = wantsWorktree
-      ? (host ? host.id : undefined) ??
-        (await this.sdk.projects
-          .get({ projectId: project })
-          .then((p) => (p.sources.find((s) => s.isDefault) ?? p.sources[0])?.hostId))
-      : undefined;
+    let projectInfo: Awaited<ReturnType<Sdk["projects"]["get"]>> | undefined;
+    const getProject = async () => (projectInfo ??= await this.sdk.projects.get({ projectId: project }));
+    const defaultHostId = async () => {
+      const info = await getProject().catch(() => null);
+      return (info?.sources.find((s) => s.isDefault) ?? info?.sources[0])?.hostId;
+    };
+    const worktreeHostId = wantsWorktree ? (host ? host.id : await defaultHostId()) : undefined;
     let env: Parameters<Sdk["threads"]["spawn"]>[0]["environment"] =
       c.environment?.type === "reuse"
         ? c.environment
@@ -203,53 +233,48 @@ export class Lifecycle {
             }
           : { type: "project-default" };
     if (host && env.type === "project-default") {
-      const sources = (await this.sdk.projects.get({ projectId: project })).sources.filter(
-        (source) => source.hostId === host.id,
-      );
+      const sources = (await getProject()).sources.filter((source) => source.hostId === host.id);
       const source = sources.find((s) => s.isDefault) ?? (sources.length === 1 ? sources[0] : null);
       if (!source?.path) throw Error("No default checkout on " + host.name);
       env = { type: "host", hostId: host.id, workspace: { type: "unmanaged", path: source.path } };
     }
+    const targetHostId =
+      env.type === "host"
+        ? env.hostId
+        : env.type === "reuse"
+          ? await this.sdk.environments?.get?.({ environmentId: env.environmentId }).then((e) => e.hostId).catch(() => undefined)
+          : await defaultHostId();
+    const local = this.isHostLocal(targetHostId), fxOk = (model: string) => local && this.fxAvailable(model);
+    let profile = routeProfile(c.profile ?? profiles[WORKER_KIND_PROFILE[kind]], fxOk);
+    const makeBrief = (wp: Profile, allowFx: (m: string) => boolean) =>
+      [c.text, ...handoffs, formatReviewerGuidance(wp, profiles, { fxAvailable: allowFx, isOut: this.isOut })].join("\n\n");
+    let brief = makeBrief(profile, fxOk);
     const op = randomUUID();
-    const thread = await this.newThread(
-      project,
-      c.label,
-      profile,
-      env,
-      brief + "\n\n[initiatives:" + op + "]",
-      { role: "worker", projectId: id },
-      lead,
-      c.permissionMode,
-    );
+    const spawnWorker = () =>
+      this.newThread(project, c.label, profile, env, brief + "\n\n[initiatives:" + op + "]", { role: "worker", projectId: id }, lead, c.permissionMode);
+    let thread;
+    try {
+      thread = await spawnWorker();
+    } catch (error) {
+      if (profile.providerId !== "acp-fx") throw error;
+      this.warn(error);
+      const prevFx = this.fxPoolAvailable;
+      this.fxPoolAvailable = false;
+      profile = { ...profile, providerId: "acp-antigravity" };
+      brief = makeBrief(profile, () => false);
+      try { thread = await spawnWorker(); } catch (retryError) { this.fxPoolAvailable = prevFx; throw retryError; }
+    }
     let assigned;
     try {
       assigned = this.store.atomic(true, () => {
         const current = this.open(id);
-        if (current.paused || current.coordinator_thread_id !== lead)
-          throw Error("Initiative changed during spawn");
-        const w = this.store.next(id, "workers"),
-          now = Date.now();
+        if (current.paused || current.coordinator_thread_id !== lead) throw Error("Initiative changed during spawn");
+        const w = this.store.next(id, "workers"), now = Date.now();
         this.q(
           `insert into workers(project_id,num,role,label,area,kind,thread_id,generation,bb_project_id,environment_id,provider_id,model,reasoning_level,state,native_parent,created_at,updated_at)
         values(?,?,'work',?,?,?,?,1,?,?,?,?,?,'active',1,?,?)`,
-        ).run(
-          id,
-          w,
-          c.label,
-          c.purpose,
-          kind,
-          thread.id,
-          project,
-          thread.environmentId,
-          profile.providerId,
-          profile.model,
-          profile.reasoningLevel,
-          now,
-          now,
-        );
-        this.q(
-          "insert into generations(project_id,worker_num,generation,thread_id,started_at) values(?,?,1,?,?)",
-        ).run(id, w, thread.id, now);
+        ).run(id, w, c.label, c.purpose, kind, thread.id, project, thread.environmentId, profile.providerId, profile.model, profile.reasoningLevel, now, now);
+        this.q("insert into generations(project_id,worker_num,generation,thread_id,started_at) values(?,?,1,?,?)").run(id, w, thread.id, now);
         return { w, n: this.assignment(id, w, thread.id, project, profile, tasks, brief, "fresh", lead, op, true) };
       });
     } catch (error) {
@@ -268,43 +293,13 @@ export class Lifecycle {
     });
   }
   private assignment(
-    id: string,
-    w: number,
-    thread: string,
-    project: string,
-    profile: Profile,
-    tasks: number[],
-    brief: string,
-    route: string,
-    lead: string,
-    opId: string = randomUUID(),
-    delivered = false,
+    id: string, w: number, thread: string, project: string, profile: Profile, tasks: number[], brief: string, route: string, lead: string, opId: string = randomUUID(), delivered = false,
   ) {
-    const n = this.store.next(id, "assignments"),
-      now = Date.now();
+    const n = this.store.next(id, "assignments"), now = Date.now();
     this.q(
       `insert into assignments(project_id,num,worker_num,task_nums,route,role,thread_id,generation,bb_project_id,profile,state,op_id,op_state,brief_text,brief_delivered,reply_to,created_at,updated_at)
       select ?,?,?,?, ?,role,?,generation,?, ?,?,?,?,?,?,?,?,? from workers where project_id=? and num=?`,
-    ).run(
-      id,
-      n,
-      w,
-      JSON.stringify(tasks),
-      route,
-      thread,
-      project,
-      JSON.stringify(profile),
-      delivered ? "running" : "dispatching",
-      opId,
-      delivered ? "done" : "pending",
-      brief,
-      delivered ? 1 : 0,
-      lead,
-      now,
-      now,
-      id,
-      w,
-    );
+    ).run(id, n, w, JSON.stringify(tasks), route, thread, project, JSON.stringify(profile), delivered ? "running" : "dispatching", opId, delivered ? "done" : "pending", brief, delivered ? 1 : 0, lead, now, now, id, w);
     if (delivered) advanceTasks(this.store, id, n, "in_progress");
     return n;
   }

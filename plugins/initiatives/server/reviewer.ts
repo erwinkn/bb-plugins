@@ -1,4 +1,88 @@
-export type ReviewerFailure = { reason: "quota" | "unavailable" | "out"; detail: string };
+import type { Profile, ProfileKey } from "../shared/types";
+import { reviewerCommand } from "./settings";
+
+export type ModelFamily = "gemini" | "claude" | "codex" | "other";
+export type HostCandidate = { id: string; name: string; type?: string; machineProviderId?: string | null; route?: unknown | null };
+export type ReviewerOpts = { fxAvailable: (model: string) => boolean; isOut: (profile: { providerId: string; model: string }) => boolean };
+const NEON_AGY: Profile = { providerId: "acp-antigravity", model: "gemini-4-neon", reasoningLevel: "high" };
+const sameProfile = (a: { providerId: string; model: string }, b: { providerId: string; model: string }) =>
+  a.providerId === b.providerId && a.model === b.model;
+export const modelFamily = (providerId: string, model: string): ModelFamily =>
+  /claude/i.test(model) ? "claude"
+    : /^gpt-/i.test(model) ? "codex"
+      : /gemini/i.test(model) ? "gemini"
+        : providerId === "acp-fx" || providerId === "acp-antigravity" ? "gemini"
+          : providerId === "claude-code" ? "claude"
+            : providerId === "codex" ? "codex"
+              : "other";
+export function isLocalHostEntry(h: HostCandidate): boolean {
+  if ((h.route !== undefined && h.route !== null) || (h.machineProviderId !== undefined && h.machineProviderId !== null)) return false;
+  if (h.type !== undefined && h.type !== "persistent") return false;
+  return h.route === null || h.machineProviderId === null;
+}
+export function isTargetHostLocal(hosts: readonly HostCandidate[], targetHostId?: string): boolean {
+  if (!targetHostId) return false;
+  const target = hosts.find((h) => h.id === targetHostId);
+  return target ? isLocalHostEntry(target) : false;
+}
+export const routeProfile = (p: Profile, fxAvailable: (model: string) => boolean): Profile =>
+  p.providerId === "acp-fx" && !fxAvailable(p.model) ? { ...p, providerId: "acp-antigravity" } : p;
+function resolveGeminiReviewer(configured: Profile, opts: ReviewerOpts): { primary: Profile; fallback: Profile | null } {
+  const base = modelFamily(configured.providerId, configured.model) === "gemini" ? configured : { ...NEON_AGY, providerId: "acp-fx" };
+  if (base.providerId !== "acp-fx" && base.providerId !== "acp-antigravity") return { primary: base, fallback: null };
+  const fx: Profile = { ...base, providerId: "acp-fx" }, agy: Profile = { ...base, providerId: "acp-antigravity" };
+  const canFx = opts.fxAvailable(base.model), canAgy = !opts.isOut(agy);
+  if (base.providerId === "acp-fx") return canFx ? { primary: fx, fallback: agy } : { primary: agy, fallback: null };
+  return !canAgy && canFx ? { primary: fx, fallback: null } : { primary: agy, fallback: canFx ? fx : null };
+}
+export function resolveReviewerPair(
+  worker: { providerId: string; model: string },
+  profiles: Record<ProfileKey, Profile>,
+  opts: ReviewerOpts,
+): { mode: "gemini-only" | "standard" | "codex"; primary: Profile; fallback: Profile | null } {
+  const family = modelFamily(worker.providerId, worker.model);
+  if (family === "gemini" || family === "codex")
+    return { mode: family === "gemini" ? "gemini-only" : "codex", ...resolveGeminiReviewer(profiles.reviewer, opts) };
+  const p0 = routeProfile(profiles.reviewer, opts.fxAvailable), f0 = routeProfile(profiles.reviewFallback, opts.fxAvailable);
+  const primary = opts.isOut(p0) ? f0 : p0;
+  return { mode: "standard", primary, fallback: sameProfile(primary, f0) ? null : f0 };
+}
+export function formatReviewerGuidance(
+  worker: { providerId: string; model: string },
+  profiles: Record<ProfileKey, Profile>,
+  opts: ReviewerOpts,
+): string {
+  const { mode, primary, fallback } = resolveReviewerPair(worker, profiles, opts);
+  if (mode === "codex")
+    return "Review policy: Self-review thoroughly before reporting; do not spawn a reviewer subagent by default. If you genuinely need a second opinion on a tricky or high-risk change, use:\n" + reviewerCommand(primary);
+  const lines = mode === "gemini-only" ? ["Review with Gemini 4 Neon only (never another model family)."] : [];
+  lines.push("Reviewer command\n" + reviewerCommand(primary));
+  if (fallback) lines.push("Fallback reviewer command\n" + reviewerCommand(fallback));
+  return lines.join("\n\n");
+}
+export function runtimeFallbackTarget(
+  worker: { providerId: string; model: string },
+  current: { providerId: string; model: string },
+  profiles: Record<ProfileKey, Profile>,
+  fxAvailable: (model: string) => boolean,
+  isOut: (profile: { providerId: string; model: string }) => boolean = () => false,
+): Profile | null {
+  const family = modelFamily(worker.providerId, worker.model);
+  let secondary: Profile | null = null;
+  if (family === "gemini" || family === "codex") {
+    const base = modelFamily(profiles.reviewer.providerId, profiles.reviewer.model) === "gemini" ? profiles.reviewer : NEON_AGY;
+    if (current.model !== base.model) return null;
+    if (current.providerId === "acp-fx") secondary = { ...base, providerId: "acp-antigravity" };
+    else if (current.providerId === "acp-antigravity" && fxAvailable(base.model)) secondary = { ...base, providerId: "acp-fx" };
+  } else {
+    const cfg = profiles.reviewer, routed = cfg.providerId === "acp-fx" ? { ...cfg, providerId: "acp-antigravity" } : cfg;
+    if (!sameProfile(current, cfg) && !sameProfile(current, routed)) return null;
+    secondary = routeProfile(profiles.reviewFallback, fxAvailable);
+  }
+  return !secondary || sameProfile(secondary, current) || isOut(secondary) ? null : secondary;
+}
+
+export type ReviewerFailure = { reason: "quota" | "auth" | "unavailable" | "out"; detail: string };
 
 /** The structured classification BB stores with a provider error (`provider/error.errorInfo`). */
 export interface ErrorInfo {
@@ -16,6 +100,8 @@ export interface FailureHint {
   resetsAtMs?: number | null;
   /** `thread.failed`'s DTO parent: a thread whose parent is no worker is dropped before any RPC. */
   parentThreadId?: string | null;
+  /** True when triggered by `turn.failed` (as opposed to terminal `thread.failed`). */
+  fromTurnFailed?: boolean;
 }
 
 const QUOTA_CATEGORIES = new Set(["billing", "budget-exceeded"]);
@@ -48,6 +134,7 @@ export function classifyReviewerFailure(
   if (errorInfo && QUOTA_CATEGORIES.has(errorInfo.category)) return { reason: "quota", detail };
   if (errorInfo?.category === "rate-limit")
     return rateLimitBlocked || quotaText ? { reason: "quota", detail } : null;
+  if (errorInfo?.category === "unauthorized") return { reason: "auth", detail };
   if (errorInfo?.providerCode === "model_not_found") return { reason: "unavailable", detail };
   if (errorInfo && errorInfo.category !== "unknown" && errorInfo.category !== "bad-request") return null;
   if (message && UNAVAILABLE_TEXT.test(message)) return { reason: "unavailable", detail };

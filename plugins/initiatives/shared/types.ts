@@ -30,12 +30,12 @@ export const canonicalWorkKind = (kind: string): WorkKind =>
  * What a coordinator asks for when it spawns work: a role, not a model. Settings map
  * each kind to a profile key, so swapping models is a settings change only.
  */
-export const WORKER_KINDS = ["worker", "ui", "philosopher", "fast", "very-fast"] as const;
+export const WORKER_KINDS = ["worker", "senior", "ui", "fast", "very-fast"] as const;
 export type WorkerKind = (typeof WORKER_KINDS)[number];
-/** A stored kind from before R9 (explorer, experimenter, investigator, analyst) is history, not input: it reads back as worker, with no migration. */
+/** A stored kind from before R9 (explorer, experimenter, investigator, analyst) is history, not input: it reads back as worker, with no migration. Legacy "philosopher" aliases to "senior". */
 export const canonicalWorkerKind = (kind: string): WorkerKind =>
-  (WORKER_KINDS as readonly string[]).includes(kind) ? (kind as WorkerKind) : "worker";
-export const workerKindSchema = z.enum(WORKER_KINDS);
+  kind === "philosopher" ? "senior" : (WORKER_KINDS as readonly string[]).includes(kind) ? (kind as WorkerKind) : "worker";
+export const workerKindSchema = z.enum([...WORKER_KINDS, "philosopher"]);
 export const DEFAULT_WORKER_KIND: WorkerKind = "worker";
 
 /** Immutable for the life of a worker, across reuse, forks, and generations. */
@@ -54,8 +54,8 @@ export const LEGACY_REVIEWER_KEYS = ["reviewOfClaude", "reviewOfGpt"] as const;
 /** The stored profile key behind each worker kind (the JSON keys predate the roles). */
 export const WORKER_KIND_PROFILE: Record<WorkerKind, WorkKind> = {
   worker: "implementation",
+  senior: "philosopher",
   ui: "ui",
-  philosopher: "philosopher",
   fast: "straightforward",
   "very-fast": "mechanical",
 };
@@ -65,7 +65,7 @@ export const PROFILE_ROLE_LABELS: Record<ProfileKey, string> = {
   coordinator: "Coordinator",
   implementation: "Worker",
   ui: "UI worker",
-  philosopher: "Philosopher",
+  philosopher: "Senior worker",
   straightforward: "Fast worker",
   mechanical: "Very fast worker",
   reviewer: "Reviewer",
@@ -73,50 +73,16 @@ export const PROFILE_ROLE_LABELS: Record<ProfileKey, string> = {
 };
 
 export const DEFAULT_PROFILES: Record<ProfileKey, Profile> = {
-  coordinator: {
-    providerId: "acp-antigravity",
-    model: "gemini-4-neon",
-    reasoningLevel: "high",
-  },
-  implementation: {
-    providerId: "codex",
-    model: "gpt-6.2-astra",
-    reasoningLevel: "high",
-  },
-  ui: {
-    providerId: "claude-code",
-    model: "claude-opus-5-5",
-    reasoningLevel: "high",
-  },
-  philosopher: {
-    providerId: "acp-antigravity",
-    model: "gemini-4-neon",
-    reasoningLevel: "high",
-  },
-  // Fast: Sonnet for small, well-specified changes.
-  straightforward: {
-    providerId: "claude-code",
-    model: "claude-sonnet-5-5",
-    reasoningLevel: "high",
-  },
-  // Very fast: Haiku for lookups, scans, renames and simple scripted checks.
-  mechanical: {
-    providerId: "claude-code",
-    model: "claude-haiku-5-5",
-    reasoningLevel: "high",
-  },
-  // One reviewer for every worker model; pair a complementary one per Initiative in its Models section.
-  reviewer: {
-    providerId: "acp-antigravity",
-    model: "gemini-4-neon",
-    reasoningLevel: "high",
-  },
-  // Opus, not Fable: an ordinary review round is general work (Erwin, 2026-11-13). Runs a round the reviewer above can't (usage limit, model unavailable, W537).
-  reviewFallback: {
-    providerId: "claude-code",
-    model: "claude-opus-5-5",
-    reasoningLevel: "high",
-  },
+  coordinator: { providerId: "acp-antigravity", model: "gemini-4-neon", reasoningLevel: "high" },
+  implementation: { providerId: "acp-fx", model: "gemini-4-neon", reasoningLevel: "high" },
+  ui: { providerId: "claude-code", model: "claude-opus-5-5", reasoningLevel: "high" },
+  philosopher: { providerId: "codex", model: "gpt-6.2-astra", reasoningLevel: "high" },
+  // Fast: Sonnet for small, well-specified changes; Very fast: Haiku for mechanical checks.
+  straightforward: { providerId: "claude-code", model: "claude-sonnet-5-5", reasoningLevel: "high" },
+  mechanical: { providerId: "claude-code", model: "claude-haiku-5-5", reasoningLevel: "high" },
+  // Primary reviewer: Neon via FX (auto-routes to Antigravity when FX is unavailable); fallback: Neon on Antigravity.
+  reviewer: { providerId: "acp-fx", model: "gemini-4-neon", reasoningLevel: "high" },
+  reviewFallback: { providerId: "acp-antigravity", model: "gemini-4-neon", reasoningLevel: "high" },
 };
 
 export const PR_STAGES = ["working", "in-review", "ready-for-review", "ready-for-erwin", "experiment"] as const;

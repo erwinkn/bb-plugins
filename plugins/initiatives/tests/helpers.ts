@@ -6,7 +6,7 @@ import { Reads } from "../server/read";
 import { Lifecycle } from "../server/lifecycle";
 import { GithubPrs, PullRequests } from "../server/prs";
 import { Actions } from "../server/tools";
-import { DEFAULT_PROFILES } from "../shared/types";
+import { DEFAULT_PROFILES, parsePolicy } from "../shared/types";
 import type { settings } from "../server/settings";
 export function harness(changed = vi.fn()) {
   const db = new Database(":memory:"),
@@ -27,17 +27,19 @@ export function harness(changed = vi.fn()) {
     unarchive: vi.fn(async () => ({ ok: true })),
     list: vi.fn(async () => []),
   };
-  const rpc = vi.fn(async ({ input }: { input: { key: string } }) => ({ scope: "initiatives:" + input.key }));
+  const rpc = vi.fn(async (arg: { pluginId?: string; input?: { key?: string } }): Promise<unknown> => ({
+    scope: "initiatives:" + arg.input?.key,
+  }));
   const sdk = {
     threads,
     plugins: { callRpc: rpc },
-    hosts: { list: vi.fn(async () => []) },
+    hosts: { list: vi.fn(async () => [{ id: "host_1", name: "Linux", type: "persistent", route: null, machineProviderId: null }]) },
     projects: { get: vi.fn(async () => ({ id: "repo", sources: [{ hostId: "host_1", isDefault: true, path: "/repo" }] })) },
   } as unknown as BbPluginApi["sdk"];
   const defaults = {
     ready: Promise.resolve(),
     current: () => ({ coordinatorInstructions: "lead", workerInstructions: "worker" }),
-    profiles: () => DEFAULT_PROFILES,
+    profiles: (policy = "{}") => ({ ...DEFAULT_PROFILES, ...parsePolicy(policy) }),
   } as unknown as ReturnType<typeof settings>;
   const life = new Lifecycle(sdk, store, reads, defaults),
     github = new GithubPrs(reads, sdk, () => {}),

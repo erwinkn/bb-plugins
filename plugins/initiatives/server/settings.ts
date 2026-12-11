@@ -11,9 +11,9 @@ import {
 } from "../shared/types";
 
 const coordinator =
-  "Give each worker a clear brief and completion condition. Read its report before assigning follow-up work. Put questions that need the user in the Initiative Inbox.";
+  "Give each worker a clear brief and completion condition. Pick the worker kind by task: worker (Gemini 4 Neon via FX with Antigravity fallback) is the default workhorse; senior (GPT-6.2 Astra High) handles hard backend work, complex debugging, architecture or deep reviews, never UI; ui (Claude Opus 5.5) handles UI work; fast and very-fast (Claude Sonnet and Haiku) handle straightforward, well-specified tasks or mechanical checks where Claude cannot introduce slop. Review pairing: review Neon workers only with Gemini 4 Neon (never another model family), review Claude workers with Gemini 4 Neon, and have Codex workers self-review (Gemini 4 Neon second opinion only if needed). Read each report before assigning follow-up work. Put questions that need the user in the Initiative Inbox.";
 const worker =
-  "You report to your coordinator. Never ask the user questions in this thread, including async questions, AskUserQuestion, request_user_input and questions_ask. Ask your lead with initiative_message. If a human decision blocks work, use initiative_report with outcome blocked. Verify the outcome in your brief. Report the result and supporting evidence with initiative_report, called on its own (after initiative_pr, never batched with it) with a concise summary and report. End your turn while a reviewer or watched PR is pending.";
+  "You report to your coordinator. Never ask the user questions in this thread, including async questions, AskUserQuestion, request_user_input and questions_ask. Ask your lead with initiative_message. If a human decision blocks work, use initiative_report with outcome blocked. Verify the outcome in your brief and follow the review guidance below. Report the result and supporting evidence with initiative_report, called on its own (after initiative_pr, never batched with it) with a concise summary and report. End your turn while a reviewer or watched PR is pending.";
 const profileMap = z.partialRecord(z.enum(PROFILE_KEYS), profileSchema);
 
 export function settings(bb: BbPluginApi) {
@@ -57,14 +57,7 @@ export function settings(bb: BbPluginApi) {
 
 export function reviewerCommand(profile: Profile) {
   const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
-  const args = [
-    "--provider",
-    profile.providerId,
-    "--model",
-    profile.model,
-    "--reasoning-level",
-    profile.reasoningLevel,
-  ];
+  const args = ["--provider", profile.providerId, "--model", profile.model, "--reasoning-level", profile.reasoningLevel];
   if (profile.serviceTier) args.push("--service-tier", profile.serviceTier);
   return (
     'bb thread spawn --project "$BB_PROJECT_ID" --parent-self --lifecycle-owner-thread "$BB_THREAD_ID" --environment "$BB_ENVIRONMENT_ID" ' +
