@@ -72,7 +72,7 @@ were 1h writes, then price them.
 
 The prices live in one table, `src/prices.ts`: USD per million tokens, standard
 tier, global routing, each entry with its source and the date checked
-(2026-11-12):
+(2026-12-11):
 
 | Models | Input | Cache read | 5m / 1h write | Output | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -86,7 +86,10 @@ tier, global routing, each entry with its source and the date checked
 | Sonnet 4.6 | 3 | 0.30 | 3.75 / 6 | 15 | Anthropic |
 | Haiku 5.5 (prompts to 100K) | 0.10 | 0.01 | 0.125 / 0.20 | 0.50 | Anthropic |
 | Haiku 4.5 | 1 | 0.10 | 1.25 / 2 | 5 | Anthropic |
-| GPT-6 Astra | 10 | 1 | – | 50 | [OpenAI](https://developers.openai.com/api/docs/pricing) |
+| GPT-6.3 Astra | 8 | 0.40 | – | 40 | [OpenAI](https://developers.openai.com/api/docs/pricing) |
+| GPT-6.2 Astra | 8 | 0.40 | – | 40 | OpenAI |
+| GPT-6.2 Sol | 2 | 0.10 | – | 10 | OpenAI |
+| GPT-6 Astra | 10 | 1 | – | 50 | OpenAI |
 | GPT-6.1 Sol | 2 | 0.10 | – | 10 | OpenAI |
 | GPT-6.1 Terra | 1 | 0.05 | – | 5 | OpenAI |
 | GPT-6 Sol | 2 | 0.20 | – | 10 | OpenAI |

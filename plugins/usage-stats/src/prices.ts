@@ -7,7 +7,7 @@ import type { PoolerStatsRow } from "./pooler";
 
 const ANTHROPIC = "https://platform.claude.com/docs/en/about-claude/pricing";
 const OPENAI = "https://developers.openai.com/api/docs/pricing";
-export const PRICES_CHECKED = "2026-11-12";
+export const PRICES_CHECKED = "2026-12-11";
 
 export interface Price {
   input: number;
@@ -44,6 +44,9 @@ export const PRICES: Record<string, Price> = {
   // Prompts up to 100K tokens. Longer ones cost 5×, which hourly sums cannot tell apart.
   "claude-haiku-5-5": claude(0.1, 0.01, 0.5),
   "claude-haiku-4-5": claude(1, 0.1, 5),
+  "gpt-6.3-astra": openai(8, 0.4, 40),
+  "gpt-6.2-astra": openai(8, 0.4, 40),
+  "gpt-6.2-sol": openai(2, 0.1, 10),
   "gpt-6-astra": openai(10, 1, 50),
   "gpt-6.1-sol": openai(2, 0.1, 10),
   "gpt-6.1-terra": openai(1, 0.05, 5),

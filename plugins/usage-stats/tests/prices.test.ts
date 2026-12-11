@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { OkPage, PageInput, PoolerMetrics } from "../src/model";
 import { buildPage } from "../src/page";
 import type { PoolerStatsRow } from "../src/pooler";
-import { priced, priceOf } from "../src/prices";
+import { PRICES_CHECKED, priced, priceOf } from "../src/prices";
 import { amount, emptyMetrics } from "../src/shared";
 import { DAY, HOUR, T0, fakeDirectory, fakePooler, type Slice } from "./fixtures";
 
@@ -31,6 +31,13 @@ describe("priced", () => {
   it("prices a dated Claude id as its model", () => {
     expect(priceOf("claude-haiku-4-5-20251001")).toBe(priceOf("claude-haiku-4-5"));
     expect(priceOf("claude-haiku-4-5-2025")).toBeNull();
+  });
+
+  it("prices GPT-6.3 Astra, GPT-6.2 Astra, and GPT-6.2 Sol at OpenAI short-context list rates", () => {
+    expect(PRICES_CHECKED).toBe("2026-12-11");
+    expect(priceOf("gpt-6.3-astra")).toMatchObject({ input: 8, cacheRead: 0.4, cacheWrite5m: null, cacheWrite1h: null, output: 40, checked: "2026-12-11" });
+    expect(priceOf("gpt-6.2-astra")).toMatchObject({ input: 8, cacheRead: 0.4, cacheWrite5m: null, cacheWrite1h: null, output: 40, checked: "2026-12-11" });
+    expect(priceOf("gpt-6.2-sol")).toMatchObject({ input: 2, cacheRead: 0.1, cacheWrite5m: null, cacheWrite1h: null, output: 10, checked: "2026-12-11" });
   });
 
   it("turns warming into dollars: a refresh's cost, and the avoided rewrites at their own TTL's write price", () => {
