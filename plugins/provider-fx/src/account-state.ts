@@ -53,11 +53,23 @@ export function roughDuration(ms: number): string {
  * ago gives "Re-auth due in ~6d"; signed in 6.6 days ago, or reported
  * expired by fx, gives "Re-auth needed".
  */
+const REAUTH_LEAD_MS = OAUTH_LIFETIME_MS - REAUTH_AFTER_MS;
+
 export function reauthInfo(
-  account: { signedIn: boolean; lastSignedInAt: number | null; signedInAtEstimated?: boolean },
+  account: {
+    signedIn: boolean;
+    lastSignedInAt: number | null;
+    signedInAtEstimated?: boolean;
+    refreshExpiresAt?: number | null;
+  },
   now: number,
 ): ReauthInfo {
   if (!account.signedIn) return { needed: true, text: "Sign in needed" };
+  if (account.refreshExpiresAt != null) {
+    const left = account.refreshExpiresAt - now;
+    if (left <= REAUTH_LEAD_MS) return { needed: true, text: "Re-auth needed" };
+    return { needed: false, text: `Re-auth due in ${roughDuration(left)}` };
+  }
   if (account.lastSignedInAt === null) return { needed: false, text: "Sign-in age unknown" };
   const age = Math.max(0, now - account.lastSignedInAt);
   if (age >= REAUTH_AFTER_MS) return { needed: true, text: "Re-auth needed" };

@@ -12,7 +12,8 @@ import path from "node:path";
  *   and `FX_DISABLE_KEYCHAIN=1` keeps credentials in files inside it, so one
  *   environment variable pair isolates an account. No PATH shim is needed.
  * - The Google AI Ultra sign-in lands in `$FX_HOME/google-auth.json`. This
- *   plugin only ever `stat`s that file; it never reads it.
+ *   plugin reads only `refresh_token_expires_at_s` metadata from it and never
+ *   logs or exposes any tokens or secrets.
  * - fx checks the credential its settings select. A fresh profile selects
  *   Vercel AI Gateway, so `fx status --json` reports Gateway auth until
  *   `settings.json` holds `{"provider":"google","credential_source":"google_subscription"}`.
@@ -76,16 +77,54 @@ export function fxEnv(fxHome: string, base: NodeJS.ProcessEnv = process.env): No
 export interface CredentialFile {
   present: boolean;
   mtimeMs: number | null;
+  refreshExpiresAtMs: number | null;
 }
 
-/** Whether `$FX_HOME/google-auth.json` exists, and when it last changed. Never reads it. */
-export async function statCredential(fxHome: string): Promise<CredentialFile> {
+function extractRefreshExpiresAtMs(raw: string): number | null {
+  let parsed: unknown;
   try {
-    const info = await stat(path.join(fxHome, GOOGLE_AUTH_FILE));
-    if (!info.isFile() || info.size === 0) return { present: false, mtimeMs: null };
-    return { present: true, mtimeMs: Math.floor(info.mtimeMs) };
+    parsed = JSON.parse(raw);
   } catch {
-    return { present: false, mtimeMs: null };
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const doc = parsed as Record<string, unknown>;
+  const accounts = doc.accounts;
+  if (!accounts || typeof accounts !== "object" || Array.isArray(accounts)) return null;
+  const record = accounts as Record<string, unknown>;
+  const activeSub = typeof doc.active_account_sub === "string" && doc.active_account_sub !== ""
+    ? doc.active_account_sub
+    : null;
+  let entry: unknown;
+  if (activeSub !== null) {
+    if (Object.hasOwn(record, activeSub)) entry = record[activeSub];
+  } else {
+    const keys = Object.keys(record);
+    if (keys.length === 1) entry = record[keys[0]!];
+  }
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  const exp = (entry as Record<string, unknown>).refresh_token_expires_at_s;
+  return typeof exp === "number" && Number.isFinite(exp) && exp > 0 ? Math.floor(exp * 1000) : null;
+}
+
+/**
+ * Whether `$FX_HOME/google-auth.json` exists, when it last changed, and its
+ * `refresh_token_expires_at_s` timestamp (if present). Never exposes secrets.
+ */
+export async function statCredential(fxHome: string): Promise<CredentialFile> {
+  const file = path.join(fxHome, GOOGLE_AUTH_FILE);
+  try {
+    const info = await stat(file);
+    if (!info.isFile() || info.size === 0) return { present: false, mtimeMs: null, refreshExpiresAtMs: null };
+    let refreshExpiresAtMs: number | null = null;
+    try {
+      refreshExpiresAtMs = extractRefreshExpiresAtMs(await readFile(file, "utf8"));
+    } catch {
+      // Unreadable metadata falls back to file presence/mtime alone.
+    }
+    return { present: true, mtimeMs: Math.floor(info.mtimeMs), refreshExpiresAtMs };
+  } catch {
+    return { present: false, mtimeMs: null, refreshExpiresAtMs: null };
   }
 }
 
@@ -216,10 +255,12 @@ function lastStatusObject(stdout: string): Record<string, unknown> | null {
  *   {"kind":"status","auth":"missing","model_source":"Google",
  *    "auth_help":"Google AI Ultra plan is not signed in; no other credential was selected.",…}
  *
- * `auth_expired: true` marks an expired sign-in. A profile whose
- * `model_source` is not `Google` is checking another provider's credential
- * (Vercel AI Gateway by default), which says nothing about Google: that is
- * reported as `error` with a hint, never as signed in or out.
+ * `auth: "expired"` or `auth_expired: true` (when `auth_refreshable !== true`)
+ * marks an expired sign-in. When `auth_expired: true` and `auth_refreshable: true`,
+ * only the short-lived access token is stale and fx refreshes it automatically.
+ * A profile whose `model_source` is not `Google` is checking another provider's
+ * credential (Vercel AI Gateway by default), which says nothing about Google:
+ * that is reported as `error` with a hint, never as signed in or out.
  */
 export function parseFxStatus(result: RunResult): FxStatus {
   const json = lastStatusObject(result.stdout);
@@ -238,7 +279,7 @@ export function parseFxStatus(result: RunResult): FxStatus {
       message: "This fx profile is set to another model provider, not Google. Sign in again to switch it to Google.",
     };
   }
-  if (json.auth_expired === true || json.auth === "expired") {
+  if (json.auth === "expired" || (json.auth_expired === true && json.auth_refreshable !== true)) {
     return { auth: "expired", message: help ?? "The Google sign-in expired." };
   }
   if (json.auth === "missing") return { auth: "missing", message: help };

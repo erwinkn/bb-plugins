@@ -43,6 +43,27 @@ describe("fx status --json", () => {
       auth: "expired",
       message: "Run fx login google",
     });
+    expect(
+      parseFxStatus(
+        statusJson({ auth: "Google AI Ultra plan", auth_expired: true, auth_refreshable: false, auth_help: "Expired" }),
+      ),
+    ).toEqual({
+      auth: "expired",
+      message: "Expired",
+    });
+    expect(
+      parseFxStatus(
+        statusJson({
+          auth: "Google AI Ultra plan",
+          connected_providers: ["google"],
+          auth_expired: true,
+          auth_refreshable: true,
+        }),
+      ),
+    ).toEqual({ auth: "ok", message: null });
+    expect(
+      parseFxStatus(statusJson({ auth: "expired", auth_refreshable: true, auth_help: "Sign in again" })),
+    ).toEqual({ auth: "expired", message: "Sign in again" });
   });
 
   it("never reads a Vercel Gateway profile as signed in or out of Google", () => {
@@ -127,11 +148,39 @@ describe("profile files", () => {
     expect(await readFile(file, "utf8")).toBe("{not json");
   });
 
-  it("detects the credential file by metadata alone", async () => {
+  it("detects the credential file and extracts refresh_token_expires_at_s", async () => {
     const fxHome = await tmpDir("fx-home-");
-    expect(await statCredential(fxHome)).toEqual({ present: false, mtimeMs: null });
+    expect(await statCredential(fxHome)).toEqual({ present: false, mtimeMs: null, refreshExpiresAtMs: null });
     await signIn(fxHome, 1_700_000_000_000);
-    expect(await statCredential(fxHome)).toEqual({ present: true, mtimeMs: 1_700_000_000_000 });
+    expect(await statCredential(fxHome)).toEqual({
+      present: true,
+      mtimeMs: 1_700_000_000_000,
+      refreshExpiresAtMs: null,
+    });
+    await writeFile(
+      path.join(fxHome, "google-auth.json"),
+      JSON.stringify({
+        schema_version: 1,
+        active_account_sub: "sub-2",
+        accounts: {
+          "sub-1": { refresh_token: "secret-1", refresh_token_expires_at_s: 1_700_000_100 },
+          "sub-2": { refresh_token: "secret-2", refresh_token_expires_at_s: 1_800_000_200 },
+        },
+      }),
+    );
+    const active = await statCredential(fxHome);
+    expect(active).toMatchObject({ present: true, refreshExpiresAtMs: 1_800_000_200_000 });
+    expect(JSON.stringify(active)).not.toContain("secret");
+
+    await writeFile(
+      path.join(fxHome, "google-auth.json"),
+      JSON.stringify({
+        schema_version: 1,
+        accounts: { "only-sub": { refresh_token_expires_at_s: 1_800_000_500 } },
+      }),
+    );
+    expect((await statCredential(fxHome)).refreshExpiresAtMs).toBe(1_800_000_500_000);
+
     await writeFile(path.join(fxHome, "google-auth.json"), "");
     expect((await statCredential(fxHome)).present).toBe(false);
   });

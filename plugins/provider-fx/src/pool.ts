@@ -155,12 +155,14 @@ export function selectAccount(eligible: readonly StoredAccount[], now: number): 
 }
 
 /**
- * Signed in = the credential file exists and fx has not reported it missing or
- * expired since it last changed. A later write (say `fx login google` from a
- * terminal) counts as signed in again until the next check says otherwise.
+ * Signed in = the credential file exists, its refresh token has not expired,
+ * and fx has not reported it missing or expired since it last changed. A later
+ * write (say `fx login google` from a terminal) counts as signed in again until
+ * the next check says otherwise.
  */
-export function isSignedIn(account: StoredAccount, credential: CredentialFile): boolean {
+export function isSignedIn(account: StoredAccount, credential: CredentialFile, now: number = Date.now()): boolean {
   if (!credential.present) return false;
+  if (credential.refreshExpiresAtMs !== null && credential.refreshExpiresAtMs <= now) return false;
   const status = account.status;
   if (status && (status.auth === "missing" || status.auth === "expired")) {
     return status.checkedAt < (credential.mtimeMs ?? 0);
@@ -444,13 +446,17 @@ export class FxPool {
     pinCounts: Map<string, number>,
     now: number,
   ): AccountSummary {
-    const signedIn = isSignedIn(account, credential);
+    const refreshExpired = credential.refreshExpiresAtMs !== null && credential.refreshExpiresAtMs <= now;
+    const signedIn = isSignedIn(account, credential, now);
     const status = account.status;
     let auth: AuthState;
     let authMessage: string | null = null;
     if (!credential.present) {
       auth = "missing";
       authMessage = status?.auth === "missing" ? status.message : null;
+    } else if (refreshExpired) {
+      auth = "expired";
+      authMessage = "The Google sign-in expired.";
     } else if (!signedIn && status) {
       auth = status.auth;
       authMessage = status.message;
@@ -473,6 +479,7 @@ export class FxPool {
       checkedAt: status?.checkedAt ?? null,
       lastSignedInAt: signedIn ? account.lastSignedInAt : null,
       signedInAtEstimated: account.signedInAtEstimated,
+      refreshExpiresAt: signedIn ? credential.refreshExpiresAtMs : null,
       cooldownUntil: isCoolingDown(account, now) ? account.cooldownUntil : null,
       pinnedThreadCount: pinCounts.get(account.id) ?? 0,
       createdAt: account.createdAt,
@@ -548,6 +555,8 @@ export class FxPool {
       let result: FxStatus;
       if (!credential.present) {
         result = { auth: "missing", message: "Not signed in to Google yet." };
+      } else if (credential.refreshExpiresAtMs !== null && credential.refreshExpiresAtMs <= startedAt) {
+        result = { auth: "expired", message: "The Google sign-in expired." };
       } else if (!command) {
         result = { auth: "error", message: "fx is not installed on this machine." };
       } else {
@@ -611,7 +620,7 @@ export class FxPool {
     if (this.disposed) return [];
     const now = this.now();
     const eligible = accounts.filter(
-      (a, i) => this.getAccount(a.id) && a.enabled && isSignedIn(a, credentials[i]!),
+      (a, i) => this.getAccount(a.id) && a.enabled && isSignedIn(a, credentials[i]!, now),
     );
     this.checkOneStale(eligible, now);
     const pin = context.threadId === null ? undefined : this.pins.get(context.threadId);
@@ -643,7 +652,8 @@ export class FxPool {
       const target = selectAccount(eligible, now);
       if (!target) return fallbackEnv();
       selected = target;
-      selected.lastAssignedAt = now;
+      const maxAssigned = this.accounts.reduce((max, a) => Math.max(max, a.lastAssignedAt ?? 0), 0);
+      selected.lastAssignedAt = Math.max(now, maxAssigned + 1);
       const previous = pin ? this.getAccount(pin.accountId) : undefined;
       if (previous && previous.id !== selected.id) {
         movedFrom = previous;
@@ -731,7 +741,7 @@ export class FxPool {
     const accounts = [...this.accounts];
     const credentials = await Promise.all(accounts.map((a) => statCredential(a.fxHome)));
     const now = this.now();
-    const ready = accounts.filter((a, i) => a.enabled && isSignedIn(a, credentials[i]!));
+    const ready = accounts.filter((a, i) => a.enabled && isSignedIn(a, credentials[i]!, now));
     if (ready.length === 0) {
       return {
         label: "fx: sign in needed",

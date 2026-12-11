@@ -30,6 +30,8 @@ export const accountSummarySchema = z.object({
   lastSignedInAt: z.number().int().nonnegative().nullable(),
   /** True when `lastSignedInAt` comes from the credential file's mtime, not a sign-in BB watched. */
   signedInAtEstimated: z.boolean(),
+  /** Exact refresh-token expiry read from `google-auth.json`, when present. */
+  refreshExpiresAt: z.number().int().nonnegative().nullable().optional(),
   cooldownUntil: z.number().int().nonnegative().nullable(),
   pinnedThreadCount: z.number().int().nonnegative(),
   createdAt: z.number().int().nonnegative(),

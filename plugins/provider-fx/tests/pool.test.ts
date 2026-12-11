@@ -187,6 +187,72 @@ describe("routing", () => {
     expect(counts).toEqual({ Default: 0, "AI 1": 2, "AI 2": 2 });
   });
 
+  it("rotates cleanly even when an idle account has a refreshable stale access token or same-ms bursts", async () => {
+    const home = await tmpDir("fx-home-");
+    await signIn(defaultFxHome(home), T0 - 10_000);
+    const staleRefreshable = statusJson({
+      auth: "Google AI Ultra plan",
+      connected_providers: ["google"],
+      auth_refreshable: true,
+      auth_expired: true,
+    });
+    const h = await harness({ home, statusFor: () => staleRefreshable });
+    const ai1 = await addSignedIn(h, "AI 1");
+    await h.pool.refreshStatus();
+    const summaries = (await h.pool.status()).accounts;
+    expect(summaries.map((x) => [x.id, x.signedIn, x.auth])).toEqual([
+      ["default", true, "ok"],
+      [ai1.id, true, "ok"],
+    ]);
+    // Even without advancing clock.now, successive threads strictly alternate.
+    const assigned = [
+      await h.env("burst-1"),
+      await h.env("burst-2"),
+      await h.env("burst-3"),
+      await h.env("burst-4"),
+    ];
+    expect(assigned).toEqual([defaultFxHome(home), ai1.fxHome, defaultFxHome(home), ai1.fxHome]);
+  });
+
+  it("respects refresh_token_expires_at_s from google-auth.json for sign-in state and routing", async () => {
+    const h = await harness();
+    const expired = await addSignedIn(h, "Expired");
+    const valid = await addSignedIn(h, "Valid");
+    const pastSec = Math.floor((h.clock.now - 60_000) / 1000);
+    const futureSec = Math.floor((h.clock.now + 3 * 86_400_000) / 1000);
+    await writeFile(
+      path.join(expired.fxHome, "google-auth.json"),
+      JSON.stringify({
+        schema_version: 1,
+        active_account_sub: "sub-exp",
+        accounts: { "sub-exp": { refresh_token_expires_at_s: pastSec, refresh_token: "do-not-expose" } },
+      }),
+    );
+    await writeFile(
+      path.join(valid.fxHome, "google-auth.json"),
+      JSON.stringify({
+        schema_version: 1,
+        active_account_sub: "sub-ok",
+        accounts: { "sub-ok": { refresh_token_expires_at_s: futureSec, refresh_token: "do-not-expose" } },
+      }),
+    );
+    const status = await h.pool.status();
+    expect(JSON.stringify(status)).not.toContain("do-not-expose");
+    expect(status.accounts.find((x) => x.id === expired.id)).toMatchObject({
+      signedIn: false,
+      auth: "expired",
+      authMessage: "The Google sign-in expired.",
+      refreshExpiresAt: null,
+    });
+    const validSummary = status.accounts.find((x) => x.id === valid.id)!;
+    expect(validSummary).toMatchObject({
+      signedIn: true,
+      refreshExpiresAt: futureSec * 1000,
+    });
+    expect(reauthInfo(validSummary, h.clock.now)).toEqual({ needed: false, text: "Re-auth due in ~3d" });
+    expect(await h.env("t-exp-check")).toBe(valid.fxHome);
+  });
+
   it("serves host-scoped calls from the best account without pinning, and falls back to ~/.fx", async () => {
     const h = await harness();
     expect(await h.env(null)).toBe(path.join(h.home, ".fx"));
