@@ -42,6 +42,18 @@ export function ToolButton({
   );
 }
 
+/** Keep a short extension visible when the name is ellipsized. */
+export function FileName({ name }: { name: string }) {
+  const dot = name.lastIndexOf(".");
+  const split = dot > 0 && name.length - dot <= 9;
+  return (
+    <span className="flex min-w-0">
+      <span className="truncate">{split ? name.slice(0, dot) : name}</span>
+      {split && <span className="shrink-0">{name.slice(dot)}</span>}
+    </span>
+  );
+}
+
 /** A segmented switch: Thread | Project, Preview | Edit. */
 export function Segmented<T extends string>({
   value,
@@ -62,11 +74,20 @@ export function Segmented<T extends string>({
           type="button"
           role="radio"
           aria-checked={option.value === value}
+          tabIndex={option.value === value ? 0 : -1}
           disabled={option.disabled}
+          onKeyDown={(event) => {
+            if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+            event.preventDefault();
+            // Both switches have two choices. An arrow in either direction wraps.
+            const next = event.currentTarget.parentElement?.querySelector<HTMLButtonElement>('[aria-checked="false"]:enabled');
+            next?.focus();
+            next?.click();
+          }}
           title={option.title}
           onClick={() => onChange(option.value)}
           className={cn(
-            "inline-flex h-6 items-center gap-1.5 rounded-[5px] px-2.5 text-xs font-medium transition-colors",
+            "inline-flex h-6 items-center gap-1.5 rounded-[5px] px-2 text-xs font-medium transition-colors",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40",
             option.value === value
               ? "bg-background text-foreground shadow-sm"
@@ -95,10 +116,10 @@ export function fileStyle(path: string, kind: "file" | "dir", open = false): { i
   return { icon: "File", tint: "text-muted-foreground" };
 }
 
+const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+
 export const shortDate = (ms: number) => {
   const date = new Date(ms);
-  const sameDay = date.toDateString() === new Date().toDateString();
-  return sameDay
-    ? date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
-    : date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  return (date.toDateString() === new Date().toDateString() ? time : day).format(date);
 };

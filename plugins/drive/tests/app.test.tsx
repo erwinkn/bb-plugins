@@ -98,6 +98,41 @@ describe("Drive tab", () => {
     expect(await slot.findByText(/No file matches/)).toBeTruthy();
   });
 
+  it("navigates the tree with one tab stop and returns to the previous file on Back", async () => {
+    const slot = render();
+    const docs = await slot.findByRole("treeitem", { name: "docs" });
+    fireEvent.keyDown(docs, { key: "ArrowRight" });
+    fireEvent.keyDown(docs, { key: "ArrowRight" });
+    const deep = slot.getByRole("treeitem", { name: "deep" });
+    expect(document.activeElement).toBe(deep);
+    fireEvent.keyDown(deep, { key: "ArrowDown" });
+    const plan = slot.getByRole("treeitem", { name: "plan.md" });
+    expect(document.activeElement).toBe(plan);
+    expect(slot.getAllByRole("treeitem").filter((el) => el.tabIndex === 0)).toEqual([plan]);
+    fireEvent.click(plan);
+    fireEvent.click(await slot.findByRole("button", { name: "Back to files" }));
+    expect(document.activeElement).toBe(plan);
+    fireEvent.keyDown(plan, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(docs);
+    fireEvent.keyDown(docs, { key: "ArrowLeft" });
+    expect(docs.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(slot.getByRole("button", { name: "New file" }));
+    expect((slot.getByLabelText("Path") as HTMLInputElement).value).toBe("");
+  });
+
+  it("allows collapsing filtered results without changing the unfiltered tree", async () => {
+    const slot = render();
+    await openFile(slot, "docs");
+    const search = slot.getByLabelText("Filter files");
+    fireEvent.change(search, { target: { value: "notes" } });
+    await openFile(slot, "deep");
+    expect(slot.queryByRole("treeitem", { name: "notes.md" })).toBeNull();
+    await openFile(slot, "deep");
+    expect(slot.getByRole("treeitem", { name: "notes.md" })).toBeTruthy();
+    fireEvent.change(search, { target: { value: "" } });
+    expect(slot.getByRole("treeitem", { name: "deep" }).getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("shows counts per scope and disables Project for a thread without one", async () => {
     const slot = render();
     const thread = await slot.findByRole("radio", { name: /Thread/ });
@@ -131,6 +166,27 @@ describe("Drive tab", () => {
     // Back to the preview: it shows the saved text.
     fireEvent.click(slot.getByRole("radio", { name: "Preview" }));
     expect((await slot.findByTestId("markdown-preview")).textContent).toContain("Ship it today.");
+  });
+
+  it("preserves selection through preview and keeps dirty text when a scope switch is cancelled", async () => {
+    const slot = render();
+    await openFile(slot, "docs", "plan.md");
+    const preview = await slot.findByRole("radio", { name: "Preview" });
+    fireEvent.keyDown(preview, { key: "ArrowRight" });
+    const editor = (await slot.findByLabelText("Edit plan.md")) as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: "Work in progress" } });
+    editor.setSelectionRange(2, 5);
+    fireEvent.click(preview);
+    expect(slot.getByTestId("markdown-preview").textContent).toContain("Work in progress");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fireEvent.click(slot.getByRole("radio", { name: /Project/ }));
+    expect(confirm).toHaveBeenCalledWith("Discard unsaved changes?");
+    confirm.mockRestore();
+    fireEvent.click(slot.getByRole("radio", { name: "Edit" }));
+    expect(document.activeElement).toBe(editor);
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([2, 5]);
+    fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+    await waitFor(() => expect(saves[0]?.text).toBe("Work in progress"));
   });
 
   it("highlights code with bb's source viewer, keyed by path", async () => {
@@ -174,6 +230,28 @@ describe("Drive tab", () => {
     );
     expect(slot.queryByRole("alert")).toBeNull();
     expect(slot.queryByText("Unsaved")).toBeNull();
+  });
+
+  it("loads the latest realtime version even after a save conflict", async () => {
+    const path = "docs/plan.md";
+    let current = files[path]!;
+    const slot = render({
+      read: () => current,
+      save: (): DriveSave => ({ conflict: file(path, "first change") }),
+    });
+    await openFile(slot, "docs", "plan.md");
+    fireEvent.click(await slot.findByRole("radio", { name: "Edit" }));
+    const editor = (await slot.findByLabelText("Edit plan.md")) as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: "mine" } });
+    fireEvent.click(slot.getByRole("button", { name: "Save" }));
+    await slot.findByRole("alert");
+    current = file(path, "second change");
+    await slot.behavior.emitRealtime("drive-changed", { scope: "thread", scopeId: "thr_root" });
+    await waitFor(() => expect(slot.inspection.rpcCalls.filter((call) => call.method === "read")).toHaveLength(2));
+    expect(editor.value).toBe("mine");
+    fireEvent.click(slot.getByRole("button", { name: "Load current version" }));
+    await waitFor(() => expect(editor.value).toBe("second change"));
+    expect(slot.queryByRole("alert")).toBeNull();
   });
 
   it("overwrites on request after a conflict", async () => {
@@ -303,6 +381,25 @@ describe("Drive tab", () => {
     expect(within(banner).queryByRole("button", { name: "Load current version" })).toBeNull();
     fireEvent.click(within(banner).getByRole("button", { name: "Discard and close" }));
     await waitFor(() => expect(slot.queryByTestId("file-view")).toBeNull());
+  });
+
+  it.each([false, true])("keeps changes during file creation (previously dirty: %s)", async (dirty) => {
+    let finish!: (result: DriveSave) => void;
+    const slot = render({ save: () => new Promise<DriveSave>((resolve) => (finish = resolve)) });
+    await openFile(slot, "app.ts");
+    fireEvent.click(await slot.findByRole("radio", { name: "Edit" }));
+    if (dirty) fireEvent.change(slot.getByLabelText("Edit app.ts"), { target: { value: "previous changes" } });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(slot.getByRole("button", { name: "New file" }));
+    const path = slot.getByLabelText("Path");
+    fireEvent.change(path, { target: { value: "new.md" } });
+    fireEvent.submit(path.closest("form")!);
+    await waitFor(() => expect(finish).toBeDefined());
+    expect(confirm).toHaveBeenCalledTimes(dirty ? 1 : 0);
+    confirm.mockRestore();
+    fireEvent.change(slot.getByLabelText("Edit app.ts"), { target: { value: "still editing" } });
+    await act(async () => finish({ saved: file("new.md", "") }));
+    expect((slot.getByLabelText("Edit app.ts") as HTMLTextAreaElement).value).toBe("still editing");
   });
 
   it("a create answered after a scope switch lands in the drive it was made in", async () => {

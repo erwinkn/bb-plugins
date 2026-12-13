@@ -55,6 +55,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
     [],
   );
   const [search, setSearch] = useState("");
+  const [collapsedMatches, setCollapsedMatches] = useState(new Set<string>());
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -63,10 +64,22 @@ export function DriveTab({ threadId }: { threadId: string }) {
   /** A file just created, to open in the editor. */
   const [editOnOpen, setEditOnOpen] = useState<{ scope: DriveScope; path: string } | null>(null);
   const [dirty, setDirty] = useState(false);
+  const draftRevision = useRef(0);
+  const onDraftChange = useCallback((dirty: boolean) => {
+    draftRevision.current++;
+    setDirty(dirty);
+  }, []);
   // What async work finishing later must see: the drive shown and unsaved edits now, not at its start.
   const live = useRef({ scope: "thread" as DriveScope, dirty: false });
   live.current = { scope, dirty };
   const upload = useRef<HTMLInputElement>(null);
+  const treePane = useRef<HTMLDivElement>(null);
+  const returnToTree = useRef(false);
+  useEffect(() => {
+    if (!returnToTree.current || view.selected) return;
+    returnToTree.current = false;
+    treePane.current?.querySelector<HTMLButtonElement>('[role="treeitem"][tabindex="0"]')?.focus();
+  }, [view.selected]);
 
   // Realtime: a drive changed on disk. Only the lists and files of that drive read again.
   useRealtime(DRIVE_CHANGED, (payload: unknown) => {
@@ -96,7 +109,15 @@ export function DriveTab({ threadId }: { threadId: string }) {
 
   const entries = list.data?.entries ?? [];
   const tree = useMemo(() => buildTree(entries), [entries]);
-  const filter = useMemo(() => filterEntries(entries, search), [entries, search]);
+  const filter = useMemo(() => {
+    const matches = filterEntries(entries, search);
+    for (const path of collapsedMatches) matches?.open.delete(path);
+    return matches;
+  }, [entries, search, collapsedMatches]);
+  const filterFiles = (value: string) => {
+    setSearch(value);
+    setCollapsedMatches(new Set());
+  };
   const fileCount = (s: DriveScope) => lists[s].data?.entries.filter((e) => e.kind === "file").length;
   const rootPath = (scope === "thread" ? scopes.data?.threadPath : scopes.data?.projectPath) ?? list.data?.rootPath ?? "";
 
@@ -119,19 +140,31 @@ export function DriveTab({ threadId }: { threadId: string }) {
     setView(scope, (v) => opened(v, path));
   };
   const close = useCallback(() => setView(scope, (v) => ({ ...v, selected: null })), [setView, scope]);
-  const toggle = (path: string) =>
+  const toggle = (path: string) => {
+    if (filter) {
+      const collapsed = new Set(collapsedMatches);
+      if (filter.open.has(path)) collapsed.add(path);
+      else collapsed.delete(path);
+      setCollapsedMatches(collapsed);
+    }
     setView(scope, (v) => {
       const expanded = new Set(v.expanded);
-      if (expanded.has(path)) expanded.delete(path);
-      else expanded.add(path);
-      return { ...v, folder: path, expanded };
+      const closing = (filter?.open ?? expanded).has(path);
+      if (!filter) {
+        if (closing) expanded.delete(path);
+        else expanded.add(path);
+      }
+      return { ...v, folder: closing ? parentOf(path) : path, expanded };
     });
+  };
   const prefetch = (path: string) => void client.prefetchQuery(fileQuery(api, threadId, scope, path));
   const switchScope = (next: DriveScope) => {
     if (next === scope || !leave()) return;
     setChosen(next);
     setPrompt(null);
-    setSearch("");
+    filterFiles("");
+    setError(null);
+    setCopied(false);
   };
 
   const changed = (target: DriveScope) => {
@@ -145,12 +178,14 @@ export function DriveTab({ threadId }: { threadId: string }) {
     onError: (e) => setError((e as Error).message),
   });
   const create = useMutation({
-    mutationFn: ({ scope, path }: { scope: DriveScope; path: string }) =>
+    mutationFn: ({ scope, path }: { scope: DriveScope; path: string; revision: number }) =>
       api.call("save", { threadId, scope, path, text: "", base: null }),
-    onSuccess: (result, { scope, path }) => {
+    onSuccess: (result, { scope, path, revision }) => {
       if ("conflict" in result) return setError(`${path} already exists.`);
       client.setQueryData(queryKeys.file(threadId, scope, path), result.saved);
       changed(scope);
+      // Opening the new file must not discard edits made while its creation was pending.
+      if (live.current.scope === scope && live.current.dirty && revision !== draftRevision.current) return;
       setEditOnOpen({ scope, path });
       setView(scope, (v) => opened(v, path));
     },
@@ -159,7 +194,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
 
   const submitPrompt = async (event: FormEvent) => {
     event.preventDefault();
-    if (!prompt) return;
+    if (!prompt || create.isPending || change.isPending) return;
     const value = prompt.value.trim().replace(/^\/+|\/+$/gu, "");
     if (!value) return;
     const target = scope;
@@ -168,7 +203,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
       if (prompt.kind === "file") {
         if (!leave()) return;
         // A name already taken keeps the prompt open to pick another.
-        if ("conflict" in (await create.mutateAsync({ scope: target, path: value }))) return;
+        if ("conflict" in (await create.mutateAsync({ scope: target, path: value, revision: draftRevision.current }))) return;
       } else if (prompt.kind === "folder") {
         await change.mutateAsync({ scope: target, change: { kind: "mkdir", path: value } });
         setView(target, (v) => ({ ...v, folder: value, expanded: new Set([...v.expanded, ...ancestors(value), value]) }));
@@ -184,7 +219,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
           expanded: new Set([...v.expanded, ...ancestors(value)]),
         }));
       }
-      setPrompt(null);
+      setPrompt((current) => current === prompt ? null : current);
     } catch {
       // Shown by the mutation's onError.
     }
@@ -232,6 +267,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
   const copyPath = async () => {
     try {
       await navigator.clipboard.writeText(rootPath);
+      if (live.current.scope !== scope) return;
       setCopied(true);
       clearTimeout(copiedTimer.current);
       copiedTimer.current = setTimeout(() => setCopied(false), 1500);
@@ -246,51 +282,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
   };
 
   return (
-    <div className="@container flex h-full min-h-0 flex-col overflow-hidden bg-background text-foreground" data-testid="drive-tab">
-      <div className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1.5">
-        <Segmented
-          label="Drive"
-          value={scope}
-          onChange={switchScope}
-          options={[
-            { value: "thread", label: <>Thread {count("thread")}</>, title: "Shared by this thread's whole family" },
-            {
-              value: "project",
-              label: <>Project {count("project")}</>,
-              disabled: !hasProject,
-              title: hasProject ? "Shared by every thread in this project" : "This thread has no project",
-            },
-          ]}
-        />
-        <div className="ml-auto flex items-center gap-0.5">
-          <ToolButton
-            icon={copied ? "Check" : "Copy"}
-            label={copied ? "Copied" : `Copy folder path: ${rootPath}`}
-            disabled={!rootPath}
-            onClick={() => void copyPath()}
-          />
-          <ToolButton
-            icon="Plus"
-            label="New file"
-            onClick={() => setPrompt({ kind: "file", value: view.folder ? `${view.folder}/` : "" })}
-          />
-          <ToolButton
-            icon="FolderPlus"
-            label="New folder"
-            onClick={() => setPrompt({ kind: "folder", value: view.folder ? `${view.folder}/` : "" })}
-          />
-          <ToolButton icon="ArrowUp" label="Upload" onClick={() => upload.current?.click()} />
-          <input
-            ref={upload}
-            type="file"
-            multiple
-            hidden
-            data-testid="upload-input"
-            onChange={(event) => void uploadFiles(event.target.files)}
-          />
-        </div>
-      </div>
-
+    <div className="@container/drive flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground" data-testid="drive-tab">
       {prompt && (
         <form onSubmit={submitPrompt} className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/40 px-3 py-1.5">
           <span className="shrink-0 text-xs font-medium text-muted-foreground">
@@ -311,35 +303,78 @@ export function DriveTab({ threadId }: { threadId: string }) {
       )}
       {error && (
         <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-border bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
-          <span className="min-w-0 flex-1">{error}</span>
+          <span className="min-w-0 flex-1 break-words">{error}</span>
           <button type="button" className="font-medium" onClick={() => setError(null)}>
             Dismiss
           </button>
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden @min-[40rem]:grid-cols-[16rem_minmax(0,1fr)]">
+        <div className="flex flex-wrap items-center gap-1 border-b border-border px-2 py-1.5 @min-[40rem]:border-r @min-[40rem]:bg-muted/25">
+          <Segmented
+            label="Drive"
+            value={scope}
+            onChange={switchScope}
+            options={[
+              { value: "thread", label: <>Thread {count("thread")}</>, title: "Shared by the root thread and its children" },
+              {
+                value: "project",
+                label: <>Project {count("project")}</>,
+                disabled: !hasProject,
+                title: hasProject ? "Shared by every thread in this project" : "This thread has no project",
+              },
+            ]}
+          />
+          <ToolButton
+            className="ml-auto"
+            icon={copied ? "Check" : "Copy"}
+            label={copied ? "Copied" : `Copy folder path: ${rootPath}`}
+            disabled={!rootPath}
+            onClick={() => void copyPath()}
+          />
+        </div>
+
         <aside
           data-testid="drive-sidebar"
           className={cn(
-            "min-h-0 w-full flex-col border-border @min-[40rem]:flex @min-[40rem]:w-64 @min-[40rem]:shrink-0 @min-[40rem]:border-r",
+            "min-h-0 w-full flex-col border-border @min-[40rem]:flex @min-[40rem]:w-64 @min-[40rem]:bg-muted/25 @min-[40rem]:border-r",
             view.selected ? "hidden" : "flex",
           )}
         >
-          <div className="shrink-0 px-2 pb-1 pt-2">
-            <label className="flex h-7 items-center gap-1.5 rounded-md border border-input bg-background px-2 text-xs focus-within:ring-2 focus-within:ring-ring">
+          <div className="flex shrink-0 items-center gap-0.5 px-2 pb-1.5 pt-2">
+            <label className="mr-1 flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-input bg-background px-2 text-xs focus-within:ring-2 focus-within:ring-ring">
               <Icon name="Search" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
               <input
                 type="search"
                 aria-label="Filter files"
                 placeholder="Filter files"
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={(event) => filterFiles(event.target.value)}
                 className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
               />
             </label>
+            <ToolButton
+              icon="Plus"
+              label="New file"
+              onClick={() => setPrompt({ kind: "file", value: view.folder ? `${view.folder}/` : "" })}
+            />
+            <ToolButton
+              icon="FolderPlus"
+              label="New folder"
+              onClick={() => setPrompt({ kind: "folder", value: view.folder ? `${view.folder}/` : "" })}
+            />
+            <ToolButton icon="ArrowUp" label="Upload" onClick={() => upload.current?.click()} />
+            <input
+              ref={upload}
+              type="file"
+              multiple
+              hidden
+              data-testid="upload-input"
+              onChange={(event) => void uploadFiles(event.target.files)}
+            />
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto pb-2" data-testid="drive-tree">
+          <div ref={treePane} className="min-h-0 flex-1 overflow-y-auto pb-2" data-testid="drive-tree">
             {list.isPending && !list.data ? (
               <div className="flex flex-col gap-1.5 px-3 py-2" aria-label="Loading files">
                 {[70, 55, 80, 45].map((w) => (
@@ -347,20 +382,19 @@ export function DriveTab({ threadId }: { threadId: string }) {
                 ))}
               </div>
             ) : list.isError && !list.data ? (
-              <div className="px-3 py-2 text-xs text-destructive">
+              <div className="px-3 py-2 break-words text-xs text-destructive">
                 {(list.error as Error).message}{" "}
                 <button type="button" className="font-medium underline" onClick={() => void list.refetch()}>
                   Retry
                 </button>
               </div>
             ) : !entries.length ? (
-              <div className="px-3 py-3 text-xs leading-relaxed text-muted-foreground">
-                Nothing here yet. Agents write to this folder with their file tools; you can also create or upload a file.
-              </div>
+              <Placeholder compact />
             ) : filter && !filter.visible.size ? (
-              <div className="px-3 py-3 text-xs text-muted-foreground">No file matches “{search}”.</div>
+              <div className="break-words px-3 py-3 text-xs text-muted-foreground">No file matches “{search}”.</div>
             ) : (
               <TreeView
+                key={scope}
                 nodes={tree}
                 selected={view.selected}
                 folder={view.folder}
@@ -375,15 +409,11 @@ export function DriveTab({ threadId }: { threadId: string }) {
               <div className="px-3 py-2 text-[11px] text-muted-foreground">Showing the first {entries.length} entries.</div>
             )}
           </div>
-          <div className="shrink-0 truncate border-t border-border px-3 py-1 font-mono text-[10px] text-muted-foreground/80" title={rootPath} dir="rtl">
-            {/* Right-to-left so a long path is cut at its start; the marks keep its slashes in place. */}
-            {`\u200E${rootPath}\u200E`}
-          </div>
         </aside>
 
         <main
           className={cn(
-            "min-h-0 min-w-0 flex-1 flex-col @min-[40rem]:flex",
+            "min-h-0 min-w-0 flex-1 flex-col @min-[40rem]:col-start-2 @min-[40rem]:row-span-2 @min-[40rem]:row-start-1 @min-[40rem]:flex",
             view.selected ? "flex" : "hidden",
           )}
         >
@@ -397,25 +427,35 @@ export function DriveTab({ threadId }: { threadId: string }) {
               rawUrl={rawUrl}
               editOnOpen={editOnOpen?.scope === scope && editOnOpen.path === view.selected}
               onEditOpened={() => setEditOnOpen(null)}
-              onBack={() => leave() && close()}
+              onBack={() => {
+                if (!leave()) return;
+                returnToTree.current = true;
+                close();
+              }}
               onGone={close}
               onRename={() => setPrompt({ kind: "rename", from: view.selected!, value: view.selected! })}
               onDelete={() => void remove(view.selected!)}
-              onDirty={setDirty}
+              onDraftChange={onDraftChange}
             />
-          ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-1 p-6 text-center text-sm text-muted-foreground">
-              <Icon name="FolderOpen" className="mb-1 size-6 opacity-50" aria-hidden />
-              <span>{entries.length ? "Select a file" : scope === "thread" ? "Thread Drive" : "Project Drive"}</span>
-              <span className="max-w-xs text-xs text-muted-foreground/80">
-                {scope === "thread"
-                  ? "Shared by this thread, its root and every thread spawned under it."
-                  : "Shared by every thread in this project: plans, docs, designs, decisions."}
-              </span>
-            </div>
-          )}
+          ) : list.data ? (
+            <Placeholder hasFiles={entries.length > 0} />
+          ) : null}
         </main>
       </div>
+    </div>
+  );
+}
+
+function Placeholder({ compact, hasFiles }: { compact?: boolean; hasFiles?: boolean }) {
+  return (
+    <div
+      className={cn(
+        "flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-sm text-muted-foreground",
+        compact && "@min-[40rem]:hidden",
+      )}
+    >
+      <Icon name="FolderOpen" className="size-6 opacity-60" aria-hidden />
+      <span>{hasFiles ? "Select a file" : "Create or upload a file"}</span>
     </div>
   );
 }
