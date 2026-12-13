@@ -256,6 +256,18 @@ issues, PRs, or comments on the BB repository or any other repo without the
 user's explicit request or approval in the current conversation — see
 AGENTS.md.
 
+### ACP: register `acp-antigravity` and `acp-fx` in `bb updates` (2026-12-13)
+
+In BB 0.52.0, `provider-acp` sets `providerInstallation: true` for `acp-grok`
+(so Grok Build shows up in `bb updates status` / Settings → Updates), while
+`acp-antigravity` (`agy`) and `acp-fx` (`fx`) omit it. Companion plugins
+(`provider-antigravity`, `provider-fx`) cannot shadow a built-in provider ID or
+contribute a `maintenance.installation` handler through `@get-bb/plugin-sdk`.
+Proposed upstream change in `get-bb/bb`: wire `providerInstallation` for
+`acp-antigravity` and `acp-fx` in `provider-acp` (or expose a plugin
+contribution hook for provider CLI updates). Status: recorded here; no upstream
+issue filed.
+
 ### ACP: serve OptChat's per-turn context in the published ACP kit (2026-11-22)
 
 The fork's per-turn context hook (`turnContext`, FORK.md "per-turn context from
