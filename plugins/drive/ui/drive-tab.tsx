@@ -70,7 +70,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
   const [collapsedMatches, setCollapsedMatches] = useState(new Set<string>());
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
   /** A file just created, to open in the editor. */
@@ -81,7 +81,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
       setViews({ ...views, project: emptyView() });
       if (editOnOpen?.scope === "project") setEditOnOpen(null);
       if (chosen === "project") {
-        setCopied(false);
+        setCopied(null);
         setPrompt(null);
         setError(null);
         setSearch("");
@@ -133,6 +133,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
   const fileCount = (s: DriveScope) => lists[s].data?.entries.filter((e) => e.kind === "file").length;
   const rootPath = (scope === "thread" ? scopes.data?.threadPath : current?.projectPath) ?? list.data?.rootPath ?? "";
 
+  const filePath = rootPath && view.selected ? `${rootPath}/${view.selected}` : "";
   const rawUrl = useCallback(
     (path: string, download = false) =>
       `/api/v1/plugins/${encodeURIComponent(pluginId)}/http/raw?${new URLSearchParams({
@@ -177,7 +178,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
     setPrompt(null);
     filterFiles("");
     setError(null);
-    setCopied(false);
+    setCopied(null);
   };
 
   const changed = (target: DriveScope) => {
@@ -282,15 +283,15 @@ export function DriveTab({ threadId }: { threadId: string }) {
     if (shown && stillAssigned(target) && live.current.scope === scope && !live.current.dirty) setView(scope, (v) => opened(v, shown));
   };
 
-  const copyPath = async () => {
+  const copyPath = async (path = rootPath) => {
     try {
-      await navigator.clipboard.writeText(rootPath);
+      await navigator.clipboard.writeText(path);
       if (live.current.scope !== scope) return;
-      setCopied(true);
+      setCopied(path);
       clearTimeout(copiedTimer.current);
-      copiedTimer.current = setTimeout(() => setCopied(false), 1500);
+      copiedTimer.current = setTimeout(() => setCopied(null), 1500);
     } catch {
-      setError(`Couldn't copy. The folder is ${rootPath}`);
+      setError(`Couldn't copy. The path is ${path}`);
     }
   };
 
@@ -353,8 +354,8 @@ export function DriveTab({ threadId }: { threadId: string }) {
           />
           <ToolButton
             className="ml-auto"
-            icon={copied ? "Check" : "Copy"}
-            label={copied ? "Copied" : `Copy folder path: ${rootPath}`}
+            icon={copied === rootPath ? "Check" : "Copy"}
+            label={copied === rootPath ? "Copied" : `Copy folder path: ${rootPath}`}
             disabled={!rootPath}
             onClick={() => void copyPath()}
           />
@@ -449,6 +450,8 @@ export function DriveTab({ threadId }: { threadId: string }) {
               target={targets[scope]}
               path={view.selected}
               rawUrl={rawUrl}
+              copied={copied === filePath}
+              onCopyPath={filePath ? () => void copyPath(filePath) : undefined}
               editOnOpen={editOnOpen?.scope === scope && editOnOpen.path === view.selected}
               onEditOpened={() => setEditOnOpen(null)}
               onBack={() => {

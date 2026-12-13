@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "./editor-dom";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { act, cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

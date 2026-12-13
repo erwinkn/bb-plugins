@@ -27,10 +27,11 @@ scripting, appearance overrides and clearing assignments.
 
 - Thread | Project switch with file counts; copy the folder path; new file, new folder, upload.
 - A collapsible folder tree with a filter (path or a markdown file's first heading).
-- Markdown opens in bb's own `Markdown` renderer, code and other text in bb's `SourceCode` viewer,
-  each with an Edit mode (full-height editor, Cmd/Ctrl+S, Unsaved marker). A save only lands on
-  the version it started from; otherwise a banner offers to load the current version or
-  overwrite it.
+- Code and plain text open directly in Pierre’s syntax-highlighted editor. Markdown opens
+  in BB’s preview. Choose Edit or double-click the preview to edit it. New files open ready
+  to type. Cmd/Ctrl+S saves, and Cmd/Ctrl+F searches the editor.
+- Unedited files follow disk changes. When another writer changes a file with unsaved edits,
+  the banner lets you load the current version or overwrite it. Copy file path copies the full path.
 - Images (png, jpg, gif, webp, svg) preview inline from the `/raw` route, fitted or at full size.
 - Side by side from 40rem of panel width, one pane at a time (with a back button) below it.
 
@@ -64,6 +65,8 @@ scripting, appearance overrides and clearing assignments.
   the tab last read it.
 
 ## Develop
+
+Drive needs BB 0.52 or later for the shared Pierre runtime’s `EditProvider`.
 
 ```sh
 npm run typecheck

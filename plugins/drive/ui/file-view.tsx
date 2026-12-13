@@ -1,16 +1,11 @@
-import {
-  Markdown,
-  experimental_Icon as Icon,
-  experimental_SourceCode as SourceCode,
-  experimental_useCodeTheme as useCodeTheme,
-} from "@get-bb/plugin-sdk/app";
+import { Markdown, experimental_Icon as Icon } from "@get-bb/plugin-sdk/app";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 
 import { fileQuery, queryKeys, type Api, type Target } from "../lib/queries";
 import { refresh } from "../lib/query";
-import type { DriveFile } from "../shared/contract";
 import { baseName, humanSize, isMarkdown, parentOf } from "../shared/files";
+import { FileEditor } from "./file-editor";
 import { FileName, ToolButton, Segmented, cn, shortDate } from "./kit";
 
 type Draft = { text: string; base: string; original: string };
@@ -21,6 +16,8 @@ export function FileView({
   target,
   path,
   rawUrl,
+  copied,
+  onCopyPath,
   editOnOpen,
   onEditOpened,
   onBack,
@@ -33,6 +30,8 @@ export function FileView({
   target: Target;
   path: string;
   rawUrl: (path: string, download?: boolean) => string;
+  copied: boolean;
+  onCopyPath?: () => void;
   editOnOpen: boolean;
   onEditOpened: () => void;
   onBack: () => void;
@@ -46,41 +45,23 @@ export function FileView({
   const client = useQueryClient();
   const file = useQuery(fileQuery(api, target, path));
   const data = file.data;
-  const [mode, setMode] = useState<"view" | "edit">("view");
+  const markdown = isMarkdown(path);
+  // Only mount a Markdown editor on the first edit. Keep it through subsequent previews.
+  const [mode, setMode] = useState<"preview" | "edit" | null>(editOnOpen ? "edit" : null);
+  const editing = !markdown || mode === "edit";
   const [draft, setDraft] = useState<Draft | null>(null);
   const [deletedOnSave, setDeletedOnSave] = useState(false);
   const dirty = draft !== null && draft.text !== draft.original;
-  const editor = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => onDraftChange(dirty), [dirty, draft?.text, onDraftChange]);
   useEffect(() => () => onDraftChange(false), [onDraftChange]);
 
-  const edit = (from: DriveFile) => {
-    if (!draft) {
-      if (from.text === null) return;
-      setDraft({ text: from.text, base: from.version, original: from.text });
-    }
-    setMode("edit");
-  };
   useEffect(() => {
     if (editOnOpen && data) {
-      edit(data);
+      setMode("edit");
       onEditOpened();
     }
-  }, [editOnOpen, data]);
-  useEffect(() => {
-    if (mode === "edit") editor.current?.focus();
-  }, [mode]);
-  // An untouched draft follows the file when it changes on disk.
-  useEffect(() => {
-    if (!data || !draft || dirty || data.version === draft.base) return;
-    if (data.text === null) {
-      setMode("view");
-      setDraft(null);
-    } else {
-      setDraft({ text: data.text, base: data.version, original: data.text });
-    }
-  }, [data, draft, dirty]);
+  }, [editOnOpen, data, onEditOpened]);
   // Gone from disk: the read that follows a change signal says so. Unsaved edits keep it open.
   const deleted =
     deletedOnSave || (!file.isFetching && file.isError && /is not in the drive/u.test((file.error as Error).message));
@@ -111,17 +92,8 @@ export function FileView({
     if (draft && !save.isPending) save.mutate({ text: draft.text, base });
   };
   const stale = dirty && data !== undefined && data.version !== draft.base;
-  const loadCurrent = () => {
-    if (!data) return;
-    setDraft(data.text !== null ? { text: data.text, base: data.version, original: data.text } : null);
-    if (data.text === null) setMode("view");
-    else if (mode === "edit") editor.current?.focus();
-    setDeletedOnSave(false);
-    save.reset();
-  };
-  const discard = () => {
+  const revert = () => {
     setDraft(null);
-    setMode("view");
     save.reset();
   };
   const onKeyDown = (event: KeyboardEvent) => {
@@ -131,14 +103,15 @@ export function FileView({
     }
   };
 
-  const markdown = isMarkdown(path);
-  const editable = dirty || (data?.kind === "text" && data.text !== null);
-  const shown = draft?.text ?? data?.text ?? "";
+  // Follow disk while clean. Keep tracking edits during a save, even an undo to the old original.
+  const active = dirty || save.isPending ? draft : null;
+  const editable = active !== null || (data?.kind === "text" && data.text !== null);
+  const shown = active?.text ?? data?.text ?? "";
   const folder = parentOf(path);
   const title = [path, data && humanSize(data.size), data && shortDate(data.mtimeMs)].filter(Boolean).join(" · ");
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden" onKeyDown={onKeyDown} data-testid="file-view">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden" onKeyDownCapture={onKeyDown} data-testid="file-view">
       <div className="@container/toolbar shrink-0 border-b border-border">
         <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 px-2 py-1.5">
           {/* Only focusable when the narrow layout hides the tree. */}
@@ -148,26 +121,26 @@ export function FileView({
             <span className="min-w-0 font-medium">
               <FileName name={baseName(path)} />
             </span>
-            {dirty && (
-              <span className="size-2 shrink-0 rounded-full bg-amber-500" title="Unsaved" role="status">
-                <span className="sr-only">Unsaved</span>
-              </span>
-            )}
           </div>
-          {editable && data && (
-            <div className="order-last flex w-full items-center gap-1 @min-[32rem]/toolbar:order-none @min-[32rem]/toolbar:w-auto">
-              <Segmented
-                label="Mode"
-                value={mode}
-                onChange={(next) => (next === "edit" ? edit(data) : setMode("view"))}
-                options={[
-                  { value: "view", label: markdown ? "Preview" : "View" },
-                  { value: "edit", label: "Edit" },
-                ]}
-              />
+          {editable && (markdown || dirty) && (
+            <div className="order-last flex w-full items-center gap-1 @min-[34rem]/toolbar:order-none @min-[34rem]/toolbar:w-auto">
+              {markdown && (
+                <Segmented
+                  label="Mode"
+                  value={mode ?? "preview"}
+                  onChange={setMode}
+                  options={[
+                    { value: "preview", label: "Preview" },
+                    { value: "edit", label: "Edit" },
+                  ]}
+                />
+              )}
               {dirty && (
                 <>
-                  <ToolButton icon="RotateCcw" label="Discard" className="ml-auto" onClick={discard} disabled={save.isPending} />
+                  <span className="ml-auto rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-foreground" role="status">
+                    Unsaved
+                  </span>
+                  <ToolButton icon="RotateCcw" label="Revert" onClick={revert} disabled={save.isPending} />
                   <ToolButton
                     icon="Check"
                     label={save.isPending ? "Saving…" : "Save"}
@@ -180,6 +153,12 @@ export function FileView({
               )}
             </div>
           )}
+          <ToolButton
+            icon={copied ? "Check" : "Copy"}
+            label={copied ? "Copied" : "Copy file path"}
+            onClick={onCopyPath}
+            disabled={!onCopyPath}
+          />
           <ToolButton icon="EditFile" label="Rename or move" onClick={onRename} />
           <a
             href={rawUrl(path, true)}
@@ -205,7 +184,7 @@ export function FileView({
               type="button"
               disabled={save.isPending}
               className="font-medium underline underline-offset-2"
-              onClick={deleted ? discard : loadCurrent}
+              onClick={revert}
             >
               {deleted ? "Discard and close" : "Load current version"}
             </button>
@@ -227,26 +206,16 @@ export function FileView({
       )}
 
       <div className="relative min-h-0 flex-1 overflow-hidden">
-        {/* Keep the native selection, scroll position and undo history across previews. */}
-        {draft && (
-          <textarea
-            ref={editor}
-            aria-label={`Edit ${baseName(path)}`}
-            value={draft.text}
-            onChange={(event) => {
-              const text = event.target.value;
-              setDraft((d) => (d ? { ...d, text } : d));
-            }}
-            spellCheck={markdown}
-            autoCapitalize="off"
-            autoCorrect="off"
-            className={cn(
-              "h-full min-h-0 w-full flex-1 resize-none overflow-y-auto bg-transparent px-4 py-3 font-mono text-[13px] leading-relaxed text-foreground outline-none [tab-size:2]",
-              mode === "edit" ? "block" : "hidden",
-            )}
+        {editable && data && (editing || mode !== null) && (
+          <FileEditor
+            path={path}
+            text={shown}
+            visible={editing}
+            autoFocus={editOnOpen}
+            onChange={(text) => setDraft({ text, base: active?.base ?? data.version, original: active?.original ?? shown })}
           />
         )}
-        {mode === "edit" && draft ? null : file.isPending ? (
+        {editing && editable ? null : file.isPending ? (
           <Centered>Loading…</Centered>
         ) : file.isError && !data ? (
           <Centered>
@@ -255,9 +224,9 @@ export function FileView({
               Retry
             </button>
           </Centered>
-        ) : !data ? null : !dirty && data.kind === "image" ? (
+        ) : !data ? null : !editable && data.kind === "image" ? (
           <ImageView src={`${rawUrl(path)}&v=${encodeURIComponent(data.version)}`} name={baseName(path)} size={data.size} />
-        ) : data.text === null && !draft ? (
+        ) : data.text === null && !editable ? (
           <Centered>
             <span>
               {data.kind === "text"
@@ -269,29 +238,17 @@ export function FileView({
             </a>
           </Centered>
         ) : markdown ? (
-          <div className="h-full min-h-0 flex-1 overflow-y-auto" data-testid="markdown-preview">
+          <div
+            className="h-full min-h-0 flex-1 overflow-y-auto"
+            data-testid="markdown-preview"
+            onDoubleClick={() => setMode("edit")}
+          >
             <div className="mx-auto max-w-3xl px-4 py-4 @min-[40rem]:px-6 @min-[40rem]:py-6">
               <Markdown content={shown} className="leading-6 [&_h1]:text-xl [&_h2]:mt-6 [&_h3]:mt-5 [&_p]:mb-3" />
             </div>
           </div>
-        ) : (
-          <SourceView content={shown} path={path} />
-        )}
+        ) : null}
       </div>
-    </div>
-  );
-}
-
-/** BB owns the scroll viewport. Continue the code theme below the last line of a short file. */
-function SourceView({ content, path }: { content: string; path: string }) {
-  const { theme } = useCodeTheme();
-  return (
-    <div
-      className="flex h-full min-h-0 flex-1 flex-col overflow-hidden"
-      style={{ backgroundColor: theme?.bg }}
-      data-testid="source-view"
-    >
-      <SourceCode content={content} path={path} className="h-full min-h-0" />
     </div>
   );
 }

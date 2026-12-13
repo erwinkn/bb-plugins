@@ -2402,3 +2402,15 @@ Ask: decouple first-class Projects/Workspaces (name, color, shared context,
 member repositories) from Repositories in BB core, and allow threads to belong
 to a Project spanning multiple repositories. No issue filed. Suggested title:
 `Support cross-repo Projects / Workspaces above individual repositories`.
+
+### Editable source code component in `@get-bb/plugin-sdk/app` (2026-12-13)
+
+`experimental_SourceCode` is read-only, so `plugins/drive` bundles `@pierre/diffs`'s
+`File` + `EditProvider` directly to offer in-place syntax-highlighted editing
+inside the Drive tab.
+
+Ask: expose an editable mode on `experimental_SourceCode` (or a host-owned
+`experimental_CodeEditor` backed by BB's shared `@pierre/diffs` `EditProvider`
+runtime) so plugins can offer in-place code editing without bundling a separate
+copy of `@pierre/diffs`. No issue filed. Suggested title:
+`Expose host-owned editable source editor (EditProvider) in plugin SDK`.
