@@ -4,6 +4,7 @@ import { createFxCli } from "./src/cli.js";
 import { appContract, POOL_CHANGED_CHANNEL, PROVIDER_ID } from "./src/contract.js";
 import { LocalHostResolver } from "./src/local-host.js";
 import { FxPool, isAuthFailure, rateLimitFromTurnFailure } from "./src/pool.js";
+import { fxTurnRecoveryWatcher } from "./src/turn-recovery.js";
 
 const STATUS_REFRESH_INTERVAL_MS = 5 * 60_000;
 
@@ -45,7 +46,21 @@ export default async function fxPlugin(bb: BbPluginApi): Promise<void> {
   });
 
   await pool.initialize();
-  bb.onDispose(() => pool.dispose());
+
+  const recovery = fxTurnRecoveryWatcher({
+    providerId: PROVIDER_ID,
+    pinnedAccountId: (threadId) => pool.getPinnedAccountId(threadId),
+    events: { list: (args) => bb.sdk.threads.events.list(args) },
+    noteRateLimit: (input) => pool.noteRateLimit(input),
+    hasHealthyAlternative: (accountId) => pool.hasHealthyAlternative(accountId),
+    send: ({ threadId, text }) =>
+      bb.sdk.threads.send({ threadId, mode: "queue-if-active", input: [{ type: "text", text, mentions: [] }] }),
+    retry: (args) => bb.sdk.threads.retry(args),
+  });
+  bb.onDispose(() => {
+    recovery.dispose();
+    pool.dispose();
+  });
 
   // fx profiles live on this server's disk, so only threads on this host are routed.
   bb.providers.experimental_contributeEnv(PROVIDER_ID, async (context) => {
@@ -58,19 +73,51 @@ export default async function fxPlugin(bb: BbPluginApi): Promise<void> {
     return pool.contributeEnvHealth();
   });
 
-  // A turn that hits a quota benches its account, so BB's retry or the next turn
-  // resumes the session on another one. A refused credential marks the account
-  // signed out. Only threads this plugin pinned count.
+  // Catch terminal rate-limit/quota banners on `thread.idle` and auto-continue on
+  // another healthy account when one is available.
+  bb.events.on("thread.idle", async ({ thread }) => {
+    await recovery.idle(thread).catch((error) => bb.log.warn(`fx turn recovery failed: ${String(error)}`));
+  });
+
+  // A turn that hits a quota benches its account; a refused credential marks it signed
+  // out. If another healthy account exists, retry the failed turn once on the rotated account.
   bb.events.on("turn.failed", (event) => {
     const rateLimit = rateLimitFromTurnFailure(event, PROVIDER_ID);
     if (rateLimit) {
-      pool.noteRateLimit({ threadId: event.threadId, resetsAtMs: rateLimit.resetsAtMs });
+      const benched = pool.noteRateLimit({ threadId: event.threadId, resetsAtMs: rateLimit.resetsAtMs });
+      if (benched) {
+        void recovery
+          .onFailover({
+            threadId: event.threadId,
+            requestId: event.requestId,
+            attemptNumber: event.attemptNumber,
+            benchedAccountId: benched,
+            reason: "Rotated to another fx account after rate limit",
+          })
+          .catch((error) => bb.log.warn(`fx turn failover retry failed: ${String(error)}`));
+      }
     } else if (isAuthFailure(event)) {
-      pool.noteAuthFailure({ threadId: event.threadId });
+      const benched = pool.noteAuthFailure({ threadId: event.threadId });
+      if (benched) {
+        void recovery
+          .onFailover({
+            threadId: event.threadId,
+            requestId: event.requestId,
+            attemptNumber: event.attemptNumber,
+            benchedAccountId: benched,
+            reason: "Rotated to another fx account after authentication failure",
+          })
+          .catch((error) => bb.log.warn(`fx turn failover retry failed: ${String(error)}`));
+      }
     }
   });
 
+  bb.events.on("thread.archived", ({ thread }) => {
+    recovery.forget(thread.id);
+  });
+
   bb.events.on("thread.deleted", async ({ thread }) => {
+    recovery.forget(thread.id);
     await pool.unpinThread(thread.id);
   });
 

@@ -348,6 +348,32 @@ describe("routing", () => {
     expect(selectAccount([acct("a", 5, T0 + 9), acct("b", 2, T0 + 3)], T0)?.id).toBe("b");
     expect(selectAccount([], T0)).toBeNull();
   });
+
+  it("reports hasHealthyAlternative based on enabled, signed-in, and cooldown state", async () => {
+    const h = await harness();
+    const a = await addSignedIn(h, "AI 1");
+    const b = await addSignedIn(h, "AI 2");
+    expect(await h.pool.hasHealthyAlternative(a.id)).toBe(true);
+    expect(await h.pool.hasHealthyAlternative(b.id)).toBe(true);
+
+    // Bench b via rate limit -> no healthy alternative left for a.
+    expect(await h.env("t1")).toBe(a.fxHome);
+    expect(await h.env("t2")).toBe(b.fxHome);
+    h.pool.noteRateLimit({ threadId: "t2", resetsAtMs: null });
+    expect(await h.pool.hasHealthyAlternative(a.id)).toBe(false);
+    expect(await h.pool.hasHealthyAlternative(b.id)).toBe(true);
+
+    // Cooldown expires -> healthy again.
+    h.clock.now += DEFAULT_RATE_LIMIT_COOLDOWN_MS + 1;
+    expect(await h.pool.hasHealthyAlternative(a.id)).toBe(true);
+
+    // Disabled or auth-failed account does not count as healthy.
+    await h.pool.updateAccount({ accountId: b.id, enabled: false });
+    expect(await h.pool.hasHealthyAlternative(a.id)).toBe(false);
+    await h.pool.updateAccount({ accountId: b.id, enabled: true });
+    h.pool.noteAuthFailure({ threadId: "t2" });
+    expect(await h.pool.hasHealthyAlternative(a.id)).toBe(false);
+  });
 });
 
 describe("Google sign-in", () => {
@@ -509,7 +535,11 @@ describe("server wiring", () => {
       onDispose: vi.fn((fn: () => void) => (dispose = fn)),
       sdk: {
         hosts: { list: async () => hosts },
-        threads: { events: { list: vi.fn(async () => []) } },
+        threads: {
+          events: { list: vi.fn(async () => []) },
+          send: vi.fn(async () => ({})),
+          retry: vi.fn(async () => ({})),
+        },
       },
     } as unknown as BbPluginApi;
     await fxPlugin(bb);
@@ -527,11 +557,11 @@ describe("server wiring", () => {
     expect(await s.contributeHealth()({ hostId: "host_mac" })).toBeNull();
     const local = await s.contributeEnv()({ threadId: null, projectId: null, hostId: "host_local" });
     expect(local.map((e) => e.name)).toEqual(["FX_HOME", "FX_DISABLE_KEYCHAIN"]);
-    expect([...s.handlers.keys()].sort()).toEqual(["thread.deleted", "turn.failed"]);
+    expect([...s.handlers.keys()].sort()).toEqual(["thread.archived", "thread.deleted", "thread.idle", "turn.failed"]);
     s.dispose();
   });
 
-  it("benches the pinned account on a 429 turn failure and unpins on thread.deleted", async () => {
+  it("benches the pinned account on a 429 turn failure, triggers failover retry, and unpins on thread.deleted", async () => {
     const s = await boot([{ id: "host_local", name: "hetzner", route: null }]);
     const pool = (s.bb.cli.register as ReturnType<typeof vi.fn>).mock.calls.length;
     expect(pool).toBe(1);
@@ -563,12 +593,30 @@ describe("server wiring", () => {
       readonly { name: string; value: unknown }[]
     >;
     const handlers = new Map<string, (event: unknown) => unknown>();
+    const retrySpy = vi.fn(async () => ({}));
+    const sendSpy = vi.fn(async () => ({}));
+    const eventRows: Array<{ seq: number; type: string; data: unknown }> = [];
     (bbAgain as unknown as { providers: unknown }).providers = {
       experimental_contributeEnv: (_id: string, fn: typeof contributeEnv) => (contributeEnv = fn),
       experimental_contributeEnvHealth: vi.fn(),
     };
     (bbAgain as unknown as { events: unknown }).events = {
       on: (name: string, fn: (event: unknown) => unknown) => handlers.set(name, fn),
+    };
+    (bbAgain as unknown as { sdk: unknown }).sdk = {
+      hosts: { list: async () => [{ id: "host_local", name: "hetzner", route: null }] },
+      threads: {
+        events: {
+          list: vi.fn(async (args: { types?: readonly string[]; limit?: string }) =>
+            eventRows
+              .filter((r) => !args.types || args.types.includes(r.type))
+              .sort((a, b) => b.seq - a.seq)
+              .slice(0, Number(args.limit ?? "10")),
+          ),
+        },
+        send: sendSpy,
+        retry: retrySpy,
+      },
     };
     await fxPlugin(bbAgain as BbPluginApi);
     const home = async (threadId: string) =>
@@ -580,13 +628,120 @@ describe("server wiring", () => {
       threadId: "thr_1",
       requestId: "r",
       turnId: null,
+      attemptNumber: 1,
       errorInfo: { category: "rate-limit", httpStatusCode: 429, providerCode: null },
       rateLimits: null,
     });
+    await vi.waitFor(() => expect(retrySpy).toHaveBeenCalledTimes(1));
+    expect(retrySpy).toHaveBeenCalledWith(expect.objectContaining({ threadId: "thr_1", turnRequestId: "r" }));
     expect(await home("thr_1")).toBe(homes[1]);
+
+    // Clean turn resets swap cap; terminal quota banner on thread.idle benches b and does NOT send since a is still cooling down.
+    eventRows.push(
+      { seq: 1, type: "client/turn/requested", data: {} },
+      { seq: 2, type: "item/completed", data: { item: { type: "agentMessage", text: "Recovered cleanly." } } },
+    );
+    await handlers.get("thread.idle")!({ thread: { id: "thr_1", providerId: "acp-fx" } });
+    eventRows.push(
+      { seq: 3, type: "client/turn/requested", data: {} },
+      {
+        seq: 4,
+        type: "item/completed",
+        data: { item: { type: "agentMessage", text: "Error: 429 RESOURCE_EXHAUSTED" } },
+      },
+    );
+    await handlers.get("thread.idle")!({ thread: { id: "thr_1", providerId: "acp-fx" } });
+    expect(sendSpy).not.toHaveBeenCalled();
+
+    handlers.get("thread.archived")!({ thread: { id: "thr_1" } });
     await handlers.get("thread.deleted")!({ thread: { id: "thr_1" } });
     const pins = await s.kv.get<{ pins: Record<string, unknown> }>("fx:pins:v1");
     expect(pins?.pins.thr_1).toBeUndefined();
+  });
+
+  it("auto-continues on thread.idle quota banner and retries on auth turn.failed when another account is healthy", async () => {
+    const s = await boot([{ id: "host_local", name: "hetzner", route: null }]);
+    const accounts = (await s.kv.get<{ accounts: StoredAccount[] }>("fx:accounts:v1"))!.accounts;
+    const dataDir = (s.bb.server as { experimental_dataDir: string }).experimental_dataDir;
+    const homes = ["a", "b", "c"].map((id) => path.join(dataDir, id));
+    for (const fxHome of homes) await signIn(fxHome);
+    await s.kv.set("fx:accounts:v1", {
+      version: 1,
+      accounts: [
+        ...accounts,
+        ...["a", "b", "c"].map((id, i) => ({
+          id,
+          label: id,
+          fxHome: homes[i],
+          managed: true,
+          enabled: true,
+          createdAt: i + 1,
+          lastAssignedAt: null,
+          lastUsedAt: null,
+        })),
+      ],
+    });
+    s.dispose();
+
+    const bbFresh = { ...s.bb };
+    const handlers = new Map<string, (event: unknown) => unknown>();
+    let contributeEnv!: (ctx: { threadId: string | null; projectId: string | null; hostId: string }) => Promise<
+      readonly { name: string; value: unknown }[]
+    >;
+    const retrySpy = vi.fn(async () => ({}));
+    const sendSpy = vi.fn(async () => ({}));
+    const eventRows: Array<{ seq: number; type: string; data: unknown }> = [
+      { seq: 1, type: "client/turn/requested", data: {} },
+      { seq: 2, type: "item/completed", data: { item: { type: "agentMessage", text: "⚠ Individual quota reached." } } },
+    ];
+    (bbFresh as unknown as { providers: unknown }).providers = {
+      experimental_contributeEnv: (_id: string, fn: typeof contributeEnv) => (contributeEnv = fn),
+      experimental_contributeEnvHealth: vi.fn(),
+    };
+    (bbFresh as unknown as { events: unknown }).events = {
+      on: (name: string, fn: (event: unknown) => unknown) => handlers.set(name, fn),
+    };
+    (bbFresh as unknown as { sdk: unknown }).sdk = {
+      hosts: { list: async () => [{ id: "host_local", name: "hetzner", route: null }] },
+      threads: {
+        events: {
+          list: vi.fn(async (args: { types?: readonly string[]; limit?: string }) =>
+            eventRows
+              .filter((r) => !args.types || args.types.includes(r.type))
+              .sort((a, b) => b.seq - a.seq)
+              .slice(0, Number(args.limit ?? "10")),
+          ),
+        },
+        send: sendSpy,
+        retry: retrySpy,
+      },
+    };
+    await fxPlugin(bbFresh as BbPluginApi);
+
+    // thr_1 hits a quota banner on thread.idle -> benches a, sends continuation with mentions: [].
+    await contributeEnv({ threadId: "thr_1", projectId: null, hostId: "host_local" });
+    await handlers.get("thread.idle")!({ thread: { id: "thr_1", providerId: "acp-fx" } });
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+    expect(sendSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: "thr_1",
+        mode: "queue-if-active",
+        input: [expect.objectContaining({ type: "text", mentions: [] })],
+      }),
+    );
+
+    // thr_2 hits an auth failure on turn.failed -> marks b expired and triggers failover retry (c is healthy).
+    await contributeEnv({ threadId: "thr_2", projectId: null, hostId: "host_local" });
+    await handlers.get("turn.failed")!({
+      threadId: "thr_2",
+      requestId: "req_auth",
+      turnId: null,
+      attemptNumber: 1,
+      errorInfo: { category: "unauthorized", httpStatusCode: 401, providerCode: null },
+      rateLimits: null,
+    });
+    await vi.waitFor(() => expect(retrySpy).toHaveBeenCalledTimes(1));
+    expect(retrySpy).toHaveBeenCalledWith(expect.objectContaining({ threadId: "thr_2", turnRequestId: "req_auth" }));
   });
 });
 

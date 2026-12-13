@@ -759,6 +759,26 @@ export class FxPool {
   }
 
   /**
+   * True when the pool has at least one enabled, signed-in, non-cooling-down
+   * account other than `excludeAccountId`.
+   */
+  async hasHealthyAlternative(excludeAccountId?: string): Promise<boolean> {
+    if (this.disposed) return false;
+    const accounts = this.accounts.filter((a) => a.id !== excludeAccountId && a.enabled);
+    if (accounts.length === 0) return false;
+    const credentials = await Promise.all(accounts.map((a) => statCredential(a.fxHome)));
+    if (this.disposed) return false;
+    const now = this.now();
+    return accounts.some(
+      (a, i) =>
+        Boolean(this.getAccount(a.id)) &&
+        a.enabled &&
+        isSignedIn(a, credentials[i]!, now) &&
+        !isCoolingDown(a, now),
+    );
+  }
+
+  /**
    * Benches the thread's account after a rate-limited turn, until `resetsAtMs`
    * (or 30 minutes, capped at 6 hours either way), so BB's retry or the next
    * turn moves the thread to another account. Returns the benched account id.
