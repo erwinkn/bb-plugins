@@ -12,10 +12,6 @@
       "source": "./plugins/plans"
     },
     {
-      "name": "initiatives",
-      "source": "./plugins/initiatives"
-    },
-    {
       "name": "usage-stats",
       "source": "./plugins/usage-stats"
     },

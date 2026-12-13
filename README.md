@@ -1,8 +1,7 @@
 # BB plugins
 
 - [Account Pooler](plugins/account-pool) routes Claude and Codex requests across accounts.
-- [Drive](plugins/drive) exposes shared root-thread storage and per-project shared files in a full-height thread tab with syntax highlighting, Markdown preview, and editing.
-- [Initiatives](plugins/initiatives) coordinates worker threads and tracks tasks and decisions across repositories.
+- [Drive](plugins/drive) owns cross-repo Projects and exposes both root-thread storage and shared Project Drives in a full-height thread tab with syntax highlighting, Markdown preview, and editing, plus Settings UI and `bb drive projects` CLI.
 - [Machine load](plugins/machine-load) shows CPU, memory, and disk usage for enrolled machines.
 - [MCP servers](plugins/mcp-servers) connects remote MCP servers and makes their tools available to agents.
 - [Muse](plugins/muse) runs Meta's Muse Code as a BB provider.
@@ -11,7 +10,7 @@
 - [Antigravity](plugins/provider-antigravity) runs Google's Antigravity CLI as a BB provider.
 - [fx](plugins/provider-fx) pools Google AI Ultra accounts for the fx agent, with per-thread routing and rate-limit failover.
 - [Questions](plugins/questions) collects structured answers inline, in a thread panel, or in a global Inbox, and forwards child-thread questions to parent threads.
-- [Sidebar](plugins/sidebar) renders a thread-first sidebar with pinned threads, project/status/recent grouping, snooze, and nested child threads.
+- [Sidebar](plugins/sidebar) renders a unified Projects sidebar (grouped by Drive's cross-repo Projects) with colored pinned coordinator threads leading each Project, aligned status indicators aggregated across collapsed children, one-off threads below, snooze, and archived views.
 - [Theme](plugins/theme) pairs BB interface palettes with code themes.
 - [Usage stats](plugins/usage-stats) breaks down token usage, cost, cache hits, and quota history from the Account Pooler's ledger.
 
@@ -19,7 +18,7 @@ Voice mode is archived in [archive/voice-mode](archive/voice-mode).
 
 ## Install
 
-Run `npm install` at the repository root to install the plugin workspaces. Run checks in an individual plugin directory or with `npm test -w plugins/sidebar`. Initiatives still uses its own lockfile.
+Run `npm install` at the repository root to install the plugin workspaces. Run checks in an individual plugin directory or with `npm test -w plugins/sidebar`.
 
 Use BB 0.50.1 or later. The bb server needs Git, npm, and GitHub access to this
 private repository. Configure Git authentication on that machine; do not put a
@@ -37,10 +36,10 @@ an existing installation.
 
 ### Retired local plugins and recovery
 
-Scratchpad and Devin are retired from this instance and the collection index.
+Scratchpad, Devin, and Initiatives are retired from this instance and the collection index.
 Their source is available in Git history. Before removing a live registration, back up plugin data, settings, secrets and schedules
 and keep saved notes and browser
-drafts, native conversations and external Devin credentials.
+drafts, native conversations and external Devin credentials. Initiatives' active coordinators, Drives, and open PR watches were migrated to pinned threads, [Drive](plugins/drive) cross-repo Projects, and [PR Watch](plugins/pr-watch).
 
 The `github` fork (plugin id `github-prs`) is retired and its source deleted;
 it is in Git history before the commit that removed `plugins/github`. BB's
@@ -2390,3 +2389,16 @@ proper ACP turn errors instead of `⚠ ...` assistant text with `end_turn`. In B
 banners as `turn.failed` / `provider/error` with structured error info so core
 retries and plugins see them uniformly. No issue filed. Suggested title:
 `Surface agy acp ⚠ executor error banners as turn failures in provider-acp`.
+
+### Native cross-repo Projects and multi-repo threads (2026-12-13)
+
+BB's `Project` (`proj_*`) is currently 1:1 with a local repository path, and every
+thread binds to a single `projectId`. Multi-repo efforts (for example Equisafe
+spanning `equisafe-market`, `infra`, `coffre`, `equisafe-project-v1`, and
+`equisafe.dev`) must layer a manual cross-repo Project registry on top in
+`plugins/drive` and `plugins/sidebar`.
+
+Ask: decouple first-class Projects/Workspaces (name, color, shared context,
+member repositories) from Repositories in BB core, and allow threads to belong
+to a Project spanning multiple repositories. No issue filed. Suggested title:
+`Support cross-repo Projects / Workspaces above individual repositories`.

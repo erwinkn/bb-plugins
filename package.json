@@ -2,8 +2,7 @@
   "name": "bb-plugins",
   "private": true,
   "workspaces": [
-    "plugins/*",
-    "!plugins/initiatives"
+    "plugins/*"
   ],
   "overrides": {
     "jsdom@^26.1.0": {
