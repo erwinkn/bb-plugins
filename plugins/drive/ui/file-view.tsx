@@ -20,6 +20,8 @@ export function FileView({
   onCopyPath,
   editOnOpen,
   onEditOpened,
+  treeCollapsed,
+  onToggleTree,
   onBack,
   onRename,
   onDelete,
@@ -34,6 +36,8 @@ export function FileView({
   onCopyPath?: () => void;
   editOnOpen: boolean;
   onEditOpened: () => void;
+  treeCollapsed: boolean;
+  onToggleTree: () => void;
   onBack: () => void;
   onRename: () => void;
   onDelete: () => void;
@@ -115,7 +119,15 @@ export function FileView({
       <div className="@container/toolbar shrink-0 border-b border-border">
         <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 px-2 py-1.5">
           {/* Only focusable when the narrow layout hides the tree. */}
-          <ToolButton autoFocus icon="ArrowLeft" label="Back to files" onClick={onBack} className="@min-[40rem]/drive:hidden" />
+          <ToolButton autoFocus icon="ArrowLeft" label="Back to files" onClick={onBack} className="@min-[28rem]/drive:hidden" />
+          <ToolButton
+            icon="PanelLeft"
+            iconFallback={treeCollapsed ? "ChevronRight" : "ArrowLeft"}
+            label={treeCollapsed ? "Show file tree" : "Hide file tree"}
+            aria-expanded={!treeCollapsed}
+            onClick={onToggleTree}
+            className="@max-[28rem]/drive:hidden"
+          />
           <div className="flex min-w-0 flex-1 items-center gap-1.5 pl-1 text-[13px]" title={title}>
             {folder && <span className="hidden max-w-[40%] truncate text-muted-foreground @min-[26rem]/toolbar:inline">{folder}/</span>}
             <span className="min-w-0 font-medium">
@@ -123,7 +135,7 @@ export function FileView({
             </span>
           </div>
           {editable && (markdown || dirty) && (
-            <div className="order-last flex w-full items-center gap-1 @min-[34rem]/toolbar:order-none @min-[34rem]/toolbar:w-auto">
+            <div className="order-last flex w-full flex-wrap items-center gap-1 @min-[34rem]/toolbar:order-none @min-[34rem]/toolbar:w-auto">
               {markdown && (
                 <Segmented
                   label="Mode"
@@ -136,8 +148,8 @@ export function FileView({
                 />
               )}
               {dirty && (
-                <>
-                  <span className="ml-auto rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-foreground" role="status">
+                <div className="ml-auto flex items-center gap-1">
+                  <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-foreground" role="status">
                     Unsaved
                   </span>
                   <ToolButton icon="RotateCcw" label="Revert" onClick={revert} disabled={save.isPending} />
@@ -149,7 +161,7 @@ export function FileView({
                     disabled={save.isPending}
                     onClick={() => doSave()}
                   />
-                </>
+                </div>
               )}
             </div>
           )}

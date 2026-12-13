@@ -33,7 +33,8 @@ scripting, appearance overrides and clearing assignments.
 - Unedited files follow disk changes. When another writer changes a file with unsaved edits,
   the banner lets you load the current version or overwrite it. Copy file path copies the full path.
 - Images (png, jpg, gif, webp, svg) preview inline from the `/raw` route, fitted or at full size.
-- Side by side from 40rem of panel width, one pane at a time (with a back button) below it.
+- At 28rem and wider, the file opens beside the tree. Use the button in the file header
+  to hide or show the tree. In narrower panels, use Back to return to the files.
 
 ## Server
 

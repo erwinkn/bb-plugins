@@ -66,6 +66,8 @@ export function DriveTab({ threadId }: { threadId: string }) {
     (target: DriveScope, update: (view: View) => View) => setViews((all) => ({ ...all, [target]: update(all[target]) })),
     [],
   );
+  const [treeCollapsed, setTreeCollapsed] = useState(false);
+  const showTreeInSplit = !view.selected || !treeCollapsed;
   const [search, setSearch] = useState("");
   const [collapsedMatches, setCollapsedMatches] = useState(new Set<string>());
   const [prompt, setPrompt] = useState<Prompt | null>(null);
@@ -151,6 +153,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
   const open = (path: string) => {
     if (path === view.selected || !leave()) return;
     setPrompt(null);
+    setTreeCollapsed(false);
     setView(scope, (v) => opened(v, path));
   };
   const close = useCallback(() => setView(scope, (v) => ({ ...v, selected: null })), [setView, scope]);
@@ -175,6 +178,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
   const switchScope = (next: DriveScope) => {
     if (next === scope || !leave()) return;
     setChosen(next);
+    setTreeCollapsed(false);
     setPrompt(null);
     filterFiles("");
     setError(null);
@@ -334,8 +338,13 @@ export function DriveTab({ threadId }: { threadId: string }) {
         </div>
       )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden @min-[40rem]:grid-cols-[16rem_minmax(0,1fr)]">
-        <div className="flex flex-wrap items-center gap-1 border-b border-border px-2 py-1.5 @min-[40rem]:border-r @min-[40rem]:bg-muted/25">
+      <div
+        className={cn(
+          "grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden",
+          showTreeInSplit && "@min-[28rem]:grid-cols-[11.5rem_minmax(0,1fr)] @min-[40rem]:grid-cols-[14rem_minmax(0,1fr)]",
+        )}
+      >
+        <div className="col-span-full flex flex-wrap items-center gap-1 border-b border-border px-2 py-1.5">
           <Segmented
             label="Drive"
             value={scope}
@@ -344,42 +353,15 @@ export function DriveTab({ threadId }: { threadId: string }) {
               { value: "thread", label: <>Thread {count("thread")}</>, title: "Shared by the root thread and its children" },
               {
                 value: "project",
-                label: projectName
-                  ? <span className="max-w-32 truncate">Project · {projectName}</span>
-                  : <>Project {count("project")}</>,
+                label: <><span className="max-w-28 truncate">{projectName || "Project"}</span> {count("project")}</>,
                 disabled: !hasProject,
-                title: projectName ? `Project Drive · ${projectName}` : hasProject ? "Shared by every thread in this project" : "This thread has no project",
+                title: projectName
+                  ? `Project Drive: ${projectName} — shared by every thread in ${projectName}`
+                  : hasProject ? "Shared by every thread in this project" : "This thread has no project",
               },
             ]}
           />
-          <ToolButton
-            className="ml-auto"
-            icon={copied === rootPath ? "Check" : "Copy"}
-            label={copied === rootPath ? "Copied" : `Copy folder path: ${rootPath}`}
-            disabled={!rootPath}
-            onClick={() => void copyPath()}
-          />
-        </div>
-
-        <aside
-          data-testid="drive-sidebar"
-          className={cn(
-            "min-h-0 w-full flex-col border-border @min-[40rem]:flex @min-[40rem]:w-64 @min-[40rem]:bg-muted/25 @min-[40rem]:border-r",
-            view.selected ? "hidden" : "flex",
-          )}
-        >
-          <div className="flex shrink-0 items-center gap-0.5 px-2 pb-1.5 pt-2">
-            <label className="mr-1 flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-input bg-background px-2 text-xs focus-within:ring-2 focus-within:ring-ring">
-              <Icon name="Search" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-              <input
-                type="search"
-                aria-label="Filter files"
-                placeholder="Filter files"
-                value={search}
-                onChange={(event) => filterFiles(event.target.value)}
-                className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
-              />
-            </label>
+          <div className="ml-auto flex items-center gap-0.5">
             <ToolButton
               icon="Plus"
               label="New file"
@@ -399,6 +381,35 @@ export function DriveTab({ threadId }: { threadId: string }) {
               data-testid="upload-input"
               onChange={(event) => void uploadFiles(event.target.files)}
             />
+            <ToolButton
+              icon={copied === rootPath ? "Check" : "Copy"}
+              label={copied === rootPath ? "Copied" : `Copy folder path: ${rootPath}`}
+              disabled={!rootPath}
+              onClick={() => void copyPath()}
+            />
+          </div>
+        </div>
+
+        <aside
+          data-testid="drive-sidebar"
+          className={cn(
+            "min-h-0 min-w-0 flex-col border-border @min-[28rem]:bg-muted/25 @min-[28rem]:border-r",
+            view.selected ? "hidden" : "flex",
+            showTreeInSplit && "@min-[28rem]:flex",
+          )}
+        >
+          <div className="shrink-0 px-2 py-1.5">
+            <label className="flex h-7 min-w-0 items-center gap-1.5 rounded-md border border-input bg-background px-2 text-xs focus-within:ring-2 focus-within:ring-ring">
+              <Icon name="Search" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <input
+                type="search"
+                aria-label="Filter files"
+                placeholder="Filter files"
+                value={search}
+                onChange={(event) => filterFiles(event.target.value)}
+                className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
+              />
+            </label>
           </div>
           <div ref={treePane} className="min-h-0 flex-1 overflow-y-auto pb-2" data-testid="drive-tree">
             {list.isPending && !list.data ? (
@@ -439,7 +450,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
 
         <main
           className={cn(
-            "min-h-0 min-w-0 flex-1 flex-col @min-[40rem]:col-start-2 @min-[40rem]:row-span-2 @min-[40rem]:row-start-1 @min-[40rem]:flex",
+            "min-h-0 min-w-0 flex-1 flex-col @min-[28rem]:flex",
             view.selected ? "flex" : "hidden",
           )}
         >
@@ -454,6 +465,8 @@ export function DriveTab({ threadId }: { threadId: string }) {
               onCopyPath={filePath ? () => void copyPath(filePath) : undefined}
               editOnOpen={editOnOpen?.scope === scope && editOnOpen.path === view.selected}
               onEditOpened={() => setEditOnOpen(null)}
+              treeCollapsed={treeCollapsed}
+              onToggleTree={() => setTreeCollapsed((collapsed) => !collapsed)}
               onBack={() => {
                 if (!leave()) return;
                 returnToTree.current = true;
@@ -478,7 +491,7 @@ function Placeholder({ compact, hasFiles }: { compact?: boolean; hasFiles?: bool
     <div
       className={cn(
         "flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-sm text-muted-foreground",
-        compact && "@min-[40rem]:hidden",
+        compact && "@min-[28rem]:hidden",
       )}
     >
       <Icon name="FolderOpen" className="size-6 opacity-60" aria-hidden />

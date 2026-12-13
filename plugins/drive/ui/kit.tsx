@@ -8,6 +8,7 @@ export const cn = (...classes: (string | false | null | undefined)[]) => classes
 /** A compact toolbar button: an icon, and a label once the pane is wide enough. */
 export function ToolButton({
   icon,
+  iconFallback,
   label,
   showLabel = false,
   tone = "default",
@@ -15,6 +16,7 @@ export function ToolButton({
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   icon: string;
+  iconFallback?: string;
   label: string;
   showLabel?: boolean;
   tone?: "default" | "danger" | "primary";
@@ -36,7 +38,7 @@ export function ToolButton({
       )}
       {...props}
     >
-      <Icon name={icon} className="size-3.5" aria-hidden />
+      <Icon name={icon} fallback={iconFallback} className="size-3.5" aria-hidden />
       <span className={cn(!showLabel && "sr-only")}>{label}</span>
     </button>
   );

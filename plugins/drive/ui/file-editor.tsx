@@ -8,6 +8,22 @@ import { isMarkdown } from "../shared/files";
 
 const createEditor: EditorFactory<undefined, undefined> = (type, options) => new Editor(type, options);
 
+// Pierre resolves its theme on the shadow host. Keep Shiki's tokens but use BB's
+// surface for the editor, including the sticky gutter and virtualized rows.
+const editorCSS = `
+  :host {
+    background-color: var(--background);
+    --diffs-bg: var(--background);
+    --diffs-bg-buffer: var(--background);
+    --diffs-bg-context: var(--background);
+    --diffs-bg-context-gutter: var(--background);
+  }
+  [data-editor-active-line] {
+    --diffs-line-bg: color-mix(in srgb, var(--accent) 45%, var(--background));
+    --diffs-editor-line-highlight-border: transparent;
+  }
+`;
+
 // Focus alone leaves a fresh document without a caret and drops initial input.
 function focus(editor: Editor<"file">) {
   editor.focus({ preventScroll: true, lineNumber: editor.getViewState().selections?.length ? undefined : 1 });
@@ -58,8 +74,7 @@ export function FileEditor({
   return (
     <div
       hidden={!visible}
-      className="h-full min-h-0"
-      style={{ backgroundColor: theme?.bg }}
+      className="h-full min-h-0 bg-background"
       onClick={(event) => {
         if (event.target instanceof HTMLDivElement && editor.current) focus(editor.current);
       }}
@@ -72,6 +87,7 @@ export function FileEditor({
             file={file}
             options={{
               disableFileHeader: true,
+              unsafeCSS: editorCSS,
               useTokenTransformer: true,
               // BB resolves useCodeTheme in the same Pierre runtime that renders File.
               theme: theme?.name ?? `pierre-${mode}`,

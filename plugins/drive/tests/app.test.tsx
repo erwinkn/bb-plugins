@@ -91,10 +91,30 @@ describe("Drive tab", () => {
     const preview = await slot.findByTestId("markdown-preview");
     expect(preview.className).toContain("h-full");
     expect(preview.className).toContain("overflow-y-auto");
-    // Side by side from 40rem of panel width; one pane at a time below it.
-    expect(slot.getByTestId("drive-sidebar").className).toContain("@min-[40rem]:w-64");
-    expect(slot.getByTestId("drive-sidebar").className).toMatch(/(^| )hidden( |$)/);
-    expect(root.className).toContain("@container");
+    const sidebar = slot.getByTestId("drive-sidebar");
+    const grid = sidebar.parentElement!;
+    expect(root.className).toContain("@container/drive");
+    expect(grid.className).toContain("@min-[28rem]:grid-cols-[11.5rem_minmax(0,1fr)]");
+    expect(grid.className).toContain("@min-[40rem]:grid-cols-[14rem_minmax(0,1fr)]");
+    expect(sidebar.classList.contains("hidden")).toBe(true);
+    expect(sidebar.className).toContain("@min-[28rem]:flex");
+    expect(slot.getByRole("button", { name: "Back to files" }).className).toContain("@min-[28rem]/drive:hidden");
+    expect(slot.getByRole("button", { name: "Hide file tree" }).className).toContain("@max-[28rem]/drive:hidden");
+  });
+
+  it("hides and restores the tree without losing the open editor or its draft", async () => {
+    const slot = render();
+    await openFile(slot, "app.ts");
+    const editor = await findEditor("app.ts");
+    changeText(editor, "unsaved");
+    const sidebar = slot.getByTestId("drive-sidebar");
+    fireEvent.click(slot.getByRole("button", { name: "Hide file tree", expanded: true }));
+    expect(sidebar.className).not.toContain("@min-[28rem]:flex");
+    expect(sidebar.parentElement!.className).not.toContain("@min-[28rem]:grid-cols-");
+    fireEvent.click(slot.getByRole("button", { name: "Show file tree", expanded: false }));
+    expect(sidebar.className).toContain("@min-[28rem]:flex");
+    expect(latestEditor()).toBe(editor);
+    expect(editor.getText()).toBe("unsaved");
   });
 
   it("nests folders and opens them on click", async () => {
@@ -160,7 +180,7 @@ describe("Drive tab", () => {
     const slot = render();
     const thread = await slot.findByRole("radio", { name: /Thread/ });
     await waitFor(() => expect(thread.textContent).toBe("Thread 4"));
-    expect(slot.getByRole("radio", { name: /Project/ }).hasAttribute("disabled")).toBe(false);
+    expect((await slot.findByRole("radio", { name: "Project 0" })).hasAttribute("disabled")).toBe(false);
     cleanup();
     resetQueryClient();
     const solo = render({ resolveScopes: () => ({ ...scopes, projectId: null, projectPath: null }) });
@@ -180,7 +200,9 @@ describe("Drive tab", () => {
         entries: [entry(expectedProjectId === "lab" ? "app.ts" : "new.md")],
       }),
     });
-    fireEvent.click(await slot.findByRole("radio", { name: /Project · Lab/ }));
+    const project = await slot.findByRole("radio", { name: "Lab 1" });
+    expect(project.title).toBe("Project Drive: Lab — shared by every thread in Lab");
+    fireEvent.click(project);
     await openFile(slot, "app.ts");
     const editor = await findEditor("app.ts");
     changeText(editor, "unsaved");
@@ -189,7 +211,7 @@ describe("Drive tab", () => {
     await slot.findByText(/changed projects/);
     expect(editor.getText()).toBe("unsaved");
     fireEvent.click(slot.getByRole("button", { name: "Revert" }));
-    await slot.findByRole("radio", { name: /Project · Equisafe/ });
+    await slot.findByRole("radio", { name: "Equisafe 1" });
     await slot.findByRole("treeitem", { name: /new.md/ });
     expect(slot.queryByText("app.ts")).toBeNull();
   });
@@ -590,7 +612,7 @@ describe("Drive tab", () => {
       resolveScopes: () => ({ ...scopes, projectId, projectName: projectId, isCrossRepoProject: true }),
       save: () => new Promise<DriveSave>((resolve) => (finish = resolve)),
     });
-    fireEvent.click(await slot.findByRole("radio", { name: /Project · lab/ }));
+    fireEvent.click(await slot.findByRole("radio", { name: "lab 0" }));
     fireEvent.click(slot.getByRole("button", { name: "New file" }));
     const path = slot.getByLabelText("Path");
     fireEvent.change(path, { target: { value: "late.md" } });
@@ -600,7 +622,7 @@ describe("Drive tab", () => {
       .toMatchObject({ scope: "project", expectedProjectId: "lab" });
     projectId = "new";
     await slot.behavior.emitRealtime("drive-projects-changed", { at: Date.now() });
-    await slot.findByRole("radio", { name: /Project · new/ });
+    await slot.findByRole("radio", { name: "new 0" });
     await act(async () => finish({ saved: file("late.md", "") }));
     expect(slot.queryByTestId("file-view")).toBeNull();
   });
