@@ -7,42 +7,32 @@ import {
   type SortDirection,
 } from "./status";
 
-/** Grouping and order of the Other threads list, local to this client. */
+/** Grouping and order of the thread list, local to this client. */
 export interface ThreadListing {
   groupBy: "none" | "status" | "project";
   sortBy: SortBy;
   sortDirection: SortDirection;
 }
 
-/** Grouping and order of the selected Adventure's worker rows, local to this client. */
-export interface WorkerListing {
-  groupBy: "state" | "none";
-  /** Most recent activity first, or the newest worker (highest W#) first. */
-  sortBy: "updated" | "worker";
-}
-
 export interface ClientState {
   listing: ThreadListing;
-  workerListing: WorkerListing;
-  /**
-   * What the section below the Adventures lists: an Adventure's id (its
-   * workers) or OTHER_THREADS. Null before the first pick.
-   */
-  selected: string | null;
   hidden: Status[];
+  /**
+   * List the threads Initiatives own (coordinators, workers and their
+   * children) here too. Off by default: the Initiatives panel lists them.
+   */
+  showInitiativeThreads: boolean;
   showArchives: boolean;
   showSnoozed: boolean;
   collapsed: string[];
   drafts: string[];
   expandedArchives: string[];
 }
-/** The `selected` value of the Other threads entry. */
-export const OTHER_THREADS = "other-threads";
 /**
  * Local-storage key of this client's state. Fields of removed features (the
- * view switch's `mode`, the Threads view's grouping and order, `spaceId`,
- * the open Adventures, the folded Other threads entry) may linger in it;
- * parsing drops them.
+ * view switch's `mode`, `spaceId`, the Adventures picker's `selected` and
+ * `workerListing`, the folded Other threads entry) may linger in it; parsing
+ * drops them.
  */
 const KEY = "bb-plugin-sidebar:v1";
 export const DEFAULT_LISTING: ThreadListing = {
@@ -50,15 +40,10 @@ export const DEFAULT_LISTING: ThreadListing = {
   sortBy: "updated",
   sortDirection: "descending",
 };
-export const DEFAULT_WORKER_LISTING: WorkerListing = {
-  groupBy: "state",
-  sortBy: "updated",
-};
 const DEFAULT: ClientState = {
   listing: DEFAULT_LISTING,
-  workerListing: DEFAULT_WORKER_LISTING,
-  selected: null,
   hidden: [],
+  showInitiativeThreads: false,
   showArchives: false,
   showSnoozed: true,
   collapsed: [],
@@ -84,15 +69,6 @@ function parseListing(value: unknown): ThreadListing {
   };
 }
 
-function parseWorkerListing(value: unknown): WorkerListing {
-  if (!value || typeof value !== "object") return DEFAULT_WORKER_LISTING;
-  const listing = value as Record<string, unknown>;
-  return {
-    groupBy: listing.groupBy === "none" ? "none" : "state",
-    sortBy: listing.sortBy === "worker" ? "worker" : "updated",
-  };
-}
-
 export function parseState(raw: string | null): ClientState {
   try {
     const value = JSON.parse(raw ?? "null");
@@ -100,14 +76,13 @@ export function parseState(raw: string | null): ClientState {
     return {
       // Stored as `initiativesListing` while it belonged to one of two views.
       listing: parseListing(value.listing ?? value.initiativesListing),
-      workerListing: parseWorkerListing(value.workerListing),
-      selected: typeof value.selected === "string" ? value.selected : null,
       hidden: strings(value.hidden).filter((s): s is Status =>
         STATUSES.includes(s as Status),
       ),
+      showInitiativeThreads: value.showInitiativeThreads === true,
       showArchives: value.showArchives === true,
       showSnoozed: value.showSnoozed !== false,
-      collapsed: strings(value.collapsed).filter((key) => key !== OTHER_THREADS),
+      collapsed: strings(value.collapsed).filter((key) => key !== "other-threads"),
       expandedArchives: strings(value.expandedArchives),
       drafts: strings(value.drafts).filter(
         (key) => key.startsWith("thread:") || key.startsWith("new:"),

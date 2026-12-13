@@ -11,7 +11,7 @@ import {
   loadPluginApp,
   renderSlot as renderSdkSlot,
 } from "@get-bb/plugin-sdk/testing/app";
-import { OTHER_THREADS, parseState, updateState, recordDraft } from "../lib/client-state";
+import { parseState, updateState, recordDraft } from "../lib/client-state";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { thread, visibleStatus, seedInitiativeCache } from "./fixtures";
 
@@ -50,12 +50,6 @@ const renderSlot: typeof renderSdkSlot = (registration, props, options) => {
     rpc: {
       listArchived: async () => [],
       archiveTree: async () => ({ ok: true }),
-      projectMode: async () => ({
-        available: true,
-        tree: { version: 1, projects: [] },
-        order: null,
-        orderError: null,
-      }),
       ...options?.rpc,
     },
   });
@@ -89,12 +83,11 @@ const threads = [
   }),
   thread({ id: "archived", title: "Archived", isArchived: true }),
 ];
-// The Adventures picker and the Other threads section are regions too; group
-// assertions look past them.
+// The thread list's section is a region too; group assertions look past it.
 const groupRegions = (scope: Pick<ReturnType<typeof renderSdkSlot>, "queryAllByRole">) =>
   scope
     .queryAllByRole("region")
-    .filter((region) => !["Adventures", "Other threads"].includes(region.getAttribute("aria-label")!));
+    .filter((region) => region.getAttribute("aria-label") !== "Threads");
 const mount = (sidebarDraftThreadIds: string[] = []) =>
   renderSlot(app.threadLists[0], props, {
     sidebarThreads: { threads, projects }, sidebarDraftThreadIds,
@@ -113,11 +106,10 @@ function touch(target: Element, type: string, pointerType = "touch") {
 beforeEach(() => {
   localStorage.clear();
   seedInitiativeCache();
-  // These tests read the Other threads list, grouped by status.
+  // These tests read the thread list, grouped by status.
   updateState(() => ({
     ...parseState(null),
     listing: { ...parseState(null).listing, groupBy: "status" },
-    selected: OTHER_THREADS,
   }));
   vi.clearAllMocks();
   coreAction.mockClear();
@@ -1988,10 +1980,10 @@ describe("activity sidebar", () => {
     expect(slot.getByText("Archived parent child")).toBeTruthy();
     expect(slot.queryByRole("list", { name: /Children of/ })).toBeNull();
   });
-  it("shows Other threads without filters and ignores the old saved project selector", () => {
-    updateState(() => parseState(JSON.stringify({ projectId: "project-1", selected: OTHER_THREADS })));
+  it("shows the thread list without filters and ignores the old saved project selector and Adventure pick", () => {
+    updateState(() => parseState(JSON.stringify({ projectId: "project-1", selected: "p1" })));
     const slot = mount();
-    expect(slot.getByRole("button", { name: /^Other threads/ })).toBeTruthy();
+    expect(slot.getByRole("region", { name: "Threads" })).toBeTruthy();
     expect(slot.queryByRole("textbox")).toBeNull();
     expect(slot.queryByRole("combobox")).toBeNull();
     expect(slot.getByText("New reply")).toBeTruthy();

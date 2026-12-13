@@ -1,31 +1,22 @@
 # Threads plugin
 
-- `app.tsx`: sidebar registration and the one view, with the Other threads
-  list (sorting and group rendering) it hands to the Adventures picker.
-- `components/project-mode.tsx`: the Adventures picker (rows, reordering, the
-  header's + that opens the create dialog, pending creates, the Other threads
-  entry, which entry is picked, the tree and worker-facts queries) and the
-  section below it that lists the pick.
+- `app.tsx`: sidebar registration and the one view: the header (Mark all as
+  read, list options, New thread), Pinned, the grouped list, Snoozed and
+  Archived.
 - `lib/query.ts`: the plugin's one QueryClient (defaults, the synchronous
   `localStorage` restore and throttled save, `refresh` for change signals).
 - `lib/queries.tsx`: every query's key and read, which ones persist, the
   realtime routing (`QuerySync`) and `withQueries`, which wraps each slot.
-- `components/create-initiative.tsx`, `lib/initiative-submissions.ts`: the
-  New Adventure dialog and its per-create pending entries.
-- `components/adventure-workers.tsx`: the picked Adventure's rows: its
-  workers (by state or in one list), their child-thread toggles, its member
-  threads.
-- `lib/adventure-rows.ts`: which threads a picked Adventure lists and each
-  worker's group, from the tree, BB's threads and the worker facts.
-- `lib/adventure-workers.ts`: worker facts (model, group) from the Adventures
-  overview, by the Workers tab's rules, and the model label.
-- `lib/adventure-workers-server.ts`: the server's bounded, shared cache of
-  worker facts for the Adventures clients have picked.
+- `lib/project-mode-server.ts`, `lib/project-mode-contract.ts`,
+  `lib/initiative-threads.ts`: the server's shared snapshot of the threads
+  Initiatives owns (the tree's threads and all their descendants).
+- `lib/use-initiative-threads.ts`: the client's read of that snapshot, off
+  while the user lists Initiative threads too.
 - `lib/status.ts`: pure status rules and within-group order.
 - `lib/thread-tree.ts`: parent/child nesting, sibling order, and family status.
-- `lib/client-state.ts`: versioned per-client preferences (the picked entry,
-  the thread list's and workers' grouping and order), archive visibility, and
-  draft flags.
+- `lib/client-state.ts`: versioned per-client preferences (the thread list's
+  grouping and order, hidden statuses, Initiative threads shown), archive
+  visibility, and draft flags.
 - `lib/mobile-sidebar-scroll.ts`: scoped mobile whole-sidebar scroll styles.
 - `lib/host-icon-names.ts`: the icon names bb ships, generated from the pinned
   bb tag by `scripts/host-icon-names.mjs`; do not edit by hand.
@@ -36,8 +27,9 @@
 - `components/pull-request.tsx`: pull request icon and summary text.
 - `components/thread-children.tsx`: child previews, expansion, and two-level nesting.
 - `components/menus.tsx`: grouping, date sorting, order, and status visibility
-  controls for Other threads; worker grouping and order for the picked
-  Adventure.
+  controls for the thread list.
+- `components/sidebar-display-settings.tsx`: the same choices in Settings →
+  Display, plus Show legacy Initiative threads in sidebar.
 - `lib/ui-preferences-schema.ts`: the two shared Sidebar preferences (collapsed Pinned and project groups), shared by server and frontend.
 - `lib/ui-preferences-contract.ts`, `lib/ui-preferences-store.ts`: read and
   compare-and-swap write RPCs over plugin KV, with a

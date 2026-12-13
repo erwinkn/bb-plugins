@@ -143,23 +143,22 @@ describe("sidebar display settings", () => {
     const reset = slot.getByRole("button", { name: "Reset display defaults" });
     expect(reset.hasAttribute("disabled")).toBe(true);
 
-    const groupBy = slot.getByRole("radiogroup", { name: "Group other threads by" });
+    const groupBy = slot.getByRole("radiogroup", { name: "Group threads by" });
     fireEvent.click(within(groupBy).getByRole("radio", { name: "Status" }));
     expect(
       within(groupBy).getByRole("radio", { name: "Status" }).getAttribute("aria-checked"),
     ).toBe("true");
 
-    const sortBy = slot.getByRole("radiogroup", { name: "Sort other threads by" });
+    const sortBy = slot.getByRole("radiogroup", { name: "Sort threads by" });
     fireEvent.click(within(sortBy).getByRole("radio", { name: "Date created" }));
 
     const direction = slot.getByRole("radiogroup", { name: "Sort direction" });
     fireEvent.click(within(direction).getByRole("radio", { name: "Oldest first" }));
 
-    const workerGroup = slot.getByRole("radiogroup", { name: "Group Adventure workers by" });
-    fireEvent.click(within(workerGroup).getByRole("radio", { name: "None" }));
-
-    const workerOrder = slot.getByRole("radiogroup", { name: "Order Adventure workers by" });
-    fireEvent.click(within(workerOrder).getByRole("radio", { name: "Newest worker" }));
+    const legacy = slot.getByRole("switch", { name: "Show legacy Initiative threads in sidebar" });
+    expect(legacy.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(legacy);
+    expect(legacy.getAttribute("aria-checked")).toBe("true");
 
     const donePill = slot.getByRole("button", { name: "Done" });
     expect(donePill.getAttribute("aria-pressed")).toBe("true");
@@ -177,10 +176,7 @@ describe("sidebar display settings", () => {
       sortBy: "created",
       sortDirection: "ascending",
     });
-    expect(persisted.workerListing).toEqual({
-      groupBy: "none",
-      sortBy: "worker",
-    });
+    expect(persisted.showInitiativeThreads).toBe(true);
     expect(persisted.hidden).toEqual(["done"]);
     expect(persisted.showArchives).toBe(true);
     expect(reset.hasAttribute("disabled")).toBe(false);
@@ -192,10 +188,7 @@ describe("sidebar display settings", () => {
       sortBy: "updated",
       sortDirection: "descending",
     });
-    expect(restored.workerListing).toEqual({
-      groupBy: "state",
-      sortBy: "updated",
-    });
+    expect(restored.showInitiativeThreads).toBe(false);
     expect(restored.hidden).toEqual([]);
     expect(restored.showSnoozed).toBe(true);
     expect(restored.showArchives).toBe(false);

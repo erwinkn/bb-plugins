@@ -6,157 +6,56 @@ window, automatically archive threads, or run cleanup jobs.
 
 ## Layout
 
-The sidebar is one view in two parts. At the top, a picker: every Adventure,
-then an **Other threads** entry. Below it, one section lists what is picked:
-the Adventure's coordinator and workers, or every thread outside the
-Adventures.
+One thread-first list, in the spirit of Cursor's and Grok Build's sidebars:
+a compact header, Pinned threads (your long-lived coordinators and projects),
+then every other thread, then Snoozed and Archived.
 
 ```
-Adventures                                    +
-  ◎ bb-plugins                          ◌  2m   ← picked
-  ◍ Equisafe: infra                     ⓘ  1m
-  ☰ Other threads                       ◌
-bb-plugins                                    ≡   ← group/order workers
-  ⚙ Plan the sidebar rework                   ◌
-    Coordinator                              1m
-  Needs you                                   1
-  ⚙ Sidebar review                            ⓘ
-    W476                    Sol 6.1 · xhigh  4m
-  Working                                     2
-  ⚙ Sidebar: selected Adventure's workers     ◌
-    W478  #812              Opus 5.5 · high  1m
-    › 1 child thread
-  ⚙ Workers tab prefetch                      ◌
-    W473                    Opus 5.5 · high  6m
-  › 3 member threads
+Threads                                   ✓ ≡ +
+📌 Pinned                                    2
+  ⚙ bb-plugins coordinator                   ◌
+    bb-plugins · main                       1m
+    › 2 child threads
+  ⚙ Equisafe infra                           ⓘ
+Recent                                      14
+  Fix flaky snooze test                      ◌
+  bb-plugins · fix-snooze                   2m
+  …
+🗄 Archived                                  ›
 ```
 
-Pick Other threads and the lower section becomes the thread list:
+**Header.** Mark all as read (✓, only while a listed thread is unread or
+back from snooze), the list options (≡), and New thread (+, BB's composer in
+the open thread's project). Mark all as read does what opening each thread
+would: BB marks it read, four calls at a time since BB has no bulk call, and
+its snooze stops asking for attention. Reading clears an unread error, not a
+pending question. It shows only once Initiative membership is known, so it
+never marks a hidden Initiative thread read.
 
-```
-  ☰ Other threads                       ◌       ← picked
-Other threads                               ≡ +
-  Fix flaky snooze test                        ◌
-  bb-plugins · fix-snooze                     2m
-```
+**List options.** Grouping (None, Status, Project) and Ordering (date updated
+or created, newest or oldest first) submenus that name the current choice,
+then Show options for each status, Snoozed and Archived. The choices are this
+client's own (no grouping, most recent first by default) and are also in
+Settings → Display. Ungrouped, new-thread drafts lead the list and 25 threads
+show before Show more; under Pinned the list gets a "Recent" title so it does
+not read as pinned.
 
-**Adventures.** One dense line per Adventure: its icon in its color, its
-name (muted while paused), its status and how long ago its threads last
-changed. The status prioritizes an unread coordinator reply or a
-decision/input needing you, then any working thread (including native
-descendants), then an observed unsent text or attachment draft. Routine
-unread worker reports wait for the coordinator. The counts (needs you, in
-flight, remaining, to revisit, paused) are in the row's tooltip, under the
-objective. A click picks the Adventure and opens its coordinator (its
-overview when it has none).
+**Pinned.** BB's pins, with their child threads nested under them, drag
+reordering and nesting, snooze and the usual row actions.
 
-**New Adventure.** The + level with the Adventures title (or "Start one"
-while there are none) opens a dialog: a name, what it should achieve, and its
-repositories, where the open thread's repository is preselected and the first
-checked one hosts the coordinator. Only the header creates; no Adventure row
-offers it. It creates through the Adventures plugin's own `command` RPC
-(`create`, with a new coordinator on the first repository's default checkout),
-like its create form. The dialog closes at once and the draft shows in the
-picker as "Creating…" while Adventures spawns the coordinator, so nothing
-waits on it. Once created, the new Adventure becomes the pick (the picker
-shows it as soon as the tree lists it) and its coordinator opens unless you
-have navigated away meanwhile. A failed draft stays in the picker with its
-reason; Edit reopens it, and resending it unchanged reuses its idempotency
-key, so a create that did land but whose answer was lost is never made twice.
-Past 90 s without an answer the draft shows as unconfirmed, and a late answer
-still settles it. Sent drafts and their keys are kept in this client's
-storage, so a reload keeps them; after a reload, drafts still waiting for an
-answer are sent again under their keys. Each send is its own storage entry,
-named by its key and holding only what that key's answers decided, so tabs
-sending at once never overwrite each other's, and every tab shows what another
-sent or settled. A send that got no answer shows as failed only in its own
-tab. Only an answer from Adventures settles a key: when it refused the create,
-or cannot tell what an earlier send saved, the draft gets a new key and
-resending it is a new create, which you check and send on purpose. A key first
-sent over 7 days ago is never sent again, by a reload or by hand, because
-Adventures keeps its receipt only a day longer: the draft stays listed with a
-warning, so you can check whether it was created before sending it as new. An
-Edit dialog always sends the draft's current key, even one that settled while
-it was open, and closes if the draft is created meanwhile.
-
-**Picking.** Exactly one entry is picked and shows highlighted. The pick is
-kept in this client's storage (`selected`), so a reload keeps it. Opening a
-thread of an Adventure (its coordinator, a worker, or one of their child
-threads) picks that Adventure, once per opening: picking Other threads while
-that thread stays open sticks. The Adventure whose tree names the thread
-wins; otherwise the one naming its nearest ancestor. BB's thread list leaves
-archived threads out, so when the walk up reaches a parent it does not list
-(a live helper under an archived reviewer), the client asks the sidebar
-server once, in the background, for that thread's parent links
-(`threadAncestry`, read from the host, at most 32) and keeps them for the
-session; a read in flight is shared, and a failed one is asked again on the
-next opening. Opening a thread outside the Adventures keeps
-the pick. With nothing picked yet, or once the picked Adventure has left the
-tree, the first Adventure is shown; Other threads only when there are no
-Adventures or the Adventures plugin is not running. Before the first tree read
-of a fresh client (no cached tree) the lower section waits under "Loading
-Adventures…"; a picked Other threads draws at once.
-
-**Workers.** The section of a picked Adventure is titled with its name. The
-coordinator comes first, labelled "Coordinator", without the threads it
-spawned. Each worker is an ordinary thread row (status, the
-row menu, split and PR chip) whose title drops the leading worker id BB
-titles start with; its second line starts with the id (W474) and ends with
-the model and reasoning level from its Adventures execution profile ("Opus
-5.5 · high", the full profile on hover), then its age. A worker's child
-threads (reviewers, helpers) fold under a "› 2 child threads" toggle shown
-only when it has some, closed until clicked or while it holds the open
-thread; a child with children of its own gets its own toggle. The
-Adventure's member threads (discussions and threads attached to it, the ones
-its tree names whose parent is the coordinator or gone) fold the same way
-under "member threads" at the end. Other threads under the coordinator, such
-as a former worker's thread nobody archived, are not listed.
-
-The workers section's options button chooses, for every Adventure at once:
-**Group workers by** State (Needs you, Working, Waiting, Done · PR waiting,
-Stopped, Idle: the Workers tab's groups and rules) or None, and **Order
-workers by** Recent activity or Newest worker (highest W# first). The choice
-is kept in this client's storage. Needs you holds a worker only while its
-blocker is an open card in your Inbox, neither answered nor dismissed. Waiting
-holds a worker whose own thread is quiet while a descendant is live (a review
-running, queued for a slot or asking for input), whatever its last report
-said: a worker that reported done and then took more work never shows as done
-while its review runs. It also holds a blocked worker with nothing left for you
-to answer (you answered or dismissed its blocker, or the coordinator took it
-back): it waits on the coordinator. And it holds a worker whose thread went
-idle on open work without a report ("Idle, no report" in the Workers tab),
-say after asking its lead by plain message: someone has to look, but it is
-not your Inbox question, so it never shows under Needs you. BB's live
-status wins over the last read at once: a worker waiting for input shows
-under Needs you, a running one under Working, and a quiet one over a running
-or input-waiting descendant under Waiting. A descendant queued for a slot
-looks quiet in BB's sidebar list, so only the server's facts (Adventures'
-child cache) put that worker under Waiting. Needs you, Working and Waiting
-show whole; Done, Stopped and Idle show five rows before Show more, and the
-ungrouped list fifteen.
-
-Where the model and state come from: BB threads carry no model, so the
-sidebar server reads the picked Adventure's Adventures `overview` (summary
-tier) and keeps only each worker's id, profile and group. That read is heavy
-(about 1.2 MB and 1.5 s for an Adventure of 80 workers), so it is bounded: only
-Adventures some client asked about in the last two minutes are read, one read
-at a time, a first read at once and a changed one again at most every 30 s
-(`FACTS_INTERVAL_MS`). Clients ask with `adventureWorkers`, which answers from
-the server's memory at once, without reading the tree; a read that changes an
-Adventure's facts announces it on `adventure-workers-changed`, so the clients
-showing that Adventure ask again and nothing else is read. A client asks for
-the picked Adventure's facts once a minute, which keeps them current, and for
-an Adventure whose row the pointer rests on (150 ms), so picking it draws its
-groups at once. Before an Adventure's first read its workers show in one list
-without models.
+**Initiatives.** Threads Initiatives owns stay in the Initiatives panel (BB's
+Initiatives nav entry: a list of Initiatives, and each one's Overview,
+Threads, PRs, Drive and Settings), so hundreds of worker threads do not flood
+this list (next section). **Settings → Display → Show legacy Initiative
+threads in sidebar** lists them here too; with it on, the sidebar reads no
+Initiative ids at all.
 
 **How the sidebar reads.** Every server read goes through TanStack Query
 (`lib/query.ts`, `lib/queries.tsx`): one client shared by every mounted slot,
-so two views of a query read it once. The tree and order, worker facts,
-Adventure thread ids and both snooze documents are saved to `localStorage` and
-restored before the first render, so a cold open draws them at once and reads
-each again in the background; the archive list and
-thread ancestry stay in memory. Realtime signals drive the reads: a signal
+so two views of a query read it once. The Initiative thread ids and both
+snooze documents are saved to `localStorage` and restored before the first
+render, so a cold open draws at once and reads each again in the background;
+the archive list stays in memory. Realtime signals drive the reads: a signal
 marks its queries stale and reads the ones on screen once, 200 ms after a
 burst, and a read in flight finishes and is followed by exactly one more (its
 answer may predate the change). A signal carrying a document applies it
@@ -165,85 +64,17 @@ on screen again, since signals are not replayed; a tab coming back reads what
 is older than 30 s. A slow poll (`SAFETY_POLL_MS`, 60 s, visible tabs only)
 covers a lost signal. A failed read retries once at once; errors show from
 the second miss. Measured in `tests/request-rate.test.tsx`, an open sidebar
-sends 3 reads a minute idle (8.2 before), 14 under a signal every 5 s (32.1),
-none in a hidden tab.
+sends 1 read a minute idle (3 with the former Adventures picker, 8.2 before
+TanStack Query), at most 2 while the Initiative thread ids change as fast as
+the server walks (14 under the picker), none in a hidden tab, and none with
+legacy Initiative threads shown.
 
-**Other threads.** The picker's last entry, in the Adventures' style with a
-list glyph, lists every thread outside them, with pins, snoozes, drafts and
-archive. Its status shows the most urgent of its threads (needs attention,
-unread, working), and hovering it says why, e.g. "10 back from snooze · 63
-unread". When any listed thread is unread or back from snooze, the section
-header shows a Mark all as read check: it does what opening each would (BB
-marks it read, four calls at a time since BB has no bulk call, and its snooze
-stops asking for attention). Reading clears an unread error, not a pending
-question. Its grouping and order are this client's own (they default
-to no grouping, most recent first) and never follow the picked Adventure. Its
-section's options button holds Grouping (None, Status, Project) and Ordering
-(date updated or created, newest or oldest first) submenus that name the
-current choice, then Show options for each status, Snoozed and Archived. Its
-+ opens BB's new-thread composer in the open thread's project. Ungrouped,
-new-thread drafts lead the list and 25 threads show before Show more; under a
-Pinned group the list gets a "Recent" title so it does not read as pinned.
+The sidebar builds independently of the Initiatives plugin; the tree schema
+it reads is checked against Initiatives' own in
+`tests/project-tree-contract.test.ts`. If Initiatives is disabled or not
+installed, every thread is listed, with no error.
 
-Adventure order is fixed until you change it: activity, selection, polling and
-reloads never move a row. Drag a row to reorder it — the whole row is the
-handle on desktop; on touch, hold about a fifth of a second before moving so
-the sidebar still scrolls on a flick. On the keyboard, focus a row and press
-Space to lift it, arrows to move it, Space or Enter to drop it. The release
-click after a drag never opens the Adventure.
-
-Each row keeps an options menu on right-click or a stationary long press
-(the same gesture on keyboard is ContextMenu/Shift+F10): **New thread**,
-**Rename…**, **Icon and color…** and **Adventure overview** (that
-Adventure's dashboard). New thread opens the Adventure's native BB composer
-in the Adventures plugin immediately. Navigation closes the mobile drawer and
-does not create a thread or send input.
-
-Choose the member repository, model and checkout in the native composer.
-Initiatives validates the selected repository and creates the user-owned thread
-under the current coordinator when you submit, using the same flow as the
-Initiative dashboard. Sidebar has no separate first-message form or repository
-submenu.
-
-There is no Overview link and no Advisor entry: the Initiatives overview page
-and the Advisor are reached from BB's own sidebar entries, if at all.
-
-**Icon and color…**, next to Rename, swaps the row for a small picker: an
-automatic color (the hue from the name) or one of the eight identity hues, and
-one of sixteen BB icons. Each choice saves at once through the Initiatives
-`command` RPC (`appearance`), which owns the data, accepts only the palette
-and only from the user (agents cannot change it). **Reset** returns to the
-default Target icon and name hue; Escape or **Done** closes the picker. The
-choice persists in Initiatives, travels in the tree as optional `appearance`,
-and never moves the row or changes its identity. An older Initiatives without
-the field, or a value this sidebar does not know, shows the default look.
-
-Links go through the `initiatives` plugin. Composer links target
-`/plugins/initiatives/initiatives/<encoded-initiative-id>/compose`. The plugin
-calls `initiativesChanged` to refresh the view.
-The public `toPluginPanel` helper is scoped to the calling plugin, so Sidebar
-uses the SDK's `UrlLink` to open Initiatives through native internal navigation.
-
-The order persists in the plugin's server-side key-value storage, so every
-client signed in to the same BB host shares it and reloads keep it. New
-Initiatives append at the end; one that leaves the tree keeps its stored
-slot and reclaims it if it returns. The first run orders Initiatives by the
-tree's order at that moment. Saves are revision-checked and
-serialized; a failed save keeps your order on screen, shows an error, and
-retries on the next refresh. Up to 256 Initiative IDs are stored; snapshots
-beyond that cap keep the first 256 visible Initiatives' order intact and a
-reorder that would exceed it is rejected rather than silently truncated. A
-stored document that fails to parse is surfaced as an error and left
-untouched.
-
-The sidebar builds independently of the Adventures plugin (`initiatives`); its
-versioned RPC schema is checked against the same fixture in both plugins' tests.
-If it is disabled, the Adventures section explains how to enable it and Other
-threads still works. Composer links close
-the mobile drawer before navigating. Composer links use `UrlLink` for BB's
-internal navigation; the row menu's overview link remains an ordinary anchor.
-
-## Adventure threads stay out of Other threads
+## Initiative threads stay out of the list
 
 The thread list hides every thread the Initiatives tree names (coordinators,
 workers, reviewers and the Initiative's other member threads, which include
@@ -252,9 +83,8 @@ children that Initiatives never records are therefore hidden too, even under an
 archived or unlisted intermediate thread. A thread with the same shape (a child of a plain thread) is
 untouched. Pinned Initiative threads are hidden as well, so one rule holds
 everywhere: the Pinned section, the Recent list, the Status and Project
-groups, Archived, and the **Make child of…** targets all skip them. Adventure
-threads are listed under their Adventure instead (workers, their child
-threads, and its member threads), and in its panel.
+groups, Archived, and the **Make child of…** targets all skip them. They are
+listed in the Initiatives panel instead, under each Initiative's Threads tab.
 
 The ids come from the `initiativeThreads` RPC. The server keeps one snapshot
 for all clients and answers at once from it, announcing a change on its own
@@ -284,7 +114,7 @@ finishes, `failed` when that first read failed (no snapshot exists, and a
 failure is never reported as a confirmed empty set), and `ready` otherwise.
 The client keeps the last confirmed set in its query cache, saved to
 `localStorage`. With a saved set the list renders at once and a refresh never
-blocks it; without one Other threads
+blocks it; without one the list
 shows "Loading threads…" until the first answer (a failed or timed-out first
 read also ends the wait, with nothing hidden and nothing cached until a read
 succeeds). A client that has a set keeps it and its cache through any failed or
@@ -602,11 +432,9 @@ development. To remove it, run `bb plugin remove sidebar`.
 
 Tests cover status precedence, grouping and date sorting, synced collapsed
 groups, navigation, storage validation, draft text and attachments, fallback
-UI, a disconnected realtime connection, the Adventures list with its worker
-rows, models, child toggles and worker options, the query cache's
-persistence, deduplication, prefetch and signal-driven reads, the request
-rate,
-project rename and removal through BB's API, and the snooze CLI.
+UI, a disconnected realtime connection, hiding Initiative threads and the
+setting that lists them, the query cache's persistence, deduplication and
+signal-driven reads, the request rate, project rename and removal through BB's API, and the snooze CLI.
 They use the SDK's frontend harness. The live BB view still needs visual checks
 after SDK upgrades because the sidebar API is experimental.
 

@@ -31,14 +31,8 @@ const threads = [
   thread({ id: "b", title: "B", projectId: "project-2", updatedAt: 200 }),
   thread({ id: "pin", title: "Pinned", isPinned: true, updatedAt: 100 }),
 ];
-// Rpc handlers the Initiatives section calls on every mount.
+// Rpc handlers the thread list calls on every mount.
 const initiativeRpc = {
-  projectMode: async () => ({
-    available: true,
-    tree: [],
-    order: null,
-    orderError: null,
-  }),
   initiativeThreads: async () => ({
     available: true,
     threadIds: [],

@@ -177,12 +177,22 @@ describe("client storage boundary", () => {
       ).listing.groupBy,
     ).toBe("project");
   });
-  it("keeps the selection and drops the folded Other threads entry", () => {
+  it("drops the Adventures picker's fields and the folded Other threads entry", () => {
     const state = parseState(
-      JSON.stringify({ selected: "p1", collapsed: ["other-threads", "status:done"] }),
+      JSON.stringify({
+        selected: "p1",
+        workerListing: { groupBy: "none" },
+        collapsed: ["other-threads", "status:done"],
+      }),
     );
-    expect(state.selected).toBe("p1");
+    expect(state).not.toHaveProperty("selected");
+    expect(state).not.toHaveProperty("workerListing");
     expect(state.collapsed).toEqual(["status:done"]);
+  });
+  it("lists Initiative threads only when asked to", () => {
+    expect(parseState(null).showInitiativeThreads).toBe(false);
+    expect(parseState(JSON.stringify({ showInitiativeThreads: "yes" })).showInitiativeThreads).toBe(false);
+    expect(parseState(JSON.stringify({ showInitiativeThreads: true })).showInitiativeThreads).toBe(true);
   });
   it("drops leftover mode, grouping, order and space fields", () => {
     const state = parseState(
@@ -257,9 +267,8 @@ describe("client storage boundary", () => {
         sortBy: "created",
         sortDirection: "descending",
       },
-      workerListing: { groupBy: "none", sortBy: "updated" },
-      selected: null,
       hidden: ["done"],
+      showInitiativeThreads: false,
       showArchives: false,
       showSnoozed: true,
       drafts: ["thread:1"],

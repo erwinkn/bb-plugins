@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
-import { OTHER_THREADS, parseState, updateState } from "../lib/client-state";
+import { parseState, updateState } from "../lib/client-state";
 import type { SnoozeDoc } from "../lib/snooze-schema";
 import { seedInitiativeCache, thread } from "./fixtures";
 
@@ -54,12 +54,6 @@ const mount = (rpc: Record<string, unknown> = {}) => {
     rpc: {
       listArchived: async () => [],
       getSnoozes: async () => noSnoozes,
-      projectMode: async () => ({
-        available: true,
-        tree: { version: 1, projects: [] },
-        order: null,
-        orderError: null,
-      }),
       ...rpc,
     },
   });
@@ -76,8 +70,8 @@ const shownTime = (slot: ReturnType<typeof renderSlot>, id: string) =>
 beforeEach(() => {
   localStorage.clear();
   seedInitiativeCache();
-  // Other threads, ungrouped, most recent first: the defaults.
-  updateState(() => ({ ...parseState(null), selected: OTHER_THREADS }));
+  // Ungrouped, most recent first: the defaults.
+  updateState(() => parseState(null));
 });
 afterEach(() => {
   for (const slot of slots.splice(0)) slot.unmount();
@@ -85,7 +79,7 @@ afterEach(() => {
   updateState(() => parseState(null));
 });
 
-describe("Other threads and read state", () => {
+describe("thread list and read state", () => {
   it("keeps a thread's place and shown time when it is read", async () => {
     const unread = thread({
       id: "unread",
@@ -151,11 +145,6 @@ describe("Other threads and read state", () => {
     await waitFor(() =>
       expect(listed(slot)).toEqual(["read", "child", "woke", "unread"]),
     );
-    const entry = slot.container.querySelector("[data-other-threads]")!;
-    expect(entry.getAttribute("title")).toBe("1 back from snooze · 3 unread");
-    expect(
-      slot.getByRole("img", { name: "Needs Attention: 1 back from snooze · 3 unread" }),
-    ).toBeTruthy();
     fireEvent.click(slot.getByRole("button", { name: "Mark all as read" }));
     await waitFor(() => expect(markRead).toHaveBeenCalledTimes(1));
     expect(
@@ -168,10 +157,9 @@ describe("Other threads and read state", () => {
     await waitFor(() =>
       expect(slot.queryByRole("button", { name: "Mark all as read" })).toBeNull(),
     );
-    expect(entry.hasAttribute("title")).toBe(false);
   });
 
-  it("offers Mark all as read only once Adventure threads are known", async () => {
+  it("offers Mark all as read only once Initiative threads are known", async () => {
     localStorage.clear();
     let answer!: (ids: { available: true; threadIds: string[]; status: "ready" }) => void;
     host.set([
@@ -219,18 +207,5 @@ describe("Other threads and read state", () => {
     expect(
       await slot.findByText("Could not mark 1 of 2 threads as read."),
     ).toBeTruthy();
-  });
-
-  it("names why Other threads needs attention", async () => {
-    host.set([
-      thread({ id: "asks", title: "Asks", hasPendingInteraction: true }),
-      thread({ id: "failed", title: "Failed", indicator: "unread-error", isUnread: true }),
-    ]);
-    const slot = mount();
-    await waitFor(() =>
-      expect(
-        slot.container.querySelector("[data-other-threads]")!.getAttribute("title"),
-      ).toBe("1 waiting for your answer · 1 with an unread error · 1 unread"),
-    );
   });
 });

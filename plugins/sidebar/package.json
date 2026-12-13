@@ -9,7 +9,7 @@
   },
   "bb": {
     "name": "Sidebar",
-    "description": "Initiatives above your threads; each thread shows whether it needs you, is working, or has an unread reply.",
+    "description": "A thread-first sidebar: Pinned threads, then every thread grouped by project, status or recency; each shows whether it needs you, is working, or has an unread reply.",
     "branding": {
       "icon": "PanelLeft"
     },

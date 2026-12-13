@@ -26,8 +26,8 @@ const node = (
   state: "active",
   bbProjectId: "project-1",
 });
-const tree: ProjectTree = {
-  version: 1,
+const tree = {
+  version: 1 as const,
   projects: [
     {
       id: "init-1",
@@ -146,7 +146,7 @@ it("answers at once from a warmed snapshot while Initiatives reads slowly, and a
     expect(during.status).toBe("ready");
     expect(reads).toBe(2);
     release({ ...tree, projects: [{ ...tree.projects[0]!, nodes: [] }] });
-    await vi.waitFor(() => expect(h.harness.inspection.realtimeSignals).toHaveLength(3));
+    await vi.waitFor(() => expect(h.harness.inspection.realtimeSignals).toHaveLength(2));
     expect(await h.harness.callRpc("initiativeThreads", null)).toMatchObject({
       available: true,
       threadIds: ["coordinator"],

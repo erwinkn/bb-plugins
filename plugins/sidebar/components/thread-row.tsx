@@ -46,7 +46,6 @@ import { useThreadDndState } from "../lib/thread-dnd-context";
 import { useLongPressMenu } from "../lib/use-long-press-menu";
 import { useFinePointer } from "../lib/use-fine-pointer";
 import { projectHueStep } from "../lib/project-hue";
-import { withoutRef } from "../lib/adventure-rows";
 
 /** The provider record `experimental_ProviderIcon` reads artwork from. */
 export type ProviderIconRecord = ExperimentalProviderIconProps["provider"];
@@ -70,15 +69,6 @@ const NEST_TARGET_STATE_CLASS: Record<ThreadNestTargetState, string> = {
 export interface ThreadRowNesting {
   candidates: readonly { id: string; title: string }[];
   onSetParent: (parentThreadId: string | null) => void;
-}
-
-export interface ThreadRowWorker {
-  /** "W12". */
-  ref: string;
-  /** "Opus 5.5 · high", or null while unknown. */
-  model: string | null;
-  /** The full execution profile, shown on hover over the model. */
-  profile: string | null;
 }
 
 export interface ThreadRowSnooze {
@@ -105,7 +95,6 @@ export function ThreadRow({
   singleLine = false,
   nesting,
   snooze,
-  worker,
   onNavigate,
   onError,
 }: {
@@ -134,11 +123,6 @@ export function ThreadRow({
   nesting?: ThreadRowNesting;
   /** Snooze state and presets; omitted rows (archives) offer no snooze. */
   snooze?: ThreadRowSnooze;
-  /**
-   * An Adventure's worker: its id and model lead and close the second line,
-   * which drops the project and branch, and the title drops the leading id.
-   */
-  worker?: ThreadRowWorker;
   onNavigate: () => void;
   onError: (error: unknown) => void;
 }) {
@@ -203,8 +187,7 @@ export function ThreadRow({
     thread.id,
   );
   const title = threadTitle(thread);
-  const shownTitle = worker ? withoutRef(title, worker.ref) : title;
-  const branch = worker ? undefined : thread.environment?.branchName;
+  const branch = thread.environment?.branchName;
   // The project accent only appears where the project name does, so a row
   // under its own project header stays plain.
   const accentStep = showProject && !singleLine ? projectHueStep(project) : null;
@@ -435,7 +418,7 @@ export function ThreadRow({
                   <span
                     className={`min-w-0 flex-1 text-sm leading-5 ${fadeClass} ${thread.isUnread || active ? "font-semibold" : "font-medium"}`}
                   >
-                    {shownTitle}
+                    {title}
                   </span>
                   {showHoverControls && canSnooze && (
                     <span
@@ -509,14 +492,9 @@ export function ThreadRow({
                     <span
                       className={`flex min-w-0 flex-1 items-center gap-1 ${fadeClass}`}
                     >
-                      {thread.parentThreadId && !nested && !worker && (
+                      {thread.parentThreadId && !nested && (
                         <span aria-hidden="true" className={ARROW_COLOR_CLASS}>
                           ↳
-                        </span>
-                      )}
-                      {worker && (
-                        <span data-worker-ref="" className="shrink-0 tabular-nums">
-                          {worker.ref}
                         </span>
                       )}
                       <ThreadRowMetadata thread={thread} />
@@ -546,15 +524,6 @@ export function ThreadRow({
                         </>
                       )}
                     </span>
-                    {worker?.model && (
-                      <span
-                        data-worker-model=""
-                        title={worker.profile ?? undefined}
-                        className="shrink-0"
-                      >
-                        {worker.model}
-                      </span>
-                    )}
                     {stamp}
                   </span>
                 )}

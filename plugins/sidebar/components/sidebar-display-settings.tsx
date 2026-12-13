@@ -1,12 +1,10 @@
 import type { ReactNode } from "react";
 import {
   DEFAULT_LISTING,
-  DEFAULT_WORKER_LISTING,
   toggleValue,
   updateState,
   useClientState,
   type ThreadListing,
-  type WorkerListing,
 } from "../lib/client-state";
 import { STATUSES, STATUS_HELP, STATUS_LABEL } from "../lib/status";
 import { HostIcon } from "../lib/host-icon";
@@ -127,12 +125,12 @@ function VisibilityPill({
 }
 
 /**
- * Live-backed sidebar display preferences (grouping, ordering, and visibility
- * for Other threads and Adventure workers), stored locally in client-state.
+ * Live-backed sidebar display preferences (grouping, ordering, and
+ * visibility for the thread list), stored locally in client-state.
  */
 export function SidebarDisplaySettings() {
   const state = useClientState();
-  const { listing, workerListing } = state;
+  const { listing } = state;
 
   const setListing = (patch: Partial<ThreadListing>) =>
     updateState((current) => ({
@@ -140,19 +138,12 @@ export function SidebarDisplaySettings() {
       listing: { ...current.listing, ...patch },
     }));
 
-  const setWorkerListing = (patch: Partial<WorkerListing>) =>
-    updateState((current) => ({
-      ...current,
-      workerListing: { ...current.workerListing, ...patch },
-    }));
-
   const isDefault =
     listing.groupBy === DEFAULT_LISTING.groupBy &&
     listing.sortBy === DEFAULT_LISTING.sortBy &&
     listing.sortDirection === DEFAULT_LISTING.sortDirection &&
-    workerListing.groupBy === DEFAULT_WORKER_LISTING.groupBy &&
-    workerListing.sortBy === DEFAULT_WORKER_LISTING.sortBy &&
     state.hidden.length === 0 &&
+    state.showInitiativeThreads === false &&
     state.showSnoozed === true &&
     state.showArchives === false;
 
@@ -160,8 +151,8 @@ export function SidebarDisplaySettings() {
     updateState((current) => ({
       ...current,
       listing: { ...DEFAULT_LISTING },
-      workerListing: { ...DEFAULT_WORKER_LISTING },
       hidden: [],
+      showInitiativeThreads: false,
       showSnoozed: true,
       showArchives: false,
     }));
@@ -172,11 +163,11 @@ export function SidebarDisplaySettings() {
       className="overflow-hidden rounded-lg border border-border bg-card divide-y divide-border"
     >
       <SettingsRow
-        label="Group other threads by"
-        description="How threads outside Adventures are organized."
+        label="Group threads by"
+        description="How threads below Pinned are organized."
       >
         <Segmented
-          label="Group other threads by"
+          label="Group threads by"
           value={listing.groupBy}
           onChange={(groupBy) => setListing({ groupBy })}
           options={[
@@ -187,11 +178,11 @@ export function SidebarDisplaySettings() {
         />
       </SettingsRow>
       <SettingsRow
-        label="Sort other threads by"
+        label="Sort threads by"
         description="Timestamp used to order threads."
       >
         <Segmented
-          label="Sort other threads by"
+          label="Sort threads by"
           value={listing.sortBy}
           onChange={(sortBy) => setListing({ sortBy })}
           options={[
@@ -202,7 +193,7 @@ export function SidebarDisplaySettings() {
       </SettingsRow>
       <SettingsRow
         label="Sort direction"
-        description="Order within Other threads and its groups."
+        description="Order within the thread list and its groups."
       >
         <Segmented
           label="Sort direction"
@@ -216,7 +207,7 @@ export function SidebarDisplaySettings() {
       </SettingsRow>
       <SettingsRow
         label="Visible statuses and sections"
-        description="Toggle which statuses, Snoozed, and Archived sections appear in Other threads."
+        description="Toggle which statuses, Snoozed, and Archived sections appear in the thread list."
         controlPlacement="below"
       >
         <div className="flex flex-wrap gap-1.5">
@@ -272,32 +263,31 @@ export function SidebarDisplaySettings() {
         </div>
       </SettingsRow>
       <SettingsRow
-        label="Group Adventure workers by"
-        description="How workers in the selected Adventure are organized."
+        label="Show legacy Initiative threads in sidebar"
+        description="Coordinators, workers and their child threads. Off, they stay in the Initiatives panel."
       >
-        <Segmented
-          label="Group Adventure workers by"
-          value={workerListing.groupBy}
-          onChange={(groupBy) => setWorkerListing({ groupBy })}
-          options={[
-            { value: "state", label: "State" },
-            { value: "none", label: "None" },
-          ]}
-        />
-      </SettingsRow>
-      <SettingsRow
-        label="Order Adventure workers by"
-        description="How workers sort inside the selected Adventure."
-      >
-        <Segmented
-          label="Order Adventure workers by"
-          value={workerListing.sortBy}
-          onChange={(sortBy) => setWorkerListing({ sortBy })}
-          options={[
-            { value: "updated", label: "Recent activity" },
-            { value: "worker", label: "Newest worker" },
-          ]}
-        />
+        <button
+          type="button"
+          role="switch"
+          aria-checked={state.showInitiativeThreads}
+          aria-label="Show legacy Initiative threads in sidebar"
+          onClick={() =>
+            updateState((current) => ({
+              ...current,
+              showInitiativeThreads: !current.showInitiativeThreads,
+            }))
+          }
+          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-0 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
+            state.showInitiativeThreads ? "bg-primary" : "bg-muted-foreground/30"
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`inline-block size-4 rounded-full bg-background shadow-sm transition-transform ${
+              state.showInitiativeThreads ? "translate-x-[18px]" : "translate-x-0.5"
+            }`}
+          />
+        </button>
       </SettingsRow>
       <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/30 px-4 py-3">
         <span className="text-xs text-muted-foreground">

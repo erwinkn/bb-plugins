@@ -1,6 +1,5 @@
 import { useVisibleSidebarThreads } from "./lib/use-visible-sidebar-threads";
 import { DndContext, DragOverlay, useDroppable } from "@dnd-kit/core";
-import { AdventuresSection } from "./components/project-mode";
 import {
   useCallback,
   useEffect,
@@ -24,11 +23,11 @@ import type { nestingContract } from "./lib/nesting-contract";
 import { projectLabel } from "./lib/project-schema";
 import {
   activityAt,
-  listSummary,
   STATUSES,
   STATUS_LABEL,
   statusOf,
   threadTitle,
+  unreadIds,
 } from "./lib/status";
 import {
   toggleValue,
@@ -48,7 +47,7 @@ import { SnoozeSettings } from "./components/snooze-settings";
 import { SidebarDisplaySettings } from "./components/sidebar-display-settings";
 import { useUiPreferences } from "./lib/use-ui-preferences";
 import { ListingMenu } from "./components/menus";
-import { sectionActionClass } from "./components/section-header";
+import { SectionHeader, sectionActionClass } from "./components/section-header";
 import { ProjectHeaderMenu } from "./components/project-header-menu";
 import {
   ProjectRemoveForm,
@@ -230,10 +229,10 @@ function Group({
 }
 
 /**
- * The Adventures picker, then the selected Adventure's workers or, when
- * Other threads is picked, every thread outside the Adventures, grouped and
- * sorted by this client's choices (no grouping, most recent first by
- * default); the selected Adventure never changes that list.
+ * Every thread, Pinned first, then grouped and sorted by this client's
+ * choices (no grouping, most recent first by default), Snoozed and Archived
+ * last. Threads Initiatives own stay in the Initiatives panel unless the
+ * user lists them here too.
  */
 function ThreadsList(props: PluginThreadListProps) {
   const { status, threads: hostThreads, projects } =
@@ -279,14 +278,17 @@ function ThreadsList(props: PluginThreadListProps) {
         : hostThreads,
     [hostThreads, parentOverrides],
   );
-  // Adventure threads and everything they spawned are listed under their
-  // Adventure, not here. Ids come from the server's complete snapshot (cached,
-  // refreshed in the background).
+  // Initiative threads and everything they spawned are listed in the
+  // Initiatives panel, not here. Ids come from the server's complete snapshot
+  // (cached, refreshed in the background).
   const threadKey = useMemo(
     () => threads.map((thread) => thread.id).join("|"),
     [threads],
   );
-  const initiativeIds = useInitiativeThreadIds(threadKey);
+  const initiativeIds = useInitiativeThreadIds(
+    threadKey,
+    !state.showInitiativeThreads,
+  );
   const snoozes = useSnooze();
   const snoozePresets = useSnoozePresets();
   const changeSnooze = useSnoozeChange(report);
@@ -764,11 +766,11 @@ function ThreadsList(props: PluginThreadListProps) {
       renderDraft={draftRow}
     />
   );
-  // Every listed row, pins and children included: what the Other threads
-  // entry summarizes and Mark all as read clears.
-  const summary = useMemo(
+  // Every listed row, pins and children included: what Mark all as read
+  // clears.
+  const unread = useMemo(
     () =>
-      listSummary(
+      unreadIds(
         available.filter(
           ({ thread, status }) =>
             pinnedIds.has(thread.id) || !state.hidden.includes(status),
@@ -778,22 +780,22 @@ function ThreadsList(props: PluginThreadListProps) {
     [available, pinnedIds, state.hidden, wokeAt],
   );
   const markRead = useMarkRead(report);
-  // Until Adventure membership is confirmed, `available` may still hold
-  // Adventure threads (the list shows Loading, or everything after a failed
+  // Until Initiative membership is confirmed, `available` may still hold
+  // Initiative threads (the list shows Loading, or everything after a failed
   // first read).
   const listReady =
     status === "ready" &&
     initiativeIds !== null &&
     initiativeIds !== UNCONFIRMED;
-  const otherActions = (
+  const actions = (
     <>
-      {listReady && summary.unread.length > 0 && (
+      {listReady && unread.length > 0 && (
         <button
           type="button"
           aria-label="Mark all as read"
-          title={`Mark all as read (${summary.unread.length})`}
+          title={`Mark all as read (${unread.length})`}
           disabled={markRead.isPending}
-          onClick={() => markRead.mutate(summary.unread)}
+          onClick={() => markRead.mutate(unread)}
           className={`${sectionActionClass} disabled:opacity-50`}
         >
           <HostIcon name="Check" className="size-3.5" />
@@ -811,7 +813,7 @@ function ThreadsList(props: PluginThreadListProps) {
       </button>
     </>
   );
-  const otherList = (
+  const list = (
     <DndContext {...dnd.dndContextProps}>
       <ThreadDndContext.Provider value={status === "ready" ? dnd.state : null}>
         <div
@@ -1114,17 +1116,10 @@ function ThreadsList(props: PluginThreadListProps) {
         }
       >
         <div className="px-2">
-          <AdventuresSection
-            activeThreadId={props.activeThreadId}
-            activeProjectId={props.activeProjectId || null}
-            onNavigate={props.onNavigate}
-            otherThreads={{
-              status: summary.status,
-              summary: summary.text,
-              actions: otherActions,
-              list: otherList,
-            }}
-          />
+          <section aria-label="Threads" className="mt-2">
+            <SectionHeader title="Threads" trailing={actions} />
+            {list}
+          </section>
         </div>
       </div>
     </div>
@@ -1143,14 +1138,14 @@ export default definePluginApp((app) => {
     id: "display",
     title: "Display",
     description:
-      "Grouping, ordering, and visibility for Other threads and Adventure workers.",
+      "Grouping, ordering, and visibility for the thread list.",
     component: SidebarDisplaySettings,
   });
   app.slots.experimental_threadList({
     id: "sidebar",
     title: "Threads",
     description:
-      "Pick an Adventure to list its workers, or Other threads for every thread outside them, recent first or grouped by status or project.",
+      "Pinned threads first, then every thread recent first or grouped by status or project; Initiative threads stay in the Initiatives panel.",
     component: withQueries(ThreadsList),
   });
   app.composer.customize({

@@ -5,50 +5,16 @@ import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { parseState, updateState } from "../lib/client-state";
 import { thread } from "./fixtures";
 
-// How many RPCs an open sidebar sends per minute, by method: idle, under a
-// busy Adventure's change signals, and in a hidden tab. Printed for the
-// record; the bounds keep later changes from quietly fetching more. Before
-// TanStack Query (15 s polls, every signal re-reading the tree, the facts and
-// the thread ids): idle 8.2, busy 32.1, hidden 0.2. The branch-PR safety poll
-// on SDK 0.4.87 added two reads per minute (idle 5, busy 16, hidden 0).
+// How many RPCs an open sidebar sends per minute, by method: idle, while the
+// Initiative thread ids change, and in a hidden tab. Printed for the record;
+// the bounds keep later changes from quietly fetching more. Before TanStack
+// Query (15 s polls, every signal re-reading the tree, the facts and the
+// thread ids): idle 8.2, busy 32.1, hidden 0.2. With the Adventures picker
+// (T190 removed it): idle 3 (tree, thread ids, worker facts), busy 14.
 
 const app = await loadPluginApp(() => import("../app"));
 const MINUTES = 10;
-const node = (threadId: string, worker: string | null, role: string) => ({
-  threadId,
-  label: threadId,
-  role,
-  worker,
-  parentWorker: null,
-  state: "active",
-  bbProjectId: "project-1",
-});
-const tree = {
-  version: 1,
-  projects: [
-    {
-      id: "p1",
-      name: "Busy",
-      objective: "",
-      paused: false,
-      coordinatorThreadId: "c",
-      memberProjectIds: ["project-1"],
-      inFlight: 0,
-      remaining: 0,
-      opinions: 0,
-      revisit: 0,
-      retired: 0,
-      nodes: [node("c", null, "coordinator"), node("w1", "W1", "work"), node("w2", "W2", "work")],
-    },
-  ],
-};
-const facts = [
-  { ref: "W1", profile: null, group: "working" },
-  { ref: "W2", profile: null, group: "idle" },
-];
 const rpc = {
-  projectMode: async () => ({ available: true, tree, order: null, orderError: null }),
-  adventureWorkers: async () => ({ workers: facts }),
   initiativeThreads: async () => ({ available: true, threadIds: ["c", "w1", "w2"], status: "ready" }),
   getSnoozes: async () => ({ revision: 1, entries: [] }),
   getSnoozePresets: async () => ({ revision: 1, presets: [] }),
@@ -66,7 +32,7 @@ const slots: ReturnType<typeof renderSlot>[] = [];
 beforeEach(() => {
   vi.useFakeTimers();
   window.localStorage.clear();
-  updateState(() => ({ ...parseState(null), selected: "p1" }));
+  updateState(() => parseState(null));
   visibility = "visible";
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
 });
@@ -110,29 +76,47 @@ describe("request rate of an open sidebar", () => {
   it("idle, visible", async () => {
     const rate = await measure(() => advance(60_000));
     console.log("idle", JSON.stringify(rate));
-    // The safety poll: one tree, one thread-id and one facts read a minute.
-    expect(rate.byMethod).toEqual({
-      projectMode: 1,
-      initiativeThreads: 1,
-      adventureWorkers: 1,
-    });
+    // The safety poll: one thread-id read a minute, and nothing else.
+    expect(rate.byMethod).toEqual({ initiativeThreads: 1 });
   });
 
-  it("a busy Adventure announcing a change every 5 s", async () => {
+  it("Initiative thread ids changing as often as the server walks (every 30 s)", async () => {
+    const rate = await measure(async (slot) => {
+      for (let s = 0; s < 60; s += 30) {
+        await slot.behavior.emitRealtime("initiative-threads-changed", {});
+        await advance(30_000);
+      }
+    });
+    console.log("busy", JSON.stringify(rate));
+    // One read per signal; each read pushes the safety poll back.
+    expect(rate.perMinute).toBeLessThanOrEqual(2);
+    expect(Object.keys(rate.byMethod)).toEqual(["initiativeThreads"]);
+  });
+
+  it("an Initiative's own changes cost the sidebar nothing", async () => {
     const rate = await measure(async (slot) => {
       for (let s = 0; s < 60; s += 5) {
         await slot.behavior.emitRealtime("initiatives-changed", { projectId: "p1" });
         await advance(5_000);
       }
     });
-    console.log("busy", JSON.stringify(rate));
-    // One conditional tree read per signal; the thread ids and worker facts
-    // have their own signals and keep to the safety poll.
-    expect(rate.byMethod).toEqual({
-      projectMode: 12,
-      initiativeThreads: 1,
-      adventureWorkers: 1,
+    expect(rate.byMethod).toEqual({ initiativeThreads: 1 });
+  });
+
+  it("listing Initiative threads too reads no ids at all", async () => {
+    updateState((current) => ({ ...current, showInitiativeThreads: true }));
+    const rate = await measure(() => advance(60_000));
+    console.log("legacy shown", JSON.stringify(rate));
+    expect(rate.perMinute).toBe(0);
+  });
+
+  it("turning the legacy setting off reads the ids once", async () => {
+    updateState((current) => ({ ...current, showInitiativeThreads: true }));
+    const rate = await measure(async (_slot, minute) => {
+      if (minute === 0) await act(async () => updateState((current) => ({ ...current, showInitiativeThreads: false })));
+      await advance(minute === 0 ? 1_000 : 0);
     });
+    expect(rate.byMethod).toEqual({ initiativeThreads: 0.1 });
   });
 
   it("hidden tab", async () => {
@@ -168,10 +152,10 @@ describe("request rate of an open sidebar", () => {
     slots.push(renderSlot(app.threadLists[0], props, options));
     slots.push(renderSlot(app.threadLists[0], { ...props, isCompactViewport: true }, options));
     await advance(2_000);
-    expect(calls).toMatchObject({ projectMode: 1, initiativeThreads: 1, adventureWorkers: 1, getSnoozes: 1 });
-    await slots[0]!.behavior.emitRealtime("initiatives-changed", { projectId: "p1" });
-    await slots[1]!.behavior.emitRealtime("initiatives-changed", { projectId: "p1" });
+    expect(calls).toEqual({ initiativeThreads: 1, getSnoozes: 1, getSnoozePresets: 1 });
+    await slots[0]!.behavior.emitRealtime("initiative-threads-changed", {});
+    await slots[1]!.behavior.emitRealtime("initiative-threads-changed", {});
     await advance(1_000);
-    expect(calls.projectMode).toBe(2);
+    expect(calls.initiativeThreads).toBe(2);
   });
 });
