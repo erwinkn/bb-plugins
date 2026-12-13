@@ -57,7 +57,7 @@ function SubMenuContent({ children }: { children: ReactNode }) {
 }
 
 const GROUPING_LABEL: Record<ThreadListing["groupBy"], string> = {
-  none: "None",
+  none: "Recent",
   status: "Status",
   project: "Project",
 };
@@ -132,7 +132,7 @@ export function ListingMenu() {
                 })
               }
             >
-              {(["none", "status", "project"] as const).map((value) => (
+              {(["project", "status", "none"] as const).map((value) => (
                 <Menu.RadioItem
                   key={value}
                   value={value}

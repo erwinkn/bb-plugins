@@ -1,6 +1,6 @@
 # Threads plugin
 
-- `app.tsx`: sidebar registration and the one view: the header (Mark all as
+- `app.tsx`: sidebar registration and the one view: the header (Initiatives, Mark all as
   read, list options, New thread), Pinned, the grouped list, Snoozed and
   Archived.
 - `lib/query.ts`: the plugin's one QueryClient (defaults, the synchronous
@@ -11,7 +11,7 @@
   `lib/initiative-threads.ts`: the server's shared snapshot of the threads
   Initiatives owns (the tree's threads and all their descendants).
 - `lib/use-initiative-threads.ts`: the client's read of that snapshot, off
-  while the user lists Initiative threads too.
+  by default while Initiative threads are shown.
 - `lib/status.ts`: pure status rules and within-group order.
 - `lib/thread-tree.ts`: parent/child nesting, sibling order, and family status.
 - `lib/client-state.ts`: versioned per-client preferences (the thread list's
@@ -29,7 +29,7 @@
 - `components/menus.tsx`: grouping, date sorting, order, and status visibility
   controls for the thread list.
 - `components/sidebar-display-settings.tsx`: the same choices in Settings →
-  Display, plus Show legacy Initiative threads in sidebar.
+  Display, plus Show Initiative threads in sidebar.
 - `lib/ui-preferences-schema.ts`: the two shared Sidebar preferences (collapsed Pinned and project groups), shared by server and frontend.
 - `lib/ui-preferences-contract.ts`, `lib/ui-preferences-store.ts`: read and
   compare-and-swap write RPCs over plugin KV, with a

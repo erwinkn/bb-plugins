@@ -82,6 +82,11 @@ async function choose(slot: ReturnType<typeof renderSlot>, submenu: RegExp, item
 beforeEach(() => {
   window.localStorage.clear();
   resetQueryClient();
+  // Keep the ungrouped, filtered mode covered alongside the new defaults.
+  updateState(() => ({
+    ...parseState(null), showInitiativeThreads: false,
+    listing: { ...parseState(null).listing, groupBy: "none" },
+  }));
 });
 afterEach(async () => {
   for (const slot of slots.splice(0)) slot.unmount();
@@ -91,6 +96,39 @@ afterEach(async () => {
 });
 
 describe("sidebar layout", () => {
+  it("shows pinned coordinators and collapsible workers by default, with a shortcut even for an overflow panel", async () => {
+    updateState(() => parseState(null));
+    const initiativeThreads = vi.fn(baseRpc.initiativeThreads);
+    const slot = renderSlot(app.threadLists[0], {
+      activeThreadId: null, activeProjectId: "project-1", isCompactViewport: false, searchQuery: "", onNavigate: vi.fn(),
+    }, {
+      rpc: { ...baseRpc, initiativeThreads },
+      sidebarNavigation: { items: [{
+        id: "initiatives/initiatives", pluginId: "initiatives", label: "Initiatives", isVisible: false,
+        action: { kind: "open-plugin-panel", pluginId: "initiatives", panelId: "initiatives" },
+        icon: { kind: "plugin", pluginId: "initiatives", icon: "Target" },
+        shortcut: null, badge: null, isLoading: false, isDisabled: false,
+      }] },
+      sidebarThreads: { projects, threads: [
+        thread({ id: "c", title: "Coordinator", isPinned: true }),
+        thread({ id: "w", title: "Worker", parentThreadId: "c" }),
+        thread({ id: "plain", title: "Plain" }),
+      ] },
+    });
+    slots.push(slot);
+    expect(listed(slot)).toEqual(["c", "w", "plain"]);
+    expect(slot.getByRole("region", { name: "Alpha" }).textContent).toContain("Plain");
+    fireEvent.click(slot.getByRole("button", { name: "Hide 1 child of Coordinator" }));
+    expect(listed(slot)).toEqual(["c", "plain"]);
+    fireEvent.click(slot.getByRole("button", { name: "Show 1 child of Coordinator" }));
+    expect(listed(slot)).toEqual(["c", "w", "plain"]);
+    fireEvent.click(slot.getByRole("button", { name: "Open Initiatives" }));
+    expect(slot.inspection.sidebarNavigationCalls).toEqual([{ method: "activate", itemId: "initiatives/initiatives", target: "current" }]);
+    expect(initiativeThreads).not.toHaveBeenCalled();
+    await choose(slot, /Grouping/, "Recent");
+    expect(stored().listing.groupBy).toBe("none");
+  });
+
   it("lists every thread outside Initiatives at once, ungrouped and most recent first, with no Adventures picker", async () => {
     const slot = mount();
     await waitFor(() => expect(listed(slot)).toEqual(["b-new", "a-mid", "a-old"]));
@@ -107,7 +145,7 @@ describe("sidebar layout", () => {
     const slot = mount();
     await waitFor(() => expect(listed(slot)).toHaveLength(3));
     const menu = await openListMenu(slot);
-    expect(within(menu).getByRole("menuitem", { name: /Grouping/ }).textContent).toContain("None");
+    expect(within(menu).getByRole("menuitem", { name: /Grouping/ }).textContent).toContain("Recent");
     expect(within(menu).getByRole("menuitem", { name: /Ordering/ }).textContent).toContain("Recent");
     expect(within(menu).getByRole("menuitemcheckbox", { name: /Archived/ })).toBeTruthy();
   });

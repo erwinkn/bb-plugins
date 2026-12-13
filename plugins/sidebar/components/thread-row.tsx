@@ -215,7 +215,7 @@ export function ThreadRow({
     <time
       dateTime={new Date(timestamp).toISOString()}
       aria-label={`${sortBy === "created" ? "Created" : "Updated"} ${new Date(timestamp).toLocaleString()}`}
-      className={`shrink-0 tabular-nums ${singleLine ? "text-xs leading-4 text-[var(--subtle-foreground)]" : ""}`}
+      className="min-w-7 shrink-0 text-right text-[11px] leading-4 tabular-nums text-[var(--subtle-foreground)]"
     >
       {relativeAge(timestamp, now)}
     </time>
@@ -234,7 +234,7 @@ export function ThreadRow({
         dateTime={new Date(snooze.until).toISOString()}
         data-thread-wake=""
         aria-label={`Wakes ${new Date(snooze.until).toLocaleString()}`}
-        className={`flex shrink-0 items-center gap-1 tabular-nums ${singleLine ? "text-xs leading-4 text-[var(--subtle-foreground)]" : ""}`}
+        className="flex shrink-0 items-center gap-1 tabular-nums"
       >
         <HostIcon name="Clock" fallback="Circle" className="size-3 shrink-0" />
         {formatWakeTime(snooze.until, now)}
@@ -243,7 +243,7 @@ export function ThreadRow({
       age
     );
   return (
-    <li data-thread-node={thread.id} className="min-w-0">
+    <li data-thread-node={thread.id} className={`relative min-w-0 ${editing ? "[&>button]:hidden" : ""}`}>
       <Popover.Root
         open={picker !== null}
         onOpenChange={(open) => {
@@ -381,7 +381,7 @@ export function ThreadRow({
                   if (dnd?.consumeClickSuppression()) return;
                   open(event.metaKey || event.ctrlKey);
                 }}
-                className={`flex min-w-0 flex-1 select-none flex-col rounded-md ${singleLine ? "py-1.5" : "py-2"} pr-2 text-left no-underline outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+                className={`flex min-w-0 flex-1 select-none flex-col rounded-md py-1.5 pr-2 text-left no-underline outline-none focus-visible:ring-2 focus-visible:ring-ring`}
                 style={{
                   paddingLeft: `${nested ? 1.75 + (depth - 1) * 1.5 : 0.5}rem`,
                 }}
@@ -396,7 +396,7 @@ export function ThreadRow({
                     strokeWidth="1.5"
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    className={`absolute ${singleLine ? "top-2.5" : "top-3"} size-3 ${ARROW_COLOR_CLASS}`}
+                    className={`absolute top-2.5 size-3 ${ARROW_COLOR_CLASS}`}
                     style={{ left: `${0.5 + (depth - 1) * 1.5}rem` }}
                   >
                     <path d="M3 3v5a2 2 0 0 0 2 2h8m-3-3 3 3-3 3" />
@@ -416,10 +416,14 @@ export function ThreadRow({
                     />
                   </span>
                   <span
-                    className={`min-w-0 flex-1 text-sm leading-5 ${fadeClass} ${thread.isUnread || active ? "font-semibold" : "font-medium"}`}
+                    className={`min-w-0 flex-1 text-[13px] leading-5 ${fadeClass} ${thread.isUnread || active || thread.isPinned ? "font-semibold" : nested ? "font-normal" : "font-medium"}`}
                   >
                     {title}
                   </span>
+                  {/* The sibling disclosure button in ThreadChildren occupies this slot. */}
+                  {children && <span aria-hidden="true" className="w-8 shrink-0" />}
+                  {sleeping && children && !showHoverControls && <span aria-hidden="true" className="w-7 shrink-0" />}
+                  {!sleeping && !(showHoverControls && canSnooze) && stamp}
                   {showHoverControls && canSnooze && (
                     <span
                       role="button"
@@ -437,7 +441,7 @@ export function ThreadRow({
                         if (sleeping) unsnooze();
                         else setPicker(picker ? null : "presets");
                       }}
-                      className={`flex size-4 shrink-0 items-center justify-center rounded hover:bg-accent hover:text-foreground ${picker ? "bg-accent text-foreground" : "text-[var(--subtle-foreground)]"}`}
+                      className={`flex size-4 shrink-0 items-center justify-center rounded hover:bg-accent hover:text-foreground ${sleeping && !children ? "" : "ml-3"} ${picker ? "bg-accent text-foreground" : "text-[var(--subtle-foreground)]"}`}
                     >
                       <HostIcon
                         name={sleeping ? "BellDot" : "Clock"}
@@ -468,7 +472,9 @@ export function ThreadRow({
                         className="size-3.5"
                       />
                     </span>
-                  ) : (thread.isArchived || status !== "done") && (
+                  ) : !thread.isArchived && status === "done" ? (
+                    <span aria-hidden="true" className="size-4 shrink-0" />
+                  ) : (
                     <span
                       role="img"
                       aria-label={thread.isArchived ? "Archived" : STATUS_LABEL[status]}
@@ -485,10 +491,9 @@ export function ThreadRow({
                       )}
                     </span>
                   )}
-                  {singleLine && stamp}
                 </span>
-                {!singleLine && (
-                  <span className="mt-0.5 flex min-w-0 items-center gap-2 text-xs leading-4 text-[var(--subtle-foreground)]">
+                {(!singleLine || sleeping) && (
+                  <span className="flex min-w-0 items-center gap-2 pl-[22px] text-[11px] leading-4 text-[var(--subtle-foreground)]">
                     <span
                       className={`flex min-w-0 flex-1 items-center gap-1 ${fadeClass}`}
                     >
@@ -497,11 +502,11 @@ export function ThreadRow({
                           ↳
                         </span>
                       )}
-                      <ThreadRowMetadata thread={thread} />
+                      {!singleLine && <ThreadRowMetadata thread={thread} />}
                       {showProject && (
                         <span className="shrink-0">{project}</span>
                       )}
-                      {branch && (
+                      {!singleLine && branch && (
                         <>
                           {showProject && (
                             <span aria-hidden="true">·</span>
@@ -524,7 +529,7 @@ export function ThreadRow({
                         </>
                       )}
                     </span>
-                    {stamp}
+                    {sleeping && stamp}
                   </span>
                 )}
               </a>

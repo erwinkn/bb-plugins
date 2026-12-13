@@ -59,7 +59,7 @@ const base = {
 
 beforeEach(() => {
   window.localStorage.clear();
-  updateState(() => parseState(null));
+  updateState(() => ({ ...parseState(null), showInitiativeThreads: false }));
 });
 afterEach(async () => {
   for (const slot of mounted.splice(0)) slot.lifecycle.unmount();

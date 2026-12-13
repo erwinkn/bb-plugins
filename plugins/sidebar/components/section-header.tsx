@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 export const sectionActionClass =
   "relative flex size-4 items-center justify-center rounded text-[var(--subtle-foreground)] outline-none before:absolute before:-inset-1.5 before:content-[''] hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:text-foreground";
 
-/** The muted title over the thread list, with its actions on the right. */
+/** The title over the thread list, with its actions on the right. */
 export function SectionHeader({
   title,
   trailing,
@@ -15,9 +15,9 @@ export function SectionHeader({
   return (
     <div
       data-section-header={title}
-      className="flex h-7 items-center gap-2 px-2 text-xs text-[var(--subtle-foreground)]"
+      className="flex h-7 items-center gap-3 px-2 text-xs text-[var(--subtle-foreground)]"
     >
-      <h2 className="m-0 min-w-0 flex-1 truncate text-xs font-medium">
+      <h2 className="m-0 min-w-0 flex-1 truncate text-[13px] font-semibold text-foreground">
         {title}
       </h2>
       {trailing}

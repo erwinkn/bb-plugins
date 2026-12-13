@@ -32,7 +32,7 @@ const slots: ReturnType<typeof renderSlot>[] = [];
 beforeEach(() => {
   vi.useFakeTimers();
   window.localStorage.clear();
-  updateState(() => parseState(null));
+  updateState(() => ({ ...parseState(null), showInitiativeThreads: false }));
   visibility = "visible";
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
 });
@@ -103,14 +103,14 @@ describe("request rate of an open sidebar", () => {
     expect(rate.byMethod).toEqual({ initiativeThreads: 1 });
   });
 
-  it("listing Initiative threads too reads no ids at all", async () => {
-    updateState((current) => ({ ...current, showInitiativeThreads: true }));
+  it("the default list reads no ids at all", async () => {
+    updateState(() => parseState(null));
     const rate = await measure(() => advance(60_000));
-    console.log("legacy shown", JSON.stringify(rate));
+    console.log("default", JSON.stringify(rate));
     expect(rate.perMinute).toBe(0);
   });
 
-  it("turning the legacy setting off reads the ids once", async () => {
+  it("hiding Initiative threads reads the ids once", async () => {
     updateState((current) => ({ ...current, showInitiativeThreads: true }));
     const rate = await measure(async (_slot, minute) => {
       if (minute === 0) await act(async () => updateState((current) => ({ ...current, showInitiativeThreads: false })));

@@ -14,6 +14,7 @@ import {
   useSdk,
   useBbNavigate,
   experimental_useProviders,
+  experimental_useSidebarNavigation,
   useRealtimeConnectionState,
   useRpc,
   type PluginThreadListProps,
@@ -118,7 +119,7 @@ function Group({
   /** Colors the count chip while it is non-zero. */
   attention?: boolean;
   /**
-   * A control in the chip's place before the chevron. On a mouse or trackpad
+   * A control after the count and before the chevron. On a mouse or trackpad
    * it appears while the header line is hovered or focused; touch viewports
    * always show it.
    */
@@ -194,11 +195,11 @@ function Group({
     <section
       ref={setNodeRef}
       aria-label={title}
-      className={`mt-5 first:mt-3 ${dnd?.dragOverGroupKey === id ? "rounded-md bg-accent/40 ring-1 ring-inset ring-ring/40" : ""}`}
+      className={`mt-3 first:mt-1 ${dnd?.dragOverGroupKey === id ? "rounded-md bg-accent/40 ring-1 ring-inset ring-ring/40" : ""}`}
     >
       <div
         data-group-header={id}
-        className="relative mb-1"
+        className="relative mb-0.5"
         // Only a header with a trailing control tracks hover and focus.
         {...(trailing !== undefined && {
           onPointerEnter: () => setHovered(true),
@@ -228,12 +229,25 @@ function Group({
   );
 }
 
-/**
- * Every thread, Pinned first, then grouped and sorted by this client's
- * choices (no grouping, most recent first by default), Snoozed and Archived
- * last. Threads Initiatives own stay in the Initiatives panel unless the
- * user lists them here too.
- */
+// A plugin can only call toPluginPanel for its own panels. BB's navigation
+// model also exposes other plugins' destinations, including overflow items.
+function InitiativesShortcut() {
+  const { items, actions } = experimental_useSidebarNavigation();
+  const panel = items.find((item) => item.id === "initiatives/initiatives");
+  if (!panel || panel.isDisabled || panel.isLoading) return null;
+  return (
+    <button
+      type="button"
+      title="Open Initiatives"
+      aria-label="Open Initiatives"
+      className={sectionActionClass}
+      onClick={() => actions.activate(panel.id, { target: "current" })}
+    >
+      <HostIcon name="Target" className="size-3.5" />
+    </button>
+  );
+}
+
 function ThreadsList(props: PluginThreadListProps) {
   const { status, threads: hostThreads, projects } =
     useVisibleSidebarThreads();
@@ -278,9 +292,7 @@ function ThreadsList(props: PluginThreadListProps) {
         : hostThreads,
     [hostThreads, parentOverrides],
   );
-  // Initiative threads and everything they spawned are listed in the
-  // Initiatives panel, not here. Ids come from the server's complete snapshot
-  // (cached, refreshed in the background).
+  // Only an explicit opt-out needs the server's membership snapshot.
   const threadKey = useMemo(
     () => threads.map((thread) => thread.id).join("|"),
     [threads],
@@ -528,7 +540,7 @@ function ThreadsList(props: PluginThreadListProps) {
     },
     [knownDrafts, wokeAt],
   );
-  // Archived and Initiative threads leave before pins and families; titles
+  // Archived and filtered threads leave before pins and families; titles
   // stay unfiltered for parent labels.
   const available = useMemo(
     () =>
@@ -627,18 +639,18 @@ function ThreadsList(props: PluginThreadListProps) {
     [displayProjects, knownDrafts, state.hidden],
   );
   const families = useMemo(
-    () =>
+    () => listing.groupBy === "project" ? [] :
       buildThreadTree(visible, listing.sortBy, listing.sortDirection).map(
         (node) => ({
           node,
           status: familyStatus(node),
         }),
       ),
-    [visible, listing.sortBy, listing.sortDirection],
+    [visible, listing.groupBy, listing.sortBy, listing.sortDirection],
   );
   // Project grouping builds one tree per project, only in that view.
   const projectTrees = useMemo(() => {
-    const trees = new Map<string, ThreadNode[]>();
+    const trees = new Map<string, { nodes: ThreadNode[]; count: number }>();
     if (listing.groupBy !== "project") return trees;
     const byProject = new Map<string, typeof visible>();
     for (const row of visible) {
@@ -647,10 +659,10 @@ function ThreadsList(props: PluginThreadListProps) {
       else byProject.set(row.thread.projectId, [row]);
     }
     for (const [id, rows] of byProject)
-      trees.set(
-        id,
-        buildThreadTree(rows, listing.sortBy, listing.sortDirection),
-      );
+      trees.set(id, {
+        nodes: buildThreadTree(rows, listing.sortBy, listing.sortDirection),
+        count: rows.length,
+      });
     return trees;
   }, [listing.groupBy, visible, listing.sortBy, listing.sortDirection]);
   const archivedTree = useMemo(
@@ -789,6 +801,7 @@ function ThreadsList(props: PluginThreadListProps) {
     initiativeIds !== UNCONFIRMED;
   const actions = (
     <>
+      <InitiativesShortcut />
       {listReady && unread.length > 0 && (
         <button
           type="button"
@@ -908,7 +921,8 @@ function ThreadsList(props: PluginThreadListProps) {
                           : -1,
                     )
                     .map((project) => {
-                      const rows = projectTrees.get(project.id) ?? [];
+                      const tree = projectTrees.get(project.id);
+                      const rows = tree?.nodes ?? [];
                       const drafts = newDrafts.filter(
                         (draft) => draft.id === project.id,
                       );
@@ -917,6 +931,7 @@ function ThreadsList(props: PluginThreadListProps) {
                           key={project.id}
                           id={`project:${project.id}`}
                           title={project.name}
+                          count={(tree?.count ?? 0) + drafts.length}
                           icon={
                             <ProjectGlyph
                               name={project.name}
@@ -1145,7 +1160,7 @@ export default definePluginApp((app) => {
     id: "sidebar",
     title: "Threads",
     description:
-      "Pinned threads first, then every thread recent first or grouped by status or project; Initiative threads stay in the Initiatives panel.",
+      "Pinned threads first, then threads grouped by project, status or recency.",
     component: withQueries(ThreadsList),
   });
   app.composer.customize({

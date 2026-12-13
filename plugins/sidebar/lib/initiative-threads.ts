@@ -4,8 +4,7 @@ import type { ProjectTree } from "./project-tree-schema";
 
 /**
  * Every thread the Initiatives tree names: coordinators, workers, reviewers
- * and the Initiative's other member threads (discussions among them). The
- * Initiative panel owns these, so the Threads view leaves them out.
+ * and the Initiative's other member threads (discussions among them). Used when the user hides Initiative threads.
  */
 export function initiativeThreadIds(tree: ProjectTree): string[] {
   const ids = new Set<string>();

@@ -143,7 +143,7 @@ export function SidebarDisplaySettings() {
     listing.sortBy === DEFAULT_LISTING.sortBy &&
     listing.sortDirection === DEFAULT_LISTING.sortDirection &&
     state.hidden.length === 0 &&
-    state.showInitiativeThreads === false &&
+    state.showInitiativeThreads &&
     state.showSnoozed === true &&
     state.showArchives === false;
 
@@ -152,7 +152,7 @@ export function SidebarDisplaySettings() {
       ...current,
       listing: { ...DEFAULT_LISTING },
       hidden: [],
-      showInitiativeThreads: false,
+      showInitiativeThreads: true,
       showSnoozed: true,
       showArchives: false,
     }));
@@ -171,9 +171,9 @@ export function SidebarDisplaySettings() {
           value={listing.groupBy}
           onChange={(groupBy) => setListing({ groupBy })}
           options={[
-            { value: "none", label: "None" },
-            { value: "status", label: "Status" },
             { value: "project", label: "Project" },
+            { value: "status", label: "Status" },
+            { value: "none", label: "Recent" },
           ]}
         />
       </SettingsRow>
@@ -263,14 +263,14 @@ export function SidebarDisplaySettings() {
         </div>
       </SettingsRow>
       <SettingsRow
-        label="Show legacy Initiative threads in sidebar"
-        description="Coordinators, workers and their child threads. Off, they stay in the Initiatives panel."
+        label="Show Initiative threads in sidebar"
+        description="Include coordinators, workers, and discussions."
       >
         <button
           type="button"
           role="switch"
           aria-checked={state.showInitiativeThreads}
-          aria-label="Show legacy Initiative threads in sidebar"
+          aria-label="Show Initiative threads in sidebar"
           onClick={() =>
             updateState((current) => ({
               ...current,

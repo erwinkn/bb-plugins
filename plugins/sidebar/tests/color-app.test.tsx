@@ -64,8 +64,7 @@ const originalMatchMedia = window.matchMedia;
 beforeEach(() => {
   window.localStorage.clear();
   seedInitiativeCache();
-  // Most tests read the status groups; the default listing is
-  // ungrouped.
+  // Most tests read the status groups.
   updateState(() => {
     const state = parseState(null);
     return { ...state, listing: { ...state.listing, groupBy: "status" } };
@@ -222,7 +221,7 @@ describe("group headers", () => {
     // An empty group is not rendered, so an attention count is never a colored zero.
     expect(slot.container.querySelector("[data-group-count-tone='attention'][data-group-count='0']")).toBeNull();
   });
-  it("counts the pinned group but not project headers", () => {
+  it("counts the pinned group and the threads in each project", () => {
     const slot = mount({
       sidebarThreads: {
         projects,
@@ -235,7 +234,7 @@ describe("group headers", () => {
     group("project");
     for (const name of ["One", "Two", "No project"]) {
       const header = slot.getByRole("button", { name });
-      expect(header.querySelector("[data-group-count]")).toBeNull();
+      expect(header.querySelector("[data-group-count]")?.textContent).toBe(name === "One" ? "4" : name === "Two" ? "2" : "1");
       expect(header.querySelector("[data-group-icon] [data-icon='Folder']")).not.toBeNull();
     }
     // Status groups keep their chips.
@@ -258,12 +257,11 @@ describe("project header new thread", () => {
     expect(button).not.toBeNull();
     expect(button.getAttribute("aria-label")).toBe("New thread in Two");
     expect(button.querySelector("[data-icon='Plus']")).not.toBeNull();
-    // It sits in the chip's place, before the chevron, outside the header
-    // button: a button cannot nest another button.
+    // The shortcut sits between the count and chevron, outside the group button.
     const header = slot.getByRole("button", { name: "Two" });
     expect(header.contains(button)).toBe(false);
     expect(headerLine(slot, "project-2").contains(button)).toBe(true);
-    expect(header.querySelector("[data-group-count]")).toBeNull();
+    expect(header.querySelector("[data-group-count]")?.textContent).toBe("2");
     expect(header.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(button);
     expect(slot.inspection.navigateCalls).toEqual([

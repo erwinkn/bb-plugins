@@ -57,24 +57,24 @@ describe("client state persistence", () => {
         throw new DOMException("Full", "QuotaExceededError");
       });
     act(() => {
-      setListing({ groupBy: "project" });
+      setListing({ groupBy: "none" });
       setListing({ sortBy: "created" });
     });
     expect(result.current.listing).toMatchObject({
-      groupBy: "project",
+      groupBy: "none",
       sortBy: "created",
     });
     // A remote event must not replace the unsaved local snapshot.
     act(() => window.dispatchEvent(new StorageEvent("storage", { key: KEY })));
     expect(result.current.listing).toMatchObject({
-      groupBy: "project",
+      groupBy: "none",
       sortBy: "created",
     });
     write.mockRestore();
     // Even an unchanged update retries persistence once storage recovers.
     act(() => updateState((state) => state));
     expect(JSON.parse(storage.getItem(KEY)!).listing).toMatchObject({
-      groupBy: "project",
+      groupBy: "none",
       sortBy: "created",
     });
     storage.setItem(
@@ -94,7 +94,7 @@ describe("client state persistence", () => {
       KEY,
       JSON.stringify({
         ...parseState(null),
-        listing: { ...parseState(null).listing, groupBy: "project" },
+        listing: { ...parseState(null).listing, groupBy: "none" },
       }),
     );
     act(() =>
@@ -102,21 +102,21 @@ describe("client state persistence", () => {
         ...state,
         listing: {
           ...state.listing,
-          groupBy: state.listing.groupBy === "project" ? "status" : "project",
+          groupBy: state.listing.groupBy === "none" ? "project" : "none",
         },
       })),
     );
-    expect(result.current.listing.groupBy).toBe("status");
-    expect(JSON.parse(storage.getItem(KEY)!).listing.groupBy).toBe("status");
+    expect(result.current.listing.groupBy).toBe("project");
+    expect(JSON.parse(storage.getItem(KEY)!).listing.groupBy).toBe("project");
   });
 
   it("does not reset preferences when a storage event arrives while reads fail", () => {
     const { result } = renderHook(useClientState);
-    act(() => setListing({ groupBy: "project" }));
+    act(() => setListing({ groupBy: "none" }));
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("Blocked");
     });
     act(() => window.dispatchEvent(new StorageEvent("storage", { key: KEY })));
-    expect(result.current.listing.groupBy).toBe("project");
+    expect(result.current.listing.groupBy).toBe("none");
   });
 });

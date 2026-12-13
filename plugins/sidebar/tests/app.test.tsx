@@ -608,6 +608,8 @@ describe("activity sidebar", () => {
         expect(row.parentElement?.className).toBe(
           rows[0].parentElement?.className,
         );
+        expect(row.closest("li")?.querySelector(":scope > button[aria-controls]") !== null).toBe(depth < 2);
+        expect(row.querySelector("time")?.parentElement).toBe(row.querySelector("[data-thread-provider]")?.parentElement);
         if (label !== "Done") {
           const marker = within(row).getByRole("img", { name: label });
           // The marker ends the title line; nesting never moves it.

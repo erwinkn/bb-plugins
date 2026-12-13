@@ -70,8 +70,8 @@ const shownTime = (slot: ReturnType<typeof renderSlot>, id: string) =>
 beforeEach(() => {
   localStorage.clear();
   seedInitiativeCache();
-  // Ungrouped, most recent first: the defaults.
-  updateState(() => parseState(null));
+  // Exercise the membership guard when Initiative threads are hidden.
+  updateState(() => ({ ...parseState(null), showInitiativeThreads: false }));
 });
 afterEach(() => {
   for (const slot of slots.splice(0)) slot.unmount();

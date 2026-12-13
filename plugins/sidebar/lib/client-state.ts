@@ -19,7 +19,7 @@ export interface ClientState {
   hidden: Status[];
   /**
    * List the threads Initiatives own (coordinators, workers and their
-   * children) here too. Off by default: the Initiatives panel lists them.
+   * children) in the sidebar. Users can opt out in Display settings.
    */
   showInitiativeThreads: boolean;
   showArchives: boolean;
@@ -35,15 +35,16 @@ export interface ClientState {
  * drops them.
  */
 const KEY = "bb-plugin-sidebar:v1";
+const DISPLAY_VERSION = 2;
 export const DEFAULT_LISTING: ThreadListing = {
-  groupBy: "none",
+  groupBy: "project",
   sortBy: "updated",
   sortDirection: "descending",
 };
 const DEFAULT: ClientState = {
   listing: DEFAULT_LISTING,
   hidden: [],
-  showInitiativeThreads: false,
+  showInitiativeThreads: true,
   showArchives: false,
   showSnoozed: true,
   collapsed: [],
@@ -60,9 +61,9 @@ function parseListing(value: unknown): ThreadListing {
   const listing = value as Record<string, unknown>;
   return {
     groupBy:
-      listing.groupBy === "status" || listing.groupBy === "project"
+      listing.groupBy === "status" || listing.groupBy === "none"
         ? listing.groupBy
-        : "none",
+        : DEFAULT_LISTING.groupBy,
     sortBy: listing.sortBy === "created" ? "created" : "updated",
     sortDirection:
       listing.sortDirection === "ascending" ? "ascending" : "descending",
@@ -73,13 +74,18 @@ export function parseState(raw: string | null): ClientState {
   try {
     const value = JSON.parse(raw ?? "null");
     if (!value || typeof value !== "object") return DEFAULT;
+    // Older clients saved both defaults on every write, including draft edits.
+    // Migrate the old pair together. Preserve other grouping and sort choices.
+    const legacy = value.displayVersion !== DISPLAY_VERSION;
+    const listing = parseListing(value.listing ?? value.initiativesListing);
+    if (legacy && value.showInitiativeThreads === false && listing.groupBy === "none")
+      listing.groupBy = DEFAULT_LISTING.groupBy;
     return {
-      // Stored as `initiativesListing` while it belonged to one of two views.
-      listing: parseListing(value.listing ?? value.initiativesListing),
+      listing,
       hidden: strings(value.hidden).filter((s): s is Status =>
         STATUSES.includes(s as Status),
       ),
-      showInitiativeThreads: value.showInitiativeThreads === true,
+      showInitiativeThreads: legacy || value.showInitiativeThreads !== false,
       showArchives: value.showArchives === true,
       showSnoozed: value.showSnoozed !== false,
       collapsed: strings(value.collapsed).filter((key) => key !== "other-threads"),
@@ -155,7 +161,7 @@ export function updateState(change: (current: ClientState) => ClientState) {
     return;
   state = next;
   try {
-    window.localStorage.setItem(KEY, serialized);
+    window.localStorage.setItem(KEY, JSON.stringify({ ...next, displayVersion: DISPLAY_VERSION }));
     pendingWrite = false;
   } catch {
     pendingWrite = true;

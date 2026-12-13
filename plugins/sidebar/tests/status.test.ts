@@ -189,10 +189,20 @@ describe("client storage boundary", () => {
     expect(state).not.toHaveProperty("workerListing");
     expect(state.collapsed).toEqual(["status:done"]);
   });
-  it("lists Initiative threads only when asked to", () => {
-    expect(parseState(null).showInitiativeThreads).toBe(false);
-    expect(parseState(JSON.stringify({ showInitiativeThreads: "yes" })).showInitiativeThreads).toBe(false);
-    expect(parseState(JSON.stringify({ showInitiativeThreads: true })).showInitiativeThreads).toBe(true);
+  it("migrates the old implicit opt-out and respects subsequent choices", () => {
+    expect(parseState(null).showInitiativeThreads).toBe(true);
+    expect(parseState(JSON.stringify({ showInitiativeThreads: false, drafts: ["new:one"] })).showInitiativeThreads).toBe(true);
+    expect(parseState(JSON.stringify({ displayVersion: 2, showInitiativeThreads: false })).showInitiativeThreads).toBe(false);
+    expect(parseState(JSON.stringify({ displayVersion: 2, showInitiativeThreads: "false" })).showInitiativeThreads).toBe(true);
+    expect(parseState(JSON.stringify({ listing: { groupBy: "none" } })).listing.groupBy).toBe("none");
+  });
+  it("restores projects for the old default pair without losing archives, ordering or a custom grouping", () => {
+    const old = { showInitiativeThreads: false, showArchives: true, listing: { groupBy: "none", sortBy: "created" } };
+    expect(parseState(JSON.stringify(old))).toMatchObject({
+      showInitiativeThreads: true, showArchives: true, listing: { groupBy: "project", sortBy: "created" },
+    });
+    expect(parseState(JSON.stringify({ ...old, listing: { groupBy: "status" } })).listing.groupBy).toBe("status");
+    expect(parseState(JSON.stringify({ ...old, displayVersion: 2 }))).toMatchObject(old);
   });
   it("drops leftover mode, grouping, order and space fields", () => {
     const state = parseState(
@@ -206,7 +216,7 @@ describe("client storage boundary", () => {
       }),
     );
     expect(state.listing).toEqual({
-      groupBy: "none",
+      groupBy: "project",
       sortBy: "updated",
       sortDirection: "descending",
     });
@@ -232,11 +242,11 @@ describe("client storage boundary", () => {
     },
   );
   it.each([null, "bad", 123])(
-    "uses no grouping for an invalid grouping: %s",
+    "uses project grouping for an invalid grouping: %s",
     (groupBy) => {
       expect(
         parseState(JSON.stringify({ listing: { groupBy } })).listing.groupBy,
-      ).toBe("none");
+      ).toBe("project");
     },
   );
   it("keeps an ascending sort direction", () =>
@@ -246,7 +256,7 @@ describe("client storage boundary", () => {
     ).toBe("ascending"));
   it.each([null, "{", "null", "42"])(
     "accepts missing or corrupt storage: %s",
-    (raw) => expect(parseState(raw).listing.groupBy).toBe("none"),
+    (raw) => expect(parseState(raw).listing.groupBy).toBe("project"),
   );
   it("validates fields and discards unknown statuses and draft keys", () => {
     expect(
@@ -263,12 +273,12 @@ describe("client storage boundary", () => {
       ),
     ).toEqual({
       listing: {
-        groupBy: "none",
+        groupBy: "project",
         sortBy: "created",
         sortDirection: "descending",
       },
       hidden: ["done"],
-      showInitiativeThreads: false,
+      showInitiativeThreads: true,
       showArchives: false,
       showSnoozed: true,
       drafts: ["thread:1"],
