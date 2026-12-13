@@ -97,6 +97,10 @@ function backend(initial: Partial<ThreadState> = {}) {
       return { threadId, round: current ? { id: current.id, mode: current.mode, total: current.questions.length,
         open: current.questions.filter((question) => answerStatus(answers.get(question.id)) !== "done").length } : null };
     },
+    questions_inbox: async () => {
+      calls.push({ method: "questions_inbox", input: {} });
+      return { items: [], totalUnanswered: 0 };
+    },
     questions_state: async () => {
       calls.push({ method: "questions_state", input: null });
       return structuredClone(state);

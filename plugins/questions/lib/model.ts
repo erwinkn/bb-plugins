@@ -9,8 +9,9 @@ export const REALTIME_CHANNEL = "questions-changed";
 export const DIRECTIVE_NAME = "questions";
 
 /** `prompt-opened` / `prompt-closed` follow the native prompt's lifetime: a
- * round waits for the user only while its prompt is open. */
-export type ChangeKind = "round-created" | "answers" | "submission" | "summary" | "prompt-opened" | "prompt-closed";
+ * round waits for the user only while its prompt is open. `inbox` signals a
+ * cross-thread change such as a thread archive, unarchive, or deletion. */
+export type ChangeKind = "round-created" | "answers" | "submission" | "summary" | "prompt-opened" | "prompt-closed" | "inbox";
 export interface ChangeSignal {
   threadId: string;
   kind: ChangeKind;
@@ -210,6 +211,25 @@ export const headerStateSchema = z.object({
   }).nullable(),
 });
 export type HeaderState = z.infer<typeof headerStateSchema>;
+
+export const inboxItemSchema = z.object({
+  threadId: z.string(),
+  title: z.string(),
+  projectId: z.string(),
+  projectName: z.string(),
+  isPinned: z.boolean(),
+  unansweredCount: z.number().int().nonnegative(),
+  totalOpenCount: z.number().int().nonnegative(),
+  latestAt: z.number(),
+  previewQuestions: z.array(z.string()),
+});
+export type InboxItem = z.infer<typeof inboxItemSchema>;
+
+export const inboxStateSchema = z.object({
+  items: z.array(inboxItemSchema),
+  totalUnanswered: z.number().int().nonnegative(),
+});
+export type InboxState = z.infer<typeof inboxStateSchema>;
 
 export function emptyAnswer(): Answer {
   return {

@@ -15,12 +15,14 @@ import {
   submissionSchema,
   threadStateSchema,
   headerStateSchema,
+  inboxStateSchema,
   hasContent,
   questionLabels,
 } from "./lib/model";
 import { MIGRATIONS, QuestionsStore } from "./server/store";
 import { QuestionsError, QuestionsService } from "./server/service";
 import { QuestionInteractions } from "./server/interactions";
+import { registerChildQuestionForwarding } from "./server/child-questions";
 
 const threadArg = z.object({ threadId: z.string().min(1) });
 
@@ -33,6 +35,10 @@ export const rpcContract = defineRpcContract({
   questions_header: {
     input: threadArg,
     output: headerStateSchema,
+  },
+  questions_inbox: {
+    input: z.object({}).optional(),
+    output: inboxStateSchema,
   },
   questions_state: {
     input: threadArg,
@@ -188,9 +194,16 @@ export default async function plugin(bb: BbPluginApi) {
   });
   const recovered = service.recoverStalePending();
   if (recovered > 0) bb.log.warn(`${recovered} submission(s) were pending at startup and are now uncertain`);
+  const childQuestions = registerChildQuestionForwarding(bb, store);
+  bb.events.on("thread.archived", ({ thread }) => {
+    service.markThreadArchived(thread.id);
+    publish({ threadId: thread.id, kind: "inbox" });
+  });
   bb.events.on("thread.deleted", async ({ thread }) => {
+    service.markThreadDeleted(thread.id);
     await interactions.release(thread.id);
     store.deleteThread(thread.id);
+    publish({ threadId: thread.id, kind: "inbox" });
   });
   // The user deleted a queued message from the thread's queue: answers it
   // carried never reached the agent. Mark them, never re-send.
@@ -200,6 +213,8 @@ export default async function plugin(bb: BbPluginApi) {
   // A thread back from the archive reopens only the prompt that was open
   // when it went away — never a fresh prompt for every unanswered round.
   bb.events.on("thread.unarchived", ({ thread }) => {
+    service.markThreadUnarchived(thread.id);
+    publish({ threadId: thread.id, kind: "inbox" });
     if (interactions.has(thread.id)) return;
     const roundId = store.getOpenHoldRound(thread.id);
     if (roundId === null) return;
@@ -239,6 +254,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.rpc.register(rpcContract, {
     questions_header: ({ threadId }) => service.header(threadId),
+    questions_inbox: () => service.inbox(),
     questions_state: ({ threadId }) => service.state(threadId),
     questions_round: ({ threadId, roundId }) => {
       const rounds = store.listRounds(threadId);
@@ -567,6 +583,7 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   bb.onDispose(async () => {
+    childQuestions.dispose();
     await interactions.dispose();
     bb.log.info("disposed");
   });

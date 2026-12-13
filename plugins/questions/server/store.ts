@@ -64,6 +64,14 @@ export const MIGRATIONS = [
     created_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS answers_thread_round ON answers(thread_id, round_id)`,
+  `CREATE TABLE IF NOT EXISTS child_question_notices (
+    interaction_id TEXT PRIMARY KEY,
+    parent_thread_id TEXT NOT NULL,
+    child_thread_id TEXT NOT NULL,
+    body TEXT,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS child_question_notices_parent ON child_question_notices(parent_thread_id)`,
 ];
 
 interface RoundRow {
@@ -179,6 +187,8 @@ export class QuestionsStore {
       for (const table of ["answers", "submissions", "rounds", "summaries", "open_holds"]) {
         this.db.prepare(`DELETE FROM ${table} WHERE thread_id = ?`).run(threadId);
       }
+      this.db.prepare("UPDATE child_question_notices SET body = NULL WHERE parent_thread_id = ? AND body IS NOT NULL").run(threadId);
+      this.db.prepare("DELETE FROM child_question_notices WHERE child_thread_id = ?").run(threadId);
     })();
   }
 
@@ -609,4 +619,191 @@ export class QuestionsStore {
   transaction<T>(work: () => T): T {
     return this.db.transaction(work)();
   }
+
+  /**
+   * Per-thread open question summaries derived directly from `rounds` and
+   * `answers`. Filters completed historical rounds in SQL before checking
+   * normalized answer equality in TypeScript.
+   */
+  listOpenThreadSummaries(): OpenThreadSummary[] {
+    const candidateRounds = this.db
+      .prepare<[], RoundRow>(
+        `SELECT r.* FROM rounds r
+         WHERE EXISTS (
+           SELECT 1 FROM json_each(r.questions_json) q
+           LEFT JOIN answers a
+             ON a.question_id = json_extract(q.value, '$.id')
+            AND a.thread_id = r.thread_id
+           WHERE a.submitted_json IS NULL
+              OR a.draft_json IS NOT a.submitted_json
+         )
+         ORDER BY r.created_at DESC, r.number DESC`,
+      )
+      .all();
+    if (candidateRounds.length === 0) return [];
+
+    const byThread = new Map<string, { projectId: string; rounds: Round[] }>();
+    for (const row of candidateRounds) {
+      let round: Round;
+      try {
+        round = rowToRound(row);
+      } catch {
+        continue;
+      }
+      const existing = byThread.get(row.thread_id);
+      if (existing) existing.rounds.push(round);
+      else byThread.set(row.thread_id, { projectId: row.project_id, rounds: [round] });
+    }
+
+    const summaries: OpenThreadSummary[] = [];
+    for (const [threadId, entry] of byThread) {
+      const answerMap = new Map<string, AnswerState>();
+      const rawAnswers = this.db
+        .prepare<[string], AnswerRow>("SELECT * FROM answers WHERE thread_id = ?")
+        .all(threadId);
+      for (const raw of rawAnswers) {
+        try {
+          const parsed = rowToAnswer(raw);
+          answerMap.set(parsed.questionId, parsed);
+        } catch {
+          // Treat an unreadable answer row as unanswered rather than failing the whole inbox.
+        }
+      }
+
+      let unansweredCount = 0;
+      let totalOpenCount = 0;
+      let latestAt = 0;
+      const previewQuestions: string[] = [];
+
+      // Rounds are ordered newest first so previews show the most recent questions.
+      for (const round of entry.rounds) {
+        const openQuestions = round.questions.filter((q) => {
+          const state = answerMap.get(q.id);
+          if (!state || state.submitted === null) return true;
+          return !answersEqual(state.draft, state.submitted);
+        });
+        if (openQuestions.length === 0) continue;
+        unansweredCount += openQuestions.length;
+        totalOpenCount += round.questions.length;
+        if (round.createdAt > latestAt) latestAt = round.createdAt;
+        for (const q of openQuestions) {
+          if (previewQuestions.length < 3) previewQuestions.push(q.title);
+        }
+      }
+
+      if (unansweredCount > 0) {
+        summaries.push({
+          threadId,
+          projectId: entry.projectId,
+          unansweredCount,
+          totalOpenCount,
+          latestAt,
+          previewQuestions,
+        });
+      }
+    }
+    return summaries;
+  }
+
+  // Child-thread question forwarding notices --------------------------------
+
+  hasChildQuestionNotice(interactionId: string): boolean {
+    return (
+      this.db
+        .prepare<[string], { one: number }>(
+          "SELECT 1 AS one FROM child_question_notices WHERE interaction_id = ?",
+        )
+        .get(interactionId) !== undefined
+    );
+  }
+
+  insertChildQuestionNotice(notice: {
+    interactionId: string;
+    parentThreadId: string;
+    childThreadId: string;
+    body: string | null;
+    createdAt: number;
+  }): boolean {
+    return (
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO child_question_notices
+             (interaction_id, parent_thread_id, child_thread_id, body, created_at)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(
+          notice.interactionId,
+          notice.parentThreadId,
+          notice.childThreadId,
+          notice.body,
+          notice.createdAt,
+        ).changes > 0
+    );
+  }
+
+  getPendingChildQuestionNotice(interactionId: string): ChildQuestionNotice | null {
+    const row = this.db
+      .prepare<
+        [string],
+        {
+          interaction_id: string;
+          parent_thread_id: string;
+          child_thread_id: string;
+          body: string;
+          created_at: number;
+        }
+      >(
+        `SELECT interaction_id, parent_thread_id, child_thread_id, body, created_at
+         FROM child_question_notices
+         WHERE interaction_id = ? AND body IS NOT NULL`,
+      )
+      .get(interactionId);
+    if (!row) return null;
+    return {
+      interactionId: row.interaction_id,
+      parentThreadId: row.parent_thread_id,
+      childThreadId: row.child_thread_id,
+      body: row.body,
+      createdAt: row.created_at,
+    };
+  }
+
+  listPendingChildQuestionNoticeIds(): string[] {
+    return this.db
+      .prepare<[], { interaction_id: string }>(
+        "SELECT interaction_id FROM child_question_notices WHERE body IS NOT NULL ORDER BY created_at ASC",
+      )
+      .all()
+      .map((row) => row.interaction_id);
+  }
+
+  markChildQuestionNoticeDelivered(interactionId: string): void {
+    this.db
+      .prepare("UPDATE child_question_notices SET body = NULL WHERE interaction_id = ?")
+      .run(interactionId);
+  }
+
+  /** Stop retrying pending notices for a parent while preserving interaction_id tombstones. */
+  closeChildQuestionNoticesForParent(parentThreadId: string): number {
+    return this.db
+      .prepare("UPDATE child_question_notices SET body = NULL WHERE parent_thread_id = ? AND body IS NOT NULL")
+      .run(parentThreadId).changes;
+  }
+}
+
+export interface OpenThreadSummary {
+  threadId: string;
+  projectId: string;
+  unansweredCount: number;
+  totalOpenCount: number;
+  latestAt: number;
+  previewQuestions: string[];
+}
+
+export interface ChildQuestionNotice {
+  interactionId: string;
+  parentThreadId: string;
+  childThreadId: string;
+  body: string;
+  createdAt: number;
 }

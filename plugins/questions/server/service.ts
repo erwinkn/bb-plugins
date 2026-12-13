@@ -16,6 +16,8 @@ import {
   type SummaryMetadata,
   type ThreadState,
   type HeaderState,
+  type InboxItem,
+  type InboxState,
   type ChangeSignal,
   LIMITS,
   SUMMARY_METADATA_KEY,
@@ -139,9 +141,33 @@ export interface ServiceDeps {
   newId?: (prefix: string) => string;
 }
 
+const PROJECT_NAME_CACHE_TTL_MS = 5 * 60_000;
+const INBOX_LOOKUP_CONCURRENCY = 8;
+
+async function mapBounded<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const idx = next;
+      next += 1;
+      results[idx] = await fn(items[idx]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
 export class QuestionsService {
   private readonly now: () => number;
   private readonly newId: (prefix: string) => string;
+  private readonly projectNames = new Map<string, { name: string; at: number }>();
+  private readonly archivedThreads = new Set<string>();
+  private projectsListRefreshedAt = 0;
 
   constructor(
     private readonly store: QuestionsStore,
@@ -149,6 +175,18 @@ export class QuestionsService {
   ) {
     this.now = deps.now ?? (() => Date.now());
     this.newId = deps.newId ?? ((prefix) => `${prefix}_${randomUUID().replace(/-/g, "")}`);
+  }
+
+  markThreadArchived(threadId: string): void {
+    this.archivedThreads.add(threadId);
+  }
+
+  markThreadUnarchived(threadId: string): void {
+    this.archivedThreads.delete(threadId);
+  }
+
+  markThreadDeleted(threadId: string): void {
+    this.archivedThreads.delete(threadId);
   }
 
   /** Called once at load: no pending row may survive a restart as pending. */
@@ -170,6 +208,107 @@ export class QuestionsService {
   header(threadId: string): HeaderState {
     const roundId = this.deps.openRound?.(threadId) ?? null;
     return { threadId, round: roundId === null ? null : this.store.headerRound(threadId, roundId) };
+  }
+
+  private async resolveProjectNames(projectIds: readonly string[]): Promise<Map<string, string>> {
+    const now = this.now();
+    const result = new Map<string, string>();
+    const missing: string[] = [];
+    for (const id of projectIds) {
+      const cached = this.projectNames.get(id);
+      if (cached && now - cached.at < PROJECT_NAME_CACHE_TTL_MS) {
+        result.set(id, cached.name);
+      } else {
+        missing.push(id);
+      }
+    }
+    if (missing.length === 0) return result;
+
+    if (now - this.projectsListRefreshedAt >= PROJECT_NAME_CACHE_TTL_MS && typeof this.deps.sdk.projects?.list === "function") {
+      try {
+        const projects = await this.deps.sdk.projects.list();
+        this.projectsListRefreshedAt = now;
+        for (const project of projects) {
+          this.projectNames.set(project.id, { name: project.name, at: now });
+        }
+      } catch {
+        // Fall through to per-project lookup or fallback.
+      }
+    }
+
+    for (const id of missing) {
+      const cached = this.projectNames.get(id);
+      if (cached && now - cached.at < PROJECT_NAME_CACHE_TTL_MS) {
+        result.set(id, cached.name);
+        continue;
+      }
+      if (typeof this.deps.sdk.projects?.get === "function") {
+        try {
+          const project = await this.deps.sdk.projects.get({ projectId: id });
+          this.projectNames.set(id, { name: project.name, at: now });
+          result.set(id, project.name);
+          continue;
+        } catch {
+          // Use stale cached name or projectId fallback below.
+        }
+      }
+      result.set(id, cached?.name ?? id);
+    }
+    return result;
+  }
+
+  async inbox(): Promise<InboxState> {
+    const openThreads = this.store
+      .listOpenThreadSummaries()
+      .filter((summary) => !this.archivedThreads.has(summary.threadId));
+    if (openThreads.length === 0) return { items: [], totalUnanswered: 0 };
+
+    const enriched = await mapBounded(openThreads, INBOX_LOOKUP_CONCURRENCY, async (summary) => {
+      try {
+        const thread = await this.deps.sdk.threads.get({ threadId: summary.threadId });
+        if (thread.archivedAt !== null || thread.deletedAt !== null || thread.parentThreadId !== null) {
+          this.archivedThreads.add(summary.threadId);
+          return null;
+        }
+        return {
+          summary,
+          title: thread.title ?? thread.titleFallback ?? thread.id,
+          projectId: thread.projectId,
+          isPinned: thread.pinnedAt !== null,
+        };
+      } catch (error) {
+        if ((error as { status?: unknown } | null)?.status === 404) {
+          this.archivedThreads.add(summary.threadId);
+        }
+        // Gracefully skip missing or inaccessible threads.
+        return null;
+      }
+    });
+
+    const active = enriched.filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+    if (active.length === 0) return { items: [], totalUnanswered: 0 };
+
+    const projectNames = await this.resolveProjectNames([...new Set(active.map((entry) => entry.projectId))]);
+    const items: InboxItem[] = active.map((entry) => ({
+      threadId: entry.summary.threadId,
+      title: entry.title,
+      projectId: entry.projectId,
+      projectName: projectNames.get(entry.projectId) ?? entry.projectId,
+      isPinned: entry.isPinned,
+      unansweredCount: entry.summary.unansweredCount,
+      totalOpenCount: entry.summary.totalOpenCount,
+      latestAt: entry.summary.latestAt,
+      previewQuestions: entry.summary.previewQuestions,
+    }));
+
+    items.sort((a, b) => {
+      if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+      if (b.latestAt !== a.latestAt) return b.latestAt - a.latestAt;
+      return a.threadId.localeCompare(b.threadId);
+    });
+
+    const totalUnanswered = items.reduce((sum, item) => sum + item.unansweredCount, 0);
+    return { items, totalUnanswered };
   }
 
   /**
@@ -366,6 +505,8 @@ export class QuestionsService {
     const parsed = answerSchema.safeParse(input.draft);
     if (!parsed.success) throw new QuestionsError("Invalid draft.");
     const draft = await this.sanitizeDraft(question, parsed.data, input.threadId);
+    const before = this.store.getAnswer(input.threadId, question.id);
+    const wasDone = answerStatus(before ?? undefined) === "done";
     const result = this.store.saveDraft({
       threadId: input.threadId,
       roundId: round.id,
@@ -374,7 +515,11 @@ export class QuestionsService {
       expectedVersion: input.expectedVersion,
       now: this.now(),
     });
-    if (result.outcome === "saved") this.deps.publish({ threadId: input.threadId, kind: "answers" });
+    if (result.outcome === "saved") {
+      this.deps.publish({ threadId: input.threadId, kind: "answers" });
+      const isDone = answerStatus(result.state) === "done";
+      if (wasDone !== isDone) this.deps.publish({ threadId: input.threadId, kind: "inbox" });
+    }
     return result;
   }
 
@@ -481,6 +626,7 @@ export class QuestionsService {
       mimeType: uploaded.mimeType ?? input.mimeType,
     };
     const next: Answer = { ...existing, attachments: [...existing.attachments, attachment] };
+    const wasDone = answerStatus(current ?? undefined) === "done";
     const result = this.store.saveDraft({
       threadId: input.threadId,
       roundId: round.id,
@@ -489,7 +635,12 @@ export class QuestionsService {
       expectedVersion: input.expectedVersion,
       now: this.now(),
     });
-    if (result.outcome === "saved") this.deps.publish({ threadId: input.threadId, kind: "answers" });
+    if (result.outcome === "saved") {
+      this.deps.publish({ threadId: input.threadId, kind: "answers" });
+      if (wasDone !== (answerStatus(result.state) === "done")) {
+        this.deps.publish({ threadId: input.threadId, kind: "inbox" });
+      }
+    }
     return result;
   }
 
