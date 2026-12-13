@@ -93,12 +93,12 @@ plugins from that checkout on every reload or restart.
   checkout), always with `--permission-mode full`.
   Use one work child per substantial batch, combining related features. Use
   Gemini 4 Neon High (`acp-fx`, falling back to `acp-antigravity`) as the
-  default workhorse, GPT-6.3 Astra High (`codex`) for hard backend/architecture
-  work (never UI), and Claude Opus 5.5 High for UI work or Sonnet/Haiku for
-  straightforward non-slop tasks. Review Gemini 4 Neon and Claude workers with
-  a fresh Gemini 4 Neon High child (never review Neon with another model
-  family); Codex workers self-review by default (Gemini 4 Neon second opinion
-  only if needed). Small fixes get no
+  default general workhorse, and GPT-6.3 Astra High (`codex`) for hard tasks
+  and UI work (Claude Opus 5.5 only on explicit opt-in for UI polish/prose).
+  Review Gemini 4 Neon (and any Claude) workers with a fresh Gemini 4 Neon High
+  child (never review Neon with another model family); Codex workers
+  self-review by default (Gemini 4 Neon second opinion only if needed). Small
+  fixes get no
   separate review, and more work children need the user's explicit yes.
   Exception (Erwin, 2026-11-12): tooling gaps that other coordinators route
   here (bb-plugins or the BB fork) need no approval. The orchestrator spawns
