@@ -445,7 +445,7 @@ describe("activity sidebar", () => {
       expect(
         marker.querySelector("[data-icon]")?.getAttribute("aria-hidden"),
       ).toBe("true");
-      // The provider glyph leads the title line; the title follows it.
+      // The title follows the dot on archived rows too.
       expect(marker.parentElement?.children[1]?.textContent).toBe("Old thread 0");
       fireEvent.click(target);
       expect(slot.inspection.navigateCalls).toContainEqual({
@@ -615,8 +615,8 @@ describe("activity sidebar", () => {
         expect(row.parentElement?.className).toBe(
           rows[0].parentElement?.className,
         );
-        expect(row.closest("li")?.querySelector(":scope > button[aria-controls]") !== null).toBe(depth < 2);
-        expect(row.querySelector("time")?.parentElement).toBe(row.querySelector("[data-thread-provider]")?.parentElement);
+        expect(row.parentElement?.querySelector("button[aria-controls]") !== null).toBe(depth < 2);
+        expect(row.querySelector("time")?.parentElement).toBe(row.querySelector("[data-thread-dot]")?.parentElement?.parentElement);
         if (label !== "Done") {
           const marker = within(row).getByRole("img", { name: label });
           // The marker ends the title line; nesting never moves it.

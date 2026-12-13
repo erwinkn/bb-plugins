@@ -54,11 +54,7 @@ import {
   ProjectRemoveForm,
   ProjectRenameForm,
 } from "./components/project-forms";
-import {
-  ThreadRow,
-  fadeClass,
-  type ProviderIconRecord,
-} from "./components/thread-row";
+import { ThreadRow, fadeClass } from "./components/thread-row";
 import { ProjectHueStyle } from "./lib/project-hue";
 import { ThreadRoots } from "./components/thread-roots";
 import { ThreadDragOverlay } from "./components/thread-drag-overlay";
@@ -453,9 +449,6 @@ function ThreadsList(props: PluginThreadListProps) {
   const providerNames = new Map(
     providers.map((provider) => [provider.id, provider.displayName]),
   );
-  const providerRecords = new Map<string, ProviderIconRecord>(
-    providers.map((provider) => [provider.id, provider]),
-  );
   const titles = new Map(
     [...archives.threads, ...threads].map((thread) => [
       thread.id,
@@ -646,9 +639,6 @@ function ThreadsList(props: PluginThreadListProps) {
           project={projectNames.get(thread.projectId) ?? "Unknown project"}
           singleLine={singleLine}
           provider={providerNames.get(thread.providerId) ?? thread.providerId}
-          providerRecord={
-            providerRecords.get(thread.providerId) ?? { id: thread.providerId }
-          }
           parent={
             thread.parentThreadId ? titles.get(thread.parentThreadId) : undefined
           }

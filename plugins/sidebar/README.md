@@ -107,10 +107,11 @@ their most recent activity or creation date, including descendants, in the
 chosen direction. **No project** stays last.
 Children appear below their parent, with an inset arrow inside each child row
 instead of a connecting line outside the rows. Children start collapsed.
-The chevron reveals up to three children or folds them again. Pins omit the
-count and show the folded chevron on hover or keyboard focus. Touch devices
-always show it. Show more
-reveals three more at a time. Show less restores the preview.
+The chevron reveals up to three children or folds them again. On every parent,
+the child count is available to screen readers only. A collapsed chevron appears
+on hover or keyboard focus. Expanded chevrons stay visible, and touch devices
+always show both states. Show more reveals three more at a time.
+Show less restores the preview.
 The selected thread and its ancestor path remain visible even outside that preview.
 Expansion stays only while the family is mounted, not across reloads or group collapse.
 Indentation stops at two levels below a root: children and grandchildren.
@@ -177,8 +178,8 @@ does not change host inline styles. Check this host layout after BB upgrades.
 
 Pins and rows in Project view keep the title and age
 on one line. The info card shows branch, project and provider on hover or
-focus. In Status and Recent views unpinned rows also show the provider glyph
-and a second line with project, branch and registered metadata such as
+focus. In Status and Recent views unpinned rows also show a second line
+with project, branch and registered metadata such as
 the GitHub PR badge. The age refreshes each minute. Sleeping threads show
 their wake time.
 
@@ -193,7 +194,9 @@ viewport edges. Escape, scrolling, or opening thread actions dismisses it.
 Touch keeps tap-to-open and long-press actions, without a hover card.
 Working rows have a green spinner, unread rows a blue bell and Needs
 Attention rows an amber exclamation mark. Drafts have a violet dashed circle.
-Idle one-offs in Project view have a muted dot. Idle pins show only their project icon.
+Pins keep their colored glyph on the left. Other threads keep a muted dot
+there. Status icons line up in a single column to the right of the age. Idle
+threads leave that column empty.
 Status groups keep their count chips. Folder headers show the project name.
 Their **+** appears on hover or focus with a mouse or trackpad and stays
 visible on touch devices. Unknown repositories have no button.
@@ -212,11 +215,11 @@ the attributes needed for BB's thread navigation shortcuts. Right-click a row
 on desktop or hold it for 450 ms on mobile to open its actions. Scrolling,
 releasing early, or cancelling the touch cancels the hold. With keyboard focus
 on a row, press Shift+F10 or the Menu key. On a mouse or trackpad
-(`pointer: fine`), hovering a compact row swaps its age for Snooze and Archive
-controls. On detailed rows Archive takes the status slot and on archived rows it is Unarchive. Clicking
-it archives or restores through the same RPC as the menu action and does not
-open the thread. Touch viewports keep the marker and the long press. While a touch menu is open, a temporary
-selection guard prevents the native hold from selecting background text. It is
+(`pointer: fine`), hovering a thread swaps its status and age for Snooze
+and Archive. Archived rows offer Unarchive. Both archive actions use the
+same RPC as the corresponding menu item without opening the thread.
+Touch viewports keep the marker and the long press. While a touch menu is open,
+a temporary selection guard prevents the native hold from selecting background text. It is
 removed on close or unmount; desktop menus are unchanged.
 Select Rename to edit the thread name in the row. Save or Enter applies the
 name. Cancel or Escape discards the edit. Empty names cannot be saved. A failed

@@ -23,8 +23,10 @@
 - `lib/host-icon.tsx`: `experimental_Icon` wrapper typed against those names
   with a fallback.
 - `components/draft-observer.tsx`: public composer-state observation.
-- `components/thread-row.tsx`: native thread navigation and actions.
-- `components/thread-children.tsx`: child previews, expansion, and two-level nesting.
+- `components/thread-row.tsx` keeps the pin glyph or dot on the left and swaps
+  status and age for hover actions on the right.
+- `components/thread-children.tsx` provides the chevron for all parent rows,
+  keeps the count in its accessible label, and handles previews and nesting.
 - `components/menus.tsx`: grouping, date sorting, order, and status visibility
   controls for the thread list.
 - `components/sidebar-display-settings.tsx`: the same choices in Settings →

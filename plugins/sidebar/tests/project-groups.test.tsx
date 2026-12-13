@@ -78,7 +78,7 @@ it("resolves root overrides before repository membership and keeps all pins ahea
   expect(row("lead")?.querySelector('svg[data-project-icon="sparkles"]')).toBeTruthy();
   expect(row("ops")?.querySelector("svg[data-project-hue]")?.getAttribute("data-project-hue")).toBe(String(projectHueStep("Operations")));
   expect(marker("ops")).toBeUndefined();
-  expect(row("plain")?.querySelector("[data-status-dot=done]")).toBeTruthy();
+  expect(row("plain")?.querySelector("[data-thread-dot]")).toBeTruthy();
   expect(slot.container.querySelector('[data-group-header="project:p"] [data-project-header]')).toBeNull();
   fireEvent.click(slot.getByRole("button", { name: "New thread in Equisafe" }));
   expect(slot.inspection.navigateCalls).toEqual([
@@ -137,8 +137,14 @@ it("rolls up hidden pages of one-off families until the worker is visible", () =
   ], async () => EMPTY_DIRECTORY);
   expect(marker("parent")).toBe("attention");
   const button = slot.getByRole("button", { name: "Show 4 children of Parent" });
-  expect(button.textContent).toBe("4");
+  expect(button.textContent).toBe("");
+  expect(button.classList.contains("pointer-fine:opacity-0")).toBe(true);
+  const icon = button.querySelector('[data-icon="ChevronDown"]')!;
+  expect(icon.classList.contains("-rotate-90")).toBe(true);
   fireEvent.click(button);
+  expect(button.textContent).toBe("");
+  expect(button.classList.contains("pointer-fine:opacity-0")).toBe(false);
+  expect(icon.classList.contains("-rotate-90")).toBe(false);
   expect(marker("parent")).toBe("attention");
   fireEvent.click(slot.getByRole("button", { name: /Show more children/ }));
   expect(marker("parent")).toBeUndefined();

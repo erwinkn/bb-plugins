@@ -15,10 +15,8 @@ export function useThreadChildren({
   depth,
   activeThreadId,
   renderRow,
-  compact,
   expandSignal = 0,
 }: {
-  compact: boolean;
   node: ThreadNode;
   parentTitle: string;
   depth: number;
@@ -44,7 +42,7 @@ export function useThreadChildren({
   const [dismissed, setDismissed] = useState<string | null>(null);
   useEffect(() => setDismissed(null), [activeThreadId]);
   const nodes = node.children;
-  if (!nodes.length) return { status: node.status, children: null };
+  if (!nodes.length) return { status: node.status, toggle: null, children: null };
   const flat = depth === MAX_NESTING_DEPTH;
   const relationship = flat ? "descendants" : "children";
   const items = flat ? flattenDescendants(nodes) : nodes;
@@ -68,86 +66,81 @@ export function useThreadChildren({
   const collapse = () => setLimit(CHILD_PAGE_SIZE);
   // Include workers on later pages, but leave visible subtrees to their own rows.
   const hidden = folded ? items : items.filter((_, index) => index >= limit && index !== activeIndex);
-  // Pins reserve the status slot beside the age so the toggle stays put
-  // when expanding a worker moves the spinner from parent to child.
-  const pinned = node.thread.isPinned;
-  const inset = compact ? (pinned ? "right-16" : "right-10") : "right-[4.25rem]";
-  const visibility = pinned && folded
-    ? "pointer-fine:opacity-0 pointer-fine:group-hover/pin:opacity-100 pointer-fine:focus-visible:opacity-100"
+  const visibility = folded
+    ? "pointer-fine:opacity-0 pointer-fine:group-hover/thread:opacity-100 pointer-fine:focus-visible:opacity-100"
     : "";
+  const toggle = (
+    <button
+      type="button"
+      aria-controls={id}
+      aria-expanded={!folded}
+      aria-label={`${folded ? "Show" : "Hide"} ${items.length} ${noun} of ${parentTitle}`}
+      className={`absolute top-1 right-16 flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${visibility}`}
+      onClick={() => {
+        setClosed(!folded);
+        setDismissed(folded ? null : activeThreadId);
+      }}
+    >
+      <HostIcon
+        name="ChevronDown"
+        className={`size-3.5 shrink-0 ${folded ? "-rotate-90" : ""}`}
+      />
+    </button>
+  );
   const children = (
-    <>
-      <button
-        type="button"
-        aria-controls={id}
-        aria-expanded={!folded}
-        aria-label={`${folded ? "Show" : "Hide"} ${items.length} ${noun} of ${parentTitle}`}
-        className={`absolute ${inset} ${visibility} top-1 flex h-6 ${pinned ? "w-6" : "w-8"} items-center justify-center gap-0.5 rounded text-[11px] tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring`}
-        onClick={() => {
-          setClosed(!folded);
-          setDismissed(folded ? null : activeThreadId);
-        }}
-      >
-        <HostIcon
-          name="ChevronDown"
-          className={`${pinned ? "size-3.5" : "size-3"} shrink-0 ${folded ? "-rotate-90" : ""}`}
-        />
-        {!pinned && items.length}
-      </button>
-      <ul
-        hidden={folded}
-        id={id}
-        data-thread-children-depth={depth}
-        aria-label={`${flat ? "Descendants" : "Children"} of ${parentTitle}`}
-        className="m-0 list-none p-0"
-      >
-        {shown.map((node) => renderRow(node, depth))}
-        {!folded && (remaining > 0 || expanded) && (
-          <li
-            className="flex flex-wrap items-center gap-x-1"
-            style={{ paddingLeft: `${1.25 + (depth - 1) * 1.5}rem` }}
+    <ul
+      hidden={folded}
+      id={id}
+      data-thread-children-depth={depth}
+      aria-label={`${flat ? "Descendants" : "Children"} of ${parentTitle}`}
+      className="m-0 list-none p-0"
+    >
+      {shown.map((node) => renderRow(node, depth))}
+      {!folded && (remaining > 0 || expanded) && (
+        <li
+          className="flex flex-wrap items-center gap-x-1"
+          style={{ paddingLeft: `${1.25 + (depth - 1) * 1.5}rem` }}
+        >
+          <button
+            type="button"
+            aria-controls={id}
+            aria-expanded={expanded}
+            aria-label={
+              remaining > 0
+                ? `Show more ${relationship} of ${parentTitle}, ${remaining} hidden`
+                : `Show fewer ${relationship} of ${parentTitle}`
+            }
+            className={buttonClass}
+            onClick={
+              remaining > 0
+                ? () => setLimit((value) => value + CHILD_PAGE_SIZE)
+                : collapse
+            }
           >
+            {remaining > 0 ? "Show more" : "Show less"}
+            {remaining > 0 && <span aria-hidden="true">· {remaining}</span>}
+          </button>
+          {remaining > 0 && expanded && (
             <button
               type="button"
+              aria-label={`Show fewer ${relationship} of ${parentTitle}`}
               aria-controls={id}
-              aria-expanded={expanded}
-              aria-label={
-                remaining > 0
-                  ? `Show more ${relationship} of ${parentTitle}, ${remaining} hidden`
-                  : `Show fewer ${relationship} of ${parentTitle}`
-              }
               className={buttonClass}
-              onClick={
-                remaining > 0
-                  ? () => setLimit((value) => value + CHILD_PAGE_SIZE)
-                  : collapse
-              }
+              onClick={(event) => {
+                // This secondary control disappears after collapsing.
+                (
+                  event.currentTarget
+                    .previousElementSibling as HTMLButtonElement
+                )?.focus();
+                collapse();
+              }}
             >
-              {remaining > 0 ? "Show more" : "Show less"}
-              {remaining > 0 && <span aria-hidden="true">· {remaining}</span>}
+              Show less
             </button>
-            {remaining > 0 && expanded && (
-              <button
-                type="button"
-                aria-label={`Show fewer ${relationship} of ${parentTitle}`}
-                aria-controls={id}
-                className={buttonClass}
-                onClick={(event) => {
-                  // This secondary control disappears after collapsing.
-                  (
-                    event.currentTarget
-                      .previousElementSibling as HTMLButtonElement
-                  )?.focus();
-                  collapse();
-                }}
-              >
-                Show less
-              </button>
-            )}
-          </li>
-        )}
-      </ul>
-    </>
+          )}
+        </li>
+      )}
+    </ul>
   );
-  return { status: familyStatus(node, hidden), children };
+  return { status: familyStatus(node, hidden), toggle, children };
 }

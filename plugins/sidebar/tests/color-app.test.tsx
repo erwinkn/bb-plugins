@@ -138,36 +138,54 @@ describe("status colors", () => {
   });
 });
 
-describe("provider and branch glyphs", () => {
-  it("renders the host provider icon left of every title with the provider record", () => {
-    const slot = mount({
-      providers: {
-        providers: [
-          {
-            id: "claude-code",
-            displayName: "Claude Code",
-            logoUrl: "https://bb.test/claude.svg",
-            strings: { iconTint: { light: "#a05", dark: "#f6a" } },
-          } as never,
-        ],
-      },
-    });
-    const line = row(slot, "working").firstElementChild as HTMLElement;
-    const glyph = line.firstElementChild as HTMLElement;
-    expect(glyph.getAttribute("data-thread-provider")).toBe("claude-code");
-    const icon = glyph.firstElementChild!;
-    expect(icon.getAttribute("data-provider-kind")).toBe("agent");
-    expect(icon.getAttribute("data-provider-id")).toBe("claude-code");
-    expect(icon.getAttribute("data-provider-logo")).toBe("https://bb.test/claude.svg");
-    expect(JSON.parse(icon.getAttribute("data-provider-tint")!)).toEqual({ light: "#a05", dark: "#f6a" });
-    expect(icon.getAttribute("data-provider-fallback")).toBe("Code");
-    expect(icon.getAttribute("aria-hidden")).toBe("true");
-    expect(line.children[1]!.textContent).toBe("Running");
-    // Unknown to the directory: an id-only record still reaches the host.
-    const codex = row(slot, "done").querySelector("[data-thread-provider='codex'] [data-provider-id]")!;
-    expect(codex.getAttribute("data-provider-id")).toBe("codex");
-    expect(codex.hasAttribute("data-provider-logo")).toBe(false);
-  });
+describe("thread row glyphs", () => {
+  it.each(["project", "status", "none"] as const)(
+    "keeps pin glyphs and regular dots fixed while actions replace the status and age in %s",
+    (groupBy) => {
+      finePointer = true;
+      group(groupBy);
+      const states = [
+        ["working", { indicator: "runtime" }],
+        ["attention", { hasPendingInteraction: true }],
+        ["unread", { isUnread: true }],
+        ["draft", {}],
+        ["done", {}],
+      ] as const;
+      const cases = [true, false].flatMap((isPinned) =>
+        states.map(([status, overrides]) => ({
+          status,
+          row: thread({ id: `${isPinned ? "pin" : "regular"}-${status}`, isPinned, ...overrides }),
+        })),
+      );
+      const slot = mount({
+        sidebarThreads: { projects, threads: cases.map((entry) => entry.row) },
+        sidebarDraftThreadIds: ["pin-draft", "regular-draft"],
+      });
+      for (const { status, row: { id, isPinned } } of cases) {
+        const line = row(slot, id).firstElementChild!;
+        const leading = line.firstElementChild!;
+        const identity = leading.querySelector(isPinned ? "[data-project-icon]" : "[data-thread-dot]");
+        expect(identity).toBeTruthy();
+        expect(leading.querySelector("[data-status-icon]")).toBeNull();
+        const checkStatus = () => {
+          const slot = line.querySelector("time")?.nextElementSibling;
+          expect(slot).toBe(line.lastElementChild);
+          const marker = slot?.querySelector("[data-status-icon]");
+          if (status === "done") expect(marker).toBeNull();
+          else expect(marker?.getAttribute("data-status-icon")).toBe(status);
+        };
+        checkStatus();
+        const container = wrapper(slot, id);
+        fireEvent.pointerOver(container);
+        expect(row(slot, id).firstElementChild?.firstElementChild?.contains(identity)).toBe(true);
+        expect(line.querySelector("time, [data-status-icon]")).toBeNull();
+        expect(container.querySelector("[data-thread-snooze-action]")).toBeTruthy();
+        expect(container.querySelector("[data-thread-archive-action]")).toBeTruthy();
+        fireEvent.pointerOut(container);
+        checkStatus();
+      }
+    },
+  );
   it("puts a neutral git-branch glyph, as large as the pull request glyph, before the branch name", () => {
     const slot = mount();
     const branch = row(slot, "done").querySelector("[data-thread-branch]")!;
