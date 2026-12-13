@@ -29,7 +29,7 @@
   keeps the count in its accessible label, and handles previews and nesting.
 - `components/sidebar-display-settings.tsx` controls grouping, date sorting
   and section visibility in Settings → Display.
-- `lib/ui-preferences-schema.ts` defines shared project order and the Pinned
+- `lib/ui-preferences-schema.ts` defines shared project and pin orders and the Pinned
   and repository collapse preferences.
 - `lib/ui-preferences-contract.ts`, `lib/ui-preferences-store.ts`: read and
   compare-and-swap write RPCs over plugin KV, with a
@@ -49,8 +49,8 @@
   source first, mirroring bb's own unpin-then-reparent.
 - `lib/thread-dnd.ts`: pure drag decision logic ported from bb's sidebar
   with project insertion, pin reordering and center-band nesting.
-- `lib/use-pin-order.ts` applies pending pin moves immediately, sends BB the
-  global neighbor IDs and reconciles the returned keys with the live list.
+- `lib/use-pin-order.ts` saves pin moves immediately in sidebar preferences
+  and mirrors supported moves to BB in the background.
 - `lib/use-reorder-dnd.ts`: bb's sensor setup, click suppression, vertical-axis
   lock, and Escape cancel (mouse 4 px, touch 200 ms hold).
 - `lib/use-thread-dnd.ts`, `lib/thread-dnd-context.ts`: drag session state

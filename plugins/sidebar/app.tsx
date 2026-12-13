@@ -67,7 +67,7 @@ import { useFinePointer } from "./lib/use-fine-pointer";
 import type { directoryContract } from "./lib/projects-directory";
 import { EMPTY_DIRECTORY } from "./lib/projects-directory-schema";
 import { usePinOrder } from "./lib/use-pin-order";
-import { groupByProject, mergeProjectOrder } from "./lib/project-groups";
+import { groupByProject } from "./lib/project-groups";
 import {
   buildThreadTree,
   containsThread,
@@ -81,6 +81,7 @@ import {
   buildThreadDndLookup,
   getThreadGroupDroppableId,
   insertAtEdge,
+  mergeVisibleOrder as mergeProjectOrder,
   isProjectGroup,
   isThreadWithinSubtree,
 } from "./lib/thread-dnd";
@@ -498,7 +499,7 @@ function ThreadsList(props: PluginThreadListProps) {
     ],
   );
   const pinnedIds = useMemo(() => pinnedThreadIds(available), [available]);
-  const pinRoots = useMemo(
+  const pinned = useMemo(
     () =>
       buildThreadTree(
         // A pin below another pin needs its own row even while the ancestor
@@ -506,11 +507,10 @@ function ThreadsList(props: PluginThreadListProps) {
         available.filter(({ thread }) => pinnedIds.has(thread.id)),
         listing.sortBy,
         listing.sortDirection,
-        { pinsAsRoots: true },
+        { pinsAsRoots: true, pinOrder: state.pinOrder },
       ),
-    [available, pinnedIds, listing.sortBy, listing.sortDirection],
+    [available, pinnedIds, listing.sortBy, listing.sortDirection, state.pinOrder],
   );
-  const { pinned, reorderPin } = usePinOrder(pinRoots, report);
   const visible = useMemo(
     () =>
       available.filter(
@@ -578,24 +578,20 @@ function ThreadsList(props: PluginThreadListProps) {
   );
   const projectGroups = useMemo(
     () => listing.groupBy === "project"
-      ? groupByProject(directory, displayProjects, pinned, roots, newDrafts, listing, state.projectOrder)
+      ? groupByProject(directory, displayProjects, pinned, roots, newDrafts, state.projectOrder)
       : [],
-    [directory, displayProjects, pinned, roots, newDrafts, listing, state.projectOrder],
+    [directory, displayProjects, pinned, roots, newDrafts, listing.groupBy, state.projectOrder],
   );
   const pinGroups = useMemo(() => {
     const groups = new Map<string, string>();
     const register = (nodes: ThreadNode[], group: string) => {
-      for (const { thread } of nodes) {
-        // BB excludes direct children of another pin from reorderPinned.
-        if (thread.parentThreadId && threadById.get(thread.parentThreadId)?.isPinned) continue;
-        groups.set(thread.id, group);
-      }
+      for (const { thread } of nodes) groups.set(thread.id, group);
     };
     if (listing.groupBy === "project") {
       for (const group of projectGroups) register(group.pins, group.id);
     } else register(pinned, "pinned");
     return groups;
-  }, [listing.groupBy, pinned, projectGroups, threadById]);
+  }, [listing.groupBy, pinned, projectGroups]);
   const dndLookup = useMemo(
     () =>
       buildThreadDndLookup([
@@ -608,6 +604,7 @@ function ThreadsList(props: PluginThreadListProps) {
       ], pinGroups),
     [threads, archives.threads, pinGroups],
   );
+  const reorderPin = usePinOrder(pinned, dndLookup);
   function handleDrop(decision: ThreadDropDecision) {
     switch (decision.kind) {
       case "project": {
@@ -619,7 +616,7 @@ function ThreadsList(props: PluginThreadListProps) {
         return;
       }
       case "reorder-pin":
-        reorderPin(decision, pinGroups);
+        reorderPin(decision);
         return;
       case "nest":
         // The server unpins a pinned source before reparenting it.

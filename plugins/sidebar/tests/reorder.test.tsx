@@ -28,7 +28,9 @@ const unpin = vi.fn();
 const setParent = vi.fn();
 const write = vi.fn();
 let slot: ReturnType<typeof renderSlot>;
-async function mount(threads = pins(), order: string[] = []) {
+async function mount(
+  threads = pins(), order: string[] = [], pinOrder: string[] = [], readDelay?: Promise<void>,
+) {
   slot = renderSlot(app.threadLists[0], props, {
     sidebarNavigation: { items: [inboxItem] },
     sidebarThreads: { threads, projects },
@@ -37,11 +39,15 @@ async function mount(threads = pins(), order: string[] = []) {
       getProjectsDirectory: async () => directory,
       getSnoozes: async () => ({ revision: 1, entries: [] }),
       getSnoozePresets: async () => ({ revision: 1, presets: [] }),
-      "uiPreferences.read": async () => ({
-        "sidebar.collapsedSections": { revision: 0, value: [] },
-        "sidebar.collapsedProjects": { revision: 0, value: [] },
-        "sidebar.projectOrder": { revision: 4, value: order },
-      }),
+      "uiPreferences.read": async () => {
+        await readDelay;
+        return {
+          "sidebar.collapsedSections": { revision: 0, value: [] },
+          "sidebar.collapsedProjects": { revision: 0, value: [] },
+          "sidebar.projectOrder": { revision: 4, value: order },
+          "sidebar.pinOrder": { revision: 7, value: pinOrder },
+        };
+      },
       "uiPreferences.write": write,
       setParent,
     },
@@ -60,7 +66,7 @@ beforeEach(() => {
   window.localStorage.clear();
   updateState(() => parseState(null));
   vi.resetAllMocks();
-  write.mockImplementation(async ({ key, value }) => ({ key, value, revision: 5 }));
+  write.mockImplementation(async ({ key, value, expectedRevision }) => ({ key, value, revision: expectedRevision + 1 }));
   setParent.mockResolvedValue({ ok: true });
   unpin.mockResolvedValue({});
   // Supply geometry only. Real dnd-kit mouse events run the sensor,
@@ -112,8 +118,10 @@ it("moves a project by its header, stores stable keys and keeps new groups last"
   }));
   expect(reorderPinned).not.toHaveBeenCalled();
   slot.unmount();
-  await mount([...pins(), pin("Z", "new", "Z0")], order);
+  updateState(state => ({ ...state, projectOrder: [] }));
+  await mount([...pins(), pin("Z", "new", "Z0")], write.mock.calls[0][0].value);
   expect(headers()).toEqual([...order, "repo:new"]);
+  expect(write).toHaveBeenCalledTimes(1);
 });
 
 it("preserves project collapse clicks below the distance threshold and the context menu", async () => {
@@ -129,7 +137,27 @@ it("preserves project collapse clicks below the distance threshold and the conte
   expect(headers()).toEqual(["project:p", "repo:tools"]);
 });
 
-it.each(["project", "none", "status"] as const)("reorders a pin in %s, stays optimistic and accepts the live sort key", async groupBy => {
+it("appends newly pinned threads and ignores BB keys, status and activity", async () => {
+  const threads = [
+    { ...pin("B", "market", "z"), pinnedAt: 100 },
+    { ...pin("A", "market", "a"), pinnedAt: 200 },
+  ];
+  await mount(threads);
+  expect(ids()).toEqual(["B", "A"]);
+  const List = app.threadLists[0].component;
+  threads[1] = {
+    ...threads[1], latestAttentionAt: 1000, updatedAt: 1100, status: "active", indicator: "runtime",
+  };
+  threads.reverse();
+  slot.rerender(<List {...props} />);
+  expect(ids()).toEqual(["B", "A"]);
+  threads.unshift({ ...pin("0", "market", "0"), pinnedAt: 300 });
+  slot.rerender(<List {...props} />);
+  expect(ids()).toEqual(["B", "A", "0"]);
+  expect(write).not.toHaveBeenCalled();
+});
+
+it.each(["project", "none", "status"] as const)("persists a pin drag in %s through activity, BB responses and reload", async groupBy => {
   updateState(state => ({ ...state, listing: { ...state.listing, groupBy } }));
   const threads = pins();
   let resolve!: (rows: typeof threads) => void;
@@ -139,37 +167,94 @@ it.each(["project", "none", "status"] as const)("reorders a pin in %s, stays opt
   expect(line()?.getAttribute("data-drop-line")).toBe("after");
   expect(line()?.closest("li")).toBe(row("C").closest("li"));
   drop();
-  expect(ids()).toEqual(["B", "C", "A", "X"]);
-  await waitFor(() => expect(reorderPinned).toHaveBeenCalledWith({
-    threadId: "A", previousThreadId: "C", nextThreadId: "X",
+  const order = ["B", "C", "A", "X"];
+  expect(ids()).toEqual(order);
+  expect(parseState(window.localStorage.getItem("bb-plugin-sidebar:v1")).pinOrder).toEqual(order);
+  await waitFor(() => expect(write).toHaveBeenCalledWith({
+    key: "sidebar.pinOrder", expectedRevision: 7, value: order,
   }));
-  const saved = { ...threads[0]!, pinSortKey: "a2V", updatedAt: 300 };
-  await act(async () => resolve([threads[1]!, threads[2]!, saved, threads[3]!]));
-  expect(ids()).toEqual(["B", "C", "A", "X"]);
-  threads[0] = saved;
+  expect(reorderPinned).toHaveBeenCalledWith({
+    threadId: "A", previousThreadId: "C", nextThreadId: "X",
+  });
   const List = app.threadLists[0].component;
+  threads[0] = {
+    ...threads[0], pinSortKey: "Z0", updatedAt: 400, latestAttentionAt: 390, status: "active", indicator: "runtime",
+  };
   slot.rerender(<List {...props} />);
-  expect(ids()).toEqual(["B", "C", "A", "X"]);
-  threads[0] = { ...saved, pinSortKey: "Z0", updatedAt: 400 };
+  expect(ids()).toEqual(order);
+  await act(async () => resolve(threads));
+  expect(ids()).toEqual(order);
+  threads[0] = { ...threads[0], pinSortKey: "0", updatedAt: 500, latestAttentionAt: 490, status: "idle" };
   slot.rerender(<List {...props} />);
-  expect(ids()).toEqual(["A", "B", "C", "X"]);
+  expect(ids()).toEqual(order);
   expect(unpin).not.toHaveBeenCalled();
   expect(setParent).not.toHaveBeenCalled();
-  // A fresh mount has no optimistic state, only BB's sort keys.
+
+  // A fresh device with no cached order uses the saved preference.
   slot.unmount();
-  await mount([saved, ...threads.slice(1)]);
-  expect(ids()).toEqual(["B", "C", "A", "X"]);
+  updateState(state => ({ ...state, pinOrder: [] }));
+  await mount(threads, [], write.mock.calls[0][0].value);
+  expect(ids()).toEqual(order);
+  threads.unshift({ ...pin("0", "tools", "0"), pinnedAt: 301 });
+  threads.unshift({ ...pin("1", "tools", "1"), pinnedAt: 300 });
+  slot.rerender(<List {...props} />);
+  expect(ids()).toEqual([...order, "1", "0"]);
+  expect(write).toHaveBeenCalledTimes(1);
 });
 
-it("rolls a failed move to the first slot back without changing pin state", async () => {
+it("renders the cached pin order immediately and keeps a drag made before the first read settles", async () => {
+  const cached = ["B", "A", "C", "X"];
+  updateState(state => ({ ...state, pinOrder: cached }));
+  let release!: () => void;
+  const delay = new Promise<void>(resolve => { release = resolve; });
+  await mount(pins(), [], cached, delay);
+  expect(ids()).toEqual(cached);
+  drag(row("C"), 106);
+  drop();
+  const order = ["C", "B", "A", "X"];
+  expect(ids()).toEqual(order);
+  expect(write).not.toHaveBeenCalled();
+  await act(async () => release());
+  expect(ids()).toEqual(order);
+  expect(write).toHaveBeenCalledWith({
+    key: "sidebar.pinOrder", expectedRevision: 7, value: order,
+  });
+});
+
+it("keeps a saved move when BB rejects the background reorder", async () => {
   reorderPinned.mockRejectedValue(new Error("Order changed"));
   await mount();
   drag(row("C"), 74);
   drop();
-  expect(ids()).toEqual(["C", "A", "B", "X"]);
-  await slot.findByText("Order changed");
+  await act(async () => {});
   expect(reorderPinned).toHaveBeenCalledWith({ threadId: "C", previousThreadId: null, nextThreadId: "A" });
-  expect(ids()).toEqual(["A", "B", "C", "X"]);
+  expect(ids()).toEqual(["C", "A", "B", "X"]);
+  expect(slot.queryByText("Order changed")).toBeNull();
+});
+
+it("keeps hidden pin slots through a drag and follows a newer remote order without echoing it", async () => {
+  const threads = pins();
+  const hidden = { ...pin("H", "market", "h"), isHidden: true };
+  threads.push(hidden);
+  await mount(threads, [], ["A", "H", "B", "C", "X"]);
+  drag(row("C"), 74);
+  drop();
+  await waitFor(() => expect(write).toHaveBeenCalledWith({
+    key: "sidebar.pinOrder", expectedRevision: 7, value: ["C", "H", "A", "B", "X"],
+  }));
+  threads[4] = { ...hidden, isHidden: false };
+  const List = app.threadLists[0].component;
+  slot.rerender(<List {...props} />);
+  expect(ids()).toEqual(["C", "H", "A", "B", "X"]);
+  const remote = ["B", "H", "A", "C", "X"];
+  await slot.behavior.emitRealtime("ui-preferences-changed", {
+    key: "sidebar.pinOrder", revision: 9, value: remote,
+  });
+  await slot.behavior.emitRealtime("ui-preferences-changed", {
+    key: "sidebar.pinOrder", revision: 8, value: [],
+  });
+  expect(ids()).toEqual(remote);
+  expect(write).toHaveBeenCalledTimes(1);
 });
 
 it.each([["a different group", 210], ["an unarmed center", 120], ["outside the list", 300]])(
@@ -209,14 +294,18 @@ it("cancels a project drag with Escape without collapsing or writing", async () 
   expect(header("tools").getAttribute("aria-expanded")).toBe("true");
 });
 
-it("does not offer an edge for a pin whose parent is also pinned", async () => {
+it("reorders a pin under another pin without calling the unsupported BB API", async () => {
   const threads = pins();
   threads[1] = { ...threads[1]!, parentThreadId: "A" };
   await mount(threads);
   drag(row("C"), 106);
-  expect(line()).toBeNull();
+  expect(line()).toBeTruthy();
   drop();
   await act(async () => {});
+  expect(ids()).toEqual(["A", "C", "B", "X"]);
+  expect(write).toHaveBeenCalledWith({
+    key: "sidebar.pinOrder", expectedRevision: 7, value: ["A", "C", "B", "X"],
+  });
   expect(reorderPinned).not.toHaveBeenCalled();
   expect(unpin).not.toHaveBeenCalled();
 });
@@ -238,16 +327,16 @@ it("retains slots for hidden projects and follows newer remote order without wri
 
 it("skips a no-op beside the next visible pin even with interleaved projects", async () => {
   const threads = pins();
-  threads[3] = { ...threads[3]!, pinSortKey: "a0V" };
-  await mount(threads);
+  await mount(threads, [], ["A", "X", "B", "C"]);
   drag(row("A"), 106);
   drop();
   await act(async () => {});
   expect(reorderPinned).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
   expect(ids()).toEqual(["A", "B", "C", "X"]);
 });
 
-it("serializes rapid moves and replays the second over the first acknowledgement", async () => {
+it("serializes BB moves independently of the two saved orders", async () => {
   const threads = pins();
   let resolve!: (rows: typeof threads) => void;
   reorderPinned.mockReturnValueOnce(new Promise(done => { resolve = done; }))
@@ -262,9 +351,12 @@ it("serializes rapid moves and replays the second over the first acknowledgement
   expect(ids()).toEqual(["C", "B", "A", "X"]);
   expect(reorderPinned).toHaveBeenCalledTimes(1);
   await act(async () => resolve([{ ...threads[0]!, pinSortKey: "a2V", updatedAt: 300 }]));
-  await slot.findByText("Second move failed");
+  await waitFor(() => expect(reorderPinned).toHaveBeenCalledTimes(2));
   expect(reorderPinned).toHaveBeenLastCalledWith({
     threadId: "C", previousThreadId: null, nextThreadId: "B",
   });
-  expect(ids()).toEqual(["B", "C", "A", "X"]);
+  expect(ids()).toEqual(["C", "B", "A", "X"]);
+  expect(write).toHaveBeenLastCalledWith({
+    key: "sidebar.pinOrder", expectedRevision: 8, value: ["C", "B", "A", "X"],
+  });
 });

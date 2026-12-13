@@ -81,6 +81,21 @@ describe("request rate of an open sidebar", () => {
     expect(rate.perMinute).toBe(0);
   });
 
+  it("idle with saved project and pin orders", async () => {
+    const handlers = {
+      ...rpc,
+      "uiPreferences.read": async () => ({
+        "sidebar.collapsedSections": { revision: 0, value: [] },
+        "sidebar.collapsedProjects": { revision: 0, value: [] },
+        "sidebar.projectOrder": { revision: 1, value: ["project:p1"] },
+        "sidebar.pinOrder": { revision: 2, value: ["c"] },
+      }),
+    };
+    const rate = await measure(() => advance(60_000), handlers);
+    expect(parseState(window.localStorage.getItem("bb-plugin-sidebar:v1")).pinOrder).toEqual(["c"]);
+    expect(rate.perMinute).toBe(0);
+  });
+
   it("idle without Drive", async () => {
     const rate = await measure(() => advance(60_000), {
       ...rpc, getProjectsDirectory: async () => EMPTY_DIRECTORY,

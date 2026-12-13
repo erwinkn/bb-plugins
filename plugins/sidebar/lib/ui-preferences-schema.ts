@@ -12,6 +12,7 @@ export const SYNCED_KEYS = [
   "sidebar.collapsedSections",
   "sidebar.collapsedProjects",
   "sidebar.projectOrder",
+  "sidebar.pinOrder",
 ] as const;
 export type SyncedKey = (typeof SYNCED_KEYS)[number];
 
@@ -19,6 +20,9 @@ const revision = z.number().check(z.int(), z.nonnegative());
 const collapsedSections = z.array(z.enum(["pinned", "threads"]));
 const collapsedProjects = z.array(z.string().check(z.minLength(1)));
 
+const pinOrder = z
+  .array(z.string().check(z.minLength(1)))
+  .check(z.refine(ids => new Set(ids).size === ids.length));
 const projectOrder = z
   .array(z.string().check(z.regex(/^(project|repo):.+/)))
   .check(z.refine(ids => new Set(ids).size === ids.length));
@@ -29,7 +33,8 @@ const entry = <Schema extends z.ZodMiniType>(value: Schema) =>
 export const syncedPreferencesSchema = z.object({
   "sidebar.collapsedSections": entry(collapsedSections),
   "sidebar.collapsedProjects": entry(collapsedProjects),
-  // Older KV snapshots have only the two collapse preferences.
+  // Older KV snapshots may lack either manual order.
+  "sidebar.pinOrder": z._default(entry(pinOrder), { revision: 0, value: [] }),
   "sidebar.projectOrder": z._default(entry(projectOrder), { revision: 0, value: [] }),
 });
 export type SyncedPreferences = z.infer<typeof syncedPreferencesSchema>;
@@ -47,6 +52,7 @@ export const syncedPreferenceWriteSchema = z.union([
   write("sidebar.collapsedSections", collapsedSections),
   write("sidebar.collapsedProjects", collapsedProjects),
   write("sidebar.projectOrder", projectOrder),
+  write("sidebar.pinOrder", pinOrder),
 ]);
 export type SyncedPreferenceWrite = z.infer<typeof syncedPreferenceWriteSchema>;
 
@@ -58,5 +64,6 @@ export const syncedPreferenceEntrySchema = z.union([
   stored("sidebar.collapsedSections", collapsedSections),
   stored("sidebar.collapsedProjects", collapsedProjects),
   stored("sidebar.projectOrder", projectOrder),
+  stored("sidebar.pinOrder", pinOrder),
 ]);
 export type SyncedPreferenceEntry = z.infer<typeof syncedPreferenceEntrySchema>;

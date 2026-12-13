@@ -76,24 +76,26 @@ describe("status policy", () => {
     expect(statusOf(t, true)).toBe("draft");
     expect(statusOf(t, false)).toBe("done");
   });
-  it("preserves BB's manual order and most recent pins in either sort direction", () => {
+  it("orders pins by addition, creation and binary ID regardless of BB keys or date sort", () => {
     const rows = [
-      thread({ id: "older", isPinned: true, pinnedAt: 10, updatedAt: 600 }),
-      thread({ id: "newer", isPinned: true, pinnedAt: 20, updatedAt: 500 }),
-      thread({ id: "last-key", isPinned: true, pinSortKey: "a" }),
-      thread({ id: "first-key", isPinned: true, pinSortKey: "Z" }),
+      thread({ id: "unknown", isPinned: true, pinSortKey: "A", createdAt: 1 }),
+      thread({ id: "a", isPinned: true, pinnedAt: 20, updatedAt: 700 }),
+      thread({ id: "Z", isPinned: true, pinnedAt: 20, updatedAt: 100 }),
+      thread({ id: "early-created", isPinned: true, pinnedAt: 20, createdAt: 5 }),
+      thread({ id: "oldest-pin", isPinned: true, pinnedAt: 10, pinSortKey: "z" }),
     ];
     for (const direction of ["ascending", "descending"] as const) {
-      const sorted = [...rows].sort((a, b) => compareThreads(a, b, "updated", direction));
-      expect(sorted.map((t) => t.id)).toEqual(["first-key", "last-key", "newer", "older"]);
+      for (const sortBy of ["created", "updated"] as const) {
+        const sorted = [...rows].sort((a, b) => compareThreads(a, b, sortBy, direction));
+        expect(sorted.map(t => t.id)).toEqual(["oldest-pin", "early-created", "Z", "a", "unknown"]);
+      }
     }
   });
-  it("breaks a manual key tie by binary ID even if the newer pin is more active", () => {
-    const rows = [
-      thread({ id: "a", isPinned: true, pinSortKey: "a0", pinnedAt: 50, updatedAt: 700 }),
-      thread({ id: "Z", isPinned: true, pinSortKey: "a0", pinnedAt: 10, updatedAt: 100 }),
-    ];
-    expect(rows.sort(compareThreads).map(row => row.id)).toEqual(["Z", "a"]);
+  it("never uses activity to break a tie between undated pins", () => {
+    const first = thread({ id: "A", isPinned: true });
+    const last = thread({ id: "B", isPinned: true, status: "active", updatedAt: 900, latestAttentionAt: 800 });
+    expect(compareThreads(first, last)).toBeLessThan(0);
+    expect(compareThreads(first, first)).toBe(0);
   });
   it("sorts pins then updated date with a stable tie break", () => {
     const rows = [
@@ -158,6 +160,11 @@ describe("client storage boundary", () => {
     const projectOrder = ["repo:a", null, "project:a", "repo:a", "status:done", "project:", 42];
     expect(parseState(JSON.stringify({ projectOrder })).projectOrder).toEqual(["repo:a", "project:a"]);
     expect(parseState("{}").projectOrder).toEqual([]);
+  });
+  it("keeps unique nonempty pin IDs and defaults old snapshots to addition order", () => {
+    const pinOrder = ["b", null, "", "a", "b", 42];
+    expect(parseState(JSON.stringify({ pinOrder })).pinOrder).toEqual(["b", "a"]);
+    expect(parseState("{}").pinOrder).toEqual([]);
   });
   it("loads old preferences without retaining the removed project filter", () => {
     const state = parseState(
@@ -265,6 +272,7 @@ describe("client storage boundary", () => {
         sortDirection: "descending",
       },
       projectOrder: [],
+      pinOrder: [],
       hidden: ["done"],
       showArchives: false,
       showSnoozed: true,

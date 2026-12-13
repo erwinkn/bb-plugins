@@ -36,6 +36,7 @@ const hostDefaults = (): SyncedPreferences => ({
   "sidebar.collapsedSections": entry([]),
   "sidebar.collapsedProjects": entry([]),
   "sidebar.projectOrder": entry([]),
+  "sidebar.pinOrder": entry([]),
 });
 type Host = SyncedPreferences;
 
@@ -367,7 +368,8 @@ describe("synced sidebar preferences", () => {
     expect(writes(slot)).toHaveLength(1);
   });
 
-  it("keeps a second project drop when realtime echoes the first before its acknowledgement", async () => {
+  it.each(["projectOrder", "pinOrder"] as const)("keeps a second %s drop when realtime echoes the first before its acknowledgement", async field => {
+    const key = `sidebar.${field}` as const;
     const host = hostDefaults();
     let release!: () => void;
     const holdWrite: { current: ((entry: SyncedPreferenceEntry) => Promise<SyncedPreferenceEntry>) | null } = {
@@ -378,19 +380,19 @@ describe("synced sidebar preferences", () => {
     };
     const slot = mount(host, { holdWrite });
     await settle();
-    const first = ["repo:project-2", "repo:project-1"];
+    const first = field === "pinOrder" ? ["b", "a"] : ["repo:project-2", "repo:project-1"];
     const second = [...first].reverse();
-    act(() => updateState(state => ({ ...state, projectOrder: first })));
+    act(() => updateState(state => ({ ...state, [field]: first })));
     await waitFor(() => expect(writes(slot)).toHaveLength(1));
-    act(() => updateState(state => ({ ...state, projectOrder: second })));
+    act(() => updateState(state => ({ ...state, [field]: second })));
     await slot.behavior.emitRealtime("ui-preferences-changed", {
-      key: "sidebar.projectOrder", revision: 2, value: first,
+      key, revision: 2, value: first,
     });
-    const whilePending = current().projectOrder;
+    const whilePending = current()[field];
     await act(async () => release());
     await settle();
     expect(whilePending).toEqual(second);
-    expect(host["sidebar.projectOrder"]).toEqual(entry(second, 3));
+    expect(host[key]).toEqual(entry(second, 3));
     expect(writes(slot)).toHaveLength(2);
   });
 

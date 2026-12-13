@@ -102,18 +102,16 @@ export function compareThreads(
   b: PluginSidebarThread,
   sortBy: SortBy = "updated",
   direction: SortDirection = "descending",
+  pinRank?: ReadonlyMap<string, number>,
 ): number {
-  // reorderPinned changes only pinSortKey. BB's server orders keyed
-  // pins by binary key, then binary thread ID, even when timestamps differ.
+  // BB's pinSortKey can change independently of the sidebar's saved order.
   if (a.isPinned && b.isPinned) {
-    if (a.pinSortKey !== null && b.pinSortKey !== null) {
-      if (a.pinSortKey !== b.pinSortKey) return a.pinSortKey < b.pinSortKey ? -1 : 1;
-      return a.id === b.id ? 0 : a.id < b.id ? -1 : 1;
-    }
-    if (a.pinSortKey !== null) return -1;
-    if (b.pinSortKey !== null) return 1;
-    // Legacy pins without keys retain their most-recently-pinned order.
-    if (a.pinnedAt !== b.pinnedAt) return (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0);
+    return (
+      (pinRank?.get(a.id) ?? Infinity) - (pinRank?.get(b.id) ?? Infinity) ||
+      (a.pinnedAt ?? Infinity) - (b.pinnedAt ?? Infinity) ||
+      a.createdAt - b.createdAt ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    );
   }
   const delta = sortTime(a, sortBy) - sortTime(b, sortBy);
   // Pins lead in both directions; only the date order flips.

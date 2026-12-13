@@ -70,7 +70,10 @@ export function buildThreadTree(
   rows: { thread: PluginSidebarThread; status: Status }[],
   sortBy: SortBy,
   direction: SortDirection = "descending",
-  { pinsAsRoots = false }: { pinsAsRoots?: boolean } = {},
+  { pinsAsRoots = false, pinOrder }: {
+    pinsAsRoots?: boolean;
+    pinOrder?: readonly string[];
+  } = {},
 ): ThreadNode[] {
   const nodes = new Map<string, ThreadNode>(
     rows.map((row) => [row.thread.id, { ...row, children: [] }]),
@@ -90,9 +93,12 @@ export function buildThreadTree(
       roots.push(node);
     }
   }
+  const pinRank = pinOrder?.length
+    ? new Map(pinOrder.map((id, index) => [id, index]))
+    : undefined;
   const sort = (siblings: ThreadNode[]) => {
     siblings.sort((a, b) =>
-      compareThreads(a.thread, b.thread, sortBy, direction),
+      compareThreads(a.thread, b.thread, sortBy, direction, pinRank),
     );
     for (const node of siblings) sort(node.children);
   };

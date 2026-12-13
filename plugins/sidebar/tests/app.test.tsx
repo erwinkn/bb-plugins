@@ -283,7 +283,7 @@ describe("activity sidebar", () => {
     expect(slot.queryByRole("region", { name: "Pinned" })).toBeNull();
   });
 
-  it("lists No project last, above Archived, in Project view", async () => {
+  it("keeps BB list order with No project last, above Archived, in Project view", async () => {
     updateState((state) => ({
       ...state,
       listing: { ...state.listing, groupBy: "project" },
@@ -307,7 +307,7 @@ describe("activity sidebar", () => {
     await slot.findByRole("region", { name: "Archived" });
     expect(
       groupRegions(slot).map((region) => region.getAttribute("aria-label")),
-    ).toEqual(["Alpha", "Zeta", "No project", "Archived"]);
+    ).toEqual(["Zeta", "Alpha", "No project", "Archived"]);
   });
 
   it("uses a single-line row under No project", () => {

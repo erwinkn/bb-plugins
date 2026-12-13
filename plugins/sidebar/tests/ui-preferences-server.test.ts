@@ -29,6 +29,7 @@ describe("synced UI preferences API", () => {
         h.harness.behavior.callRpc("uiPreferences.read", null),
       ).resolves.toEqual({
         "sidebar.projectOrder": entry([], 0),
+        "sidebar.pinOrder": entry([], 0),
         "sidebar.collapsedSections": entry(["threads"]),
         "sidebar.collapsedProjects": entry(["project-2"]),
       });
@@ -51,6 +52,7 @@ describe("synced UI preferences API", () => {
       expect(stored).toEqual({ key, value, revision: 1 });
       expect(await h.harness.callRpc("uiPreferences.read", null)).toEqual({
         [key]: entry(value),
+        "sidebar.pinOrder": entry([], 0),
         "sidebar.collapsedProjects": entry(["dev"], 7),
         "sidebar.collapsedSections": entry(["threads"], 3),
       });
@@ -66,12 +68,43 @@ describe("synced UI preferences API", () => {
     }
   });
 
+  it("adds revisioned pin order to existing project preferences and restores it on reload", async () => {
+    let h = host();
+    const projectOrder = entry(["repo:p"], 7);
+    await h.bb.storage.kv.set("ui-preferences", {
+      "sidebar.projectOrder": projectOrder,
+      "sidebar.collapsedProjects": entry([]),
+      "sidebar.collapsedSections": entry([]),
+    });
+    plugin(h.bb);
+    try {
+      const key = "sidebar.pinOrder";
+      const value = ["c", "a", "b"];
+      const stored = await h.harness.callRpc("uiPreferences.write", { key, value, expectedRevision: 0 });
+      expect(stored).toEqual({ key, value, revision: 1 });
+      expect(h.harness.inspection.realtimeSignals).toEqual([
+        { channel: "ui-preferences-changed", payload: stored },
+      ]);
+      h = await h.harness.lifecycle.reload(plugin);
+      expect(await h.harness.callRpc("uiPreferences.read", null)).toMatchObject({
+        [key]: entry(value), "sidebar.projectOrder": projectOrder,
+      });
+      for (const invalid of [["a", "a"], [""], [42]])
+        await expect(h.harness.callRpc("uiPreferences.write", {
+          key, value: invalid, expectedRevision: 1,
+        })).rejects.toThrow();
+    } finally {
+      await h.harness.dispose();
+    }
+  });
+
   it("seeds missing keys at revision zero and accepts one writer per revision", async () => {
     const h = host({});
     plugin(h.bb);
     try {
       expect(await h.harness.callRpc("uiPreferences.read", null)).toEqual({
         "sidebar.projectOrder": entry([], 0),
+        "sidebar.pinOrder": entry([], 0),
         "sidebar.collapsedSections": entry([], 0),
         "sidebar.collapsedProjects": entry([], 0),
       });
@@ -96,6 +129,7 @@ describe("synced UI preferences API", () => {
     try {
       expect(await h.harness.callRpc("uiPreferences.read", null)).toEqual({
         "sidebar.projectOrder": entry([], 0),
+        "sidebar.pinOrder": entry([], 0),
         "sidebar.collapsedSections": entry([], 0),
         "sidebar.collapsedProjects": entry([], 0),
       });

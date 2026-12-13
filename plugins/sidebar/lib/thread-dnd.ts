@@ -93,7 +93,16 @@ export interface Insertion {
   edge: "before" | "after";
 }
 
-/** The same move applies to the visible project list and BB's global pin list. */
+// Keep saved slots for temporarily absent projects and pins (e.g. snoozed
+// threads). Newly visible IDs can extend the order beyond those saved slots.
+export function mergeVisibleOrder(saved: readonly string[], visible: readonly string[]) {
+  const present = new Set(visible);
+  let index = 0;
+  const order = saved.map(id => present.has(id) ? visible[index++]! : id);
+  return [...order, ...visible.slice(index)];
+}
+
+/** The same move applies to the visible project list and the global pin list. */
 export function insertAtEdge<T>(
   items: T[], move: Insertion, id: (item: T) => string,
 ): T[] {

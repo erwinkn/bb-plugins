@@ -17,6 +17,7 @@ export interface ThreadListing {
 export interface ClientState {
   listing: ThreadListing;
   projectOrder: string[];
+  pinOrder: string[];
   hidden: Status[];
   showArchives: boolean;
   showSnoozed: boolean;
@@ -34,6 +35,7 @@ export const DEFAULT_LISTING: ThreadListing = {
 const DEFAULT: ClientState = {
   listing: DEFAULT_LISTING,
   projectOrder: [],
+  pinOrder: [],
   hidden: [],
   showArchives: false,
   showSnoozed: true,
@@ -67,6 +69,7 @@ export function parseState(raw: string | null): ClientState {
     return {
       listing: parseListing(value.listing),
       projectOrder: strings(value.projectOrder).filter((id) => /^(project|repo):.+/.test(id)),
+      pinOrder: strings(value.pinOrder).filter(Boolean),
       hidden: strings(value.hidden).filter((s): s is Status =>
         STATUSES.includes(s as Status),
       ),

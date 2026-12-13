@@ -135,6 +135,17 @@ describe("snooze presets settings", () => {
 });
 
 describe("sidebar display settings", () => {
+  it("resets a custom pin order even when all other display settings are at defaults", () => {
+    updateState(state => ({ ...state, pinOrder: ["b", "a"] }));
+    const slot = renderSlot(displaySection, {}, {});
+    mounted.push(slot);
+    const reset = slot.getByRole("button", { name: "Reset display defaults" });
+    expect(reset.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(reset);
+    expect(parseState(window.localStorage.getItem("bb-plugin-sidebar:v1")).pinOrder).toEqual([]);
+    expect(reset.hasAttribute("disabled")).toBe(true);
+  });
+
   it("is registered as a settings section and updates live client preferences", () => {
     expect(displaySection.title).toBe("Display");
     const slot = renderSlot(displaySection, {}, {});

@@ -144,6 +144,7 @@ export function SidebarDisplaySettings() {
     listing.sortDirection === DEFAULT_LISTING.sortDirection &&
     state.hidden.length === 0 &&
     state.projectOrder.length === 0 &&
+    state.pinOrder.length === 0 &&
     state.showSnoozed === true &&
     state.showArchives === false;
 
@@ -153,6 +154,7 @@ export function SidebarDisplaySettings() {
       listing: { ...DEFAULT_LISTING },
       hidden: [],
       projectOrder: [],
+      pinOrder: [],
       showSnoozed: true,
       showArchives: false,
     }));
@@ -179,7 +181,7 @@ export function SidebarDisplaySettings() {
       </SettingsRow>
       <SettingsRow
         label="Sort threads by"
-        description="Timestamp used to order threads."
+        description="Timestamp used to order unpinned threads."
       >
         <Segmented
           label="Sort threads by"
@@ -193,7 +195,7 @@ export function SidebarDisplaySettings() {
       </SettingsRow>
       <SettingsRow
         label="Sort direction"
-        description="Order within the thread list and its groups."
+        description="Projects and pins keep their positions."
       >
         <Segmented
           label="Sort direction"
@@ -264,7 +266,7 @@ export function SidebarDisplaySettings() {
       </SettingsRow>
       <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/30 px-4 py-3">
         <span className="text-xs text-muted-foreground">
-          Project order syncs across devices. Other settings stay on this device.
+          Project and pin order sync across devices. Other settings stay on this device.
         </span>
         <button
           type="button"

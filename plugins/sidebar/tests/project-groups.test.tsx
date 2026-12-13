@@ -69,7 +69,7 @@ afterEach(() => {
 it("resolves root overrides before repository membership and keeps all pins ahead of sorted one-offs", async () => {
   mount();
   await slot.findByRole("region", { name: "Equisafe" });
-  expect(regions()).toEqual(["Equisafe", "pulse-ui", "BB"]);
+  expect(regions()).toEqual(["Equisafe", "BB", "pulse-ui"]);
   expect(ids("Equisafe")).toEqual(["lead", "ops", "override", "stale", "plain"]);
   expect(ids("BB")).toEqual(["bb"]);
   expect(ids("pulse-ui")).toEqual(["solo"]);
@@ -165,4 +165,49 @@ it("draws the cached directory immediately, follows a push and falls back withou
   expect(ids("plugins")).toEqual(["override", "bb"]);
   expect(slot.getByText("New thread draft")).toBeTruthy();
   expect(slot.queryByRole("alert")).toBeNull();
+});
+
+it("keeps Drive and BB addition order through activity, status and pin changes", async () => {
+  const threads = [
+    thread({ id: "solo", projectId: "p", updatedAt: 500 }),
+    thread({ id: "one", projectId: "plugins", updatedAt: 300 }),
+    thread({ id: "two", projectId: "plugins", updatedAt: 200 }),
+    thread({ id: "first", projectId: "market", updatedAt: 100 }),
+  ];
+  const List = app.threadLists[0].component;
+  mount(threads);
+  await slot.findByRole("region", { name: "Equisafe" });
+  const expected = ["Equisafe", "BB", "pulse-ui"];
+  expect(regions()).toEqual(expected);
+  expect(ids("BB")).toEqual(["one", "two"]);
+  threads[2] = { ...threads[2], latestAttentionAt: 800, updatedAt: 900, status: "active", indicator: "runtime" };
+  slot.rerender(<List {...props} />);
+  expect(ids("BB")).toEqual(["two", "one"]);
+  expect(regions()).toEqual(expected);
+  for (const isPinned of [true, false]) {
+    threads[0] = { ...threads[0], isPinned, pinnedAt: isPinned ? 1000 : null };
+    slot.rerender(<List {...props} />);
+    expect(!!row("solo")?.closest('[aria-label="Pinned threads"]')).toBe(isPinned);
+    expect(regions()).toEqual(expected);
+  }
+});
+
+it("inserts new Drive groups before standalone repos, preserving both lists' order", async () => {
+  const threads = ["p", "plugins", "dev", "market"].map(projectId =>
+    thread({ projectId, id: projectId }),
+  );
+  const read = vi.fn().mockResolvedValueOnce({
+    ...directory, projects: [{ ...directory.projects[0], repoIds: ["market"] }],
+  }).mockResolvedValue({
+    ...directory, projects: [
+      { ...directory.projects[0], repoIds: ["market"] },
+      directory.projects[1],
+    ],
+  });
+  mount(threads, read);
+  await slot.findByRole("region", { name: "Equisafe" });
+  expect(regions()).toEqual(["Equisafe", "dev", "plugins", "pulse-ui"]);
+  await slot.behavior.emitRealtime("projects-changed", {});
+  await slot.findByRole("region", { name: "BB" });
+  expect(regions()).toEqual(["Equisafe", "BB", "dev", "pulse-ui"]);
 });

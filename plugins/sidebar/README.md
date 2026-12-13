@@ -41,14 +41,11 @@ separate **Pinned** section. Archived and then Snoozed appear below the
 active groups when enabled and populated. Both start collapsed.
 
 Drag a project header to the upper or lower half of another group. A line
-marks where the group will land. The order syncs across devices. New groups
-follow the saved groups in their usual order. **Reset display defaults** in
-Settings → Display clears the custom order.
-
-Drag a pin to the upper or lower edge of another pin in its group to
-reorder it. BB saves one pin order across projects. A pin directly under
-another pinned thread has its own row, but BB excludes it from reordering.
-Hold over the center of a row to nest instead.
+marks where the group will land. Drag a pin to the upper or lower edge of
+another pin in its group to reorder it. Hold over the center of a row to
+nest instead. The sidebar saves one pin order across projects. Both orders
+sync across devices. **Reset display defaults** in Settings → Display
+clears both custom orders.
 
 **Mark all as read** appears in a thread's context menu when a listed thread
 is unread or back from snooze. It marks those threads read in BB, four at a
@@ -107,19 +104,22 @@ Unpinned regular descendants stay with the pin regardless of status or
 repository. Status filters leave pinned families visible.
 **Settings → Display** offers **Date updated**
 (the default) and **Date created**, and **Newest first** (the
-default) or **Oldest first**. The choice applies in
+default) or **Oldest first**. The choice applies to unpinned threads in
 every grouping and stays when you reload.
 "Date updated" is a thread's last activity, the time it shows: for a root
 thread, BB's `latestAttentionAt` (a turn finishing, a run failing), which BB's
 own list sorts by; a child, which BB never stamps that way, uses `updatedAt`.
 `updatedAt` alone would move a thread whenever it is read, pinned or renamed,
 so opening an unread thread made it jump to the top. A snooze that ended
-counts as activity at its wake time until the thread is opened. Pinned
-threads follow BB's manual sort keys in binary order, with thread ID breaking
-ties. Older pins without keys follow in most recently pinned order. By
-default, groups with pins come first. Within each set, groups sort by their
-most recent activity or creation date, including descendants, in the chosen
-direction. **No project** comes last unless manually positioned.
+counts as activity at its wake time until the thread is opened.
+
+Manually ordered projects come first. The remaining projects follow Drive's
+list order, then BB's repository list order, with **No project** last.
+Pins follow their saved order, then the order in which you pinned them,
+earliest first. Thread creation time and ID break ties. Activity, status
+changes and pin counts never move projects or pins. A hidden or snoozed
+item keeps its saved position when you reorder the others.
+
 Children appear below their parent, with an inset arrow inside each child row
 instead of a connecting line outside the rows. Children start collapsed.
 The chevron reveals up to three children or folds them again. On every parent,
@@ -161,13 +161,14 @@ New-thread drafts have no thread timestamp. In Project and Status views
 they follow the dated threads in their group. Grouping and sorting leave the
 threads themselves unchanged.
 
-The Sidebar plugin stores project order and collapse state in its own KV,
+The Sidebar plugin stores project order, pin order and collapse state in its own KV,
 shared across clients. On first use it imports the two collapse preferences
 and their revisions from older BB hosts. Missing keys start empty at revision zero.
 
 | Plugin setting | Preference |
 | --- | --- |
 | Project order | Drive `project:<id>` and standalone `repo:<id>` keys in `sidebar.projectOrder` |
+| Pin order | Thread IDs in `sidebar.pinOrder` |
 | Pinned collapsed | `pinned` in `sidebar.collapsedSections` |
 | Repository collapsed | the project id in `sidebar.collapsedProjects` |
 
