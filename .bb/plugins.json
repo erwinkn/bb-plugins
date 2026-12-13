@@ -38,6 +38,10 @@
     {
       "name": "pr-watch",
       "source": "./plugins/pr-watch"
+    },
+    {
+      "name": "drive",
+      "source": "./plugins/drive"
     }
   ]
 }
