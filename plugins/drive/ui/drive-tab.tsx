@@ -2,13 +2,12 @@ import {
   experimental_Icon as Icon,
   experimental_usePluginId,
   useRealtime,
-  useRealtimeConnectionState,
   useRpc,
 } from "@get-bb/plugin-sdk/app";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
-import { fileQuery, listQuery, queryKeys, scopesQuery, type Api } from "../lib/queries";
+import { fileQuery, listQuery, queryKeys, scopesQuery, useDriveSync, type Api, type Target } from "../lib/queries";
 import { refresh } from "../lib/query";
 import { ancestors, buildTree, filterEntries } from "../lib/tree";
 import type { DriveChange, contract } from "../shared/contract";
@@ -38,12 +37,25 @@ export function DriveTab({ threadId }: { threadId: string }) {
   const client = useQueryClient();
   const pluginId = experimental_usePluginId();
   const scopes = useQuery(scopesQuery(api, threadId));
-  const hasProject = Boolean(scopes.data?.projectId);
   const [chosen, setChosen] = useState<DriveScope>("thread");
+  const [dirty, setDirty] = useState(false);
+  // Keep the old editor mounted while the user has unsaved text. The server refuses
+  // requests pinned to a former drive, even before a change signal reaches the tab.
+  const [lastScopes, setLastScopes] = useState(scopes.data);
+  const reassigned = lastScopes?.projectId !== scopes.data?.projectId;
+  const holdingDraft = reassigned && dirty && chosen === "project";
+  const current = holdingDraft ? lastScopes : scopes.data;
+  const projectId = current?.projectId;
+  const projectName = current?.isCrossRepoProject ? current.projectName : null;
+  const hasProject = !!projectId;
   const scope: DriveScope = chosen === "project" && hasProject ? "project" : "thread";
+  const targets = useMemo<Record<DriveScope, Target>>(() => ({
+    thread: { threadId, scope: "thread" },
+    project: { threadId, scope: "project", ...(projectId && { expectedProjectId: projectId }) },
+  }), [threadId, projectId]);
   const lists = {
-    thread: useQuery(listQuery(api, threadId, "thread")),
-    project: useQuery(listQuery(api, threadId, "project", hasProject)),
+    thread: useQuery(listQuery(api, targets.thread)),
+    project: useQuery(listQuery(api, targets.project)),
   };
   const list = lists[scope];
 
@@ -63,15 +75,29 @@ export function DriveTab({ threadId }: { threadId: string }) {
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
   /** A file just created, to open in the editor. */
   const [editOnOpen, setEditOnOpen] = useState<{ scope: DriveScope; path: string } | null>(null);
-  const [dirty, setDirty] = useState(false);
+  if (lastScopes !== scopes.data && !holdingDraft) {
+    setLastScopes(scopes.data);
+    if (reassigned) {
+      setViews({ ...views, project: emptyView() });
+      if (editOnOpen?.scope === "project") setEditOnOpen(null);
+      if (chosen === "project") {
+        setCopied(false);
+        setPrompt(null);
+        setError(null);
+        setSearch("");
+        if (!hasProject) setChosen("thread");
+      }
+    }
+  }
   const draftRevision = useRef(0);
   const onDraftChange = useCallback((dirty: boolean) => {
     draftRevision.current++;
     setDirty(dirty);
   }, []);
   // What async work finishing later must see: the drive shown and unsaved edits now, not at its start.
-  const live = useRef({ scope: "thread" as DriveScope, dirty: false });
-  live.current = { scope, dirty };
+  const live = useRef({ scope, dirty, targets });
+  live.current = { scope, dirty, targets };
+  const stillAssigned = (target: Target) => live.current.targets[target.scope].expectedProjectId === target.expectedProjectId;
   const upload = useRef<HTMLInputElement>(null);
   const treePane = useRef<HTMLDivElement>(null);
   const returnToTree = useRef(false);
@@ -91,21 +117,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
     refresh(client, queryKeys.list(threadId, changed));
     refresh(client, queryKeys.files(threadId, changed));
   });
-  // Signals sent while the connection was down were missed: read everything again on reconnect.
-  const connection = useRealtimeConnectionState();
-  const wasConnected = useRef<boolean | null>(null);
-  useEffect(() => {
-    if (connection !== "connected") {
-      if (wasConnected.current) wasConnected.current = false;
-      return;
-    }
-    if (wasConnected.current === false) {
-      refresh(client, queryKeys.list(threadId, "thread"));
-      refresh(client, queryKeys.list(threadId, "project"));
-      refresh(client, ["file", threadId]);
-    }
-    wasConnected.current = true;
-  }, [connection, client, threadId]);
+  useDriveSync();
 
   const entries = list.data?.entries ?? [];
   const tree = useMemo(() => buildTree(entries), [entries]);
@@ -119,7 +131,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
     setCollapsedMatches(new Set());
   };
   const fileCount = (s: DriveScope) => lists[s].data?.entries.filter((e) => e.kind === "file").length;
-  const rootPath = (scope === "thread" ? scopes.data?.threadPath : scopes.data?.projectPath) ?? list.data?.rootPath ?? "";
+  const rootPath = (scope === "thread" ? scopes.data?.threadPath : current?.projectPath) ?? list.data?.rootPath ?? "";
 
   const rawUrl = useCallback(
     (path: string, download = false) =>
@@ -127,9 +139,10 @@ export function DriveTab({ threadId }: { threadId: string }) {
         threadId,
         scope,
         path,
+        ...(scope === "project" && projectId ? { expectedProjectId: projectId } : {}),
         ...(download ? { download: "1" } : {}),
       })}`,
-    [pluginId, threadId, scope],
+    [pluginId, threadId, scope, projectId],
   );
 
   /** Whether the open file's unsaved edits may go: none, or the user says so. */
@@ -157,7 +170,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
       return { ...v, folder: closing ? parentOf(path) : path, expanded };
     });
   };
-  const prefetch = (path: string) => void client.prefetchQuery(fileQuery(api, threadId, scope, path));
+  const prefetch = (path: string) => void client.prefetchQuery(fileQuery(api, targets[scope], path));
   const switchScope = (next: DriveScope) => {
     if (next === scope || !leave()) return;
     setChosen(next);
@@ -172,17 +185,19 @@ export function DriveTab({ threadId }: { threadId: string }) {
     refresh(client, queryKeys.files(threadId, target));
   };
   const change = useMutation({
-    mutationFn: ({ scope, change }: { scope: DriveScope; change: DriveChange }) =>
-      api.call("change", { threadId, scope, change }),
-    onSuccess: (_, { scope }) => changed(scope),
+    mutationFn: ({ target, change }: { target: Target; change: DriveChange }) =>
+      api.call("change", { ...target, change }),
+    onSuccess: (_, { target }) => changed(target.scope),
     onError: (e) => setError((e as Error).message),
   });
   const create = useMutation({
-    mutationFn: ({ scope, path }: { scope: DriveScope; path: string; revision: number }) =>
-      api.call("save", { threadId, scope, path, text: "", base: null }),
-    onSuccess: (result, { scope, path, revision }) => {
+    mutationFn: ({ target, path }: { target: Target; path: string; revision: number }) =>
+      api.call("save", { ...target, path, text: "", base: null }),
+    onSuccess: (result, { target, path, revision }) => {
+      if (!stillAssigned(target)) return;
+      const { scope } = target;
       if ("conflict" in result) return setError(`${path} already exists.`);
-      client.setQueryData(queryKeys.file(threadId, scope, path), result.saved);
+      client.setQueryData(queryKeys.file(target, path), result.saved);
       changed(scope);
       // Opening the new file must not discard edits made while its creation was pending.
       if (live.current.scope === scope && live.current.dirty && revision !== draftRevision.current) return;
@@ -197,23 +212,25 @@ export function DriveTab({ threadId }: { threadId: string }) {
     if (!prompt || create.isPending || change.isPending) return;
     const value = prompt.value.trim().replace(/^\/+|\/+$/gu, "");
     if (!value) return;
-    const target = scope;
+    const target = targets[scope];
     setError(null);
     try {
       if (prompt.kind === "file") {
         if (!leave()) return;
         // A name already taken keeps the prompt open to pick another.
-        if ("conflict" in (await create.mutateAsync({ scope: target, path: value, revision: draftRevision.current }))) return;
+        if ("conflict" in (await create.mutateAsync({ target, path: value, revision: draftRevision.current }))) return;
       } else if (prompt.kind === "folder") {
-        await change.mutateAsync({ scope: target, change: { kind: "mkdir", path: value } });
-        setView(target, (v) => ({ ...v, folder: value, expanded: new Set([...v.expanded, ...ancestors(value), value]) }));
+        await change.mutateAsync({ target, change: { kind: "mkdir", path: value } });
+        if (!stillAssigned(target)) return;
+        setView(scope, (v) => ({ ...v, folder: value, expanded: new Set([...v.expanded, ...ancestors(value), value]) }));
       } else {
         const { from } = prompt;
         if (value === from) return setPrompt(null);
         // Renaming the open file with unsaved edits would drop them: the editor reopens on the new path.
         if (from === view.selected && !leave()) return;
-        await change.mutateAsync({ scope: target, change: { kind: "move", from, to: value } });
-        setView(target, (v) => ({
+        await change.mutateAsync({ target, change: { kind: "move", from, to: value } });
+        if (!stillAssigned(target)) return;
+        setView(scope, (v) => ({
           ...(v.selected === from ? opened(v, value) : v),
           folder: parentOf(value),
           expanded: new Set([...v.expanded, ...ancestors(value)]),
@@ -227,10 +244,11 @@ export function DriveTab({ threadId }: { threadId: string }) {
 
   const remove = async (path: string) => {
     if (!window.confirm(`Delete ${path}? This can't be undone.`)) return;
-    const target = scope;
+    const target = targets[scope];
     try {
-      await change.mutateAsync({ scope: target, change: { kind: "delete", path } });
-      setView(target, (v) => ({ ...v, selected: v.selected === path ? null : v.selected }));
+      await change.mutateAsync({ target, change: { kind: "delete", path } });
+      if (!stillAssigned(target)) return;
+      setView(scope, (v) => ({ ...v, selected: v.selected === path ? null : v.selected }));
     } catch {
       // Shown by the mutation's onError.
     }
@@ -238,7 +256,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
 
   const uploadFiles = async (files: FileList | null) => {
     if (!files?.length) return;
-    const target = scope;
+    const target = targets[scope];
     const folder = view.folder;
     setError(null);
     let last: string | null = null;
@@ -252,7 +270,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
       const exists = entries.some((e) => e.path === path);
       if (exists && !window.confirm(`${path} already exists. Replace it?`)) continue;
       try {
-        await change.mutateAsync({ scope: target, change: { kind: "upload", path, base64, replace: exists } });
+        await change.mutateAsync({ target, change: { kind: "upload", path, base64, replace: exists } });
         last = path;
       } catch {
         // Shown by the mutation's onError.
@@ -261,7 +279,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
     if (upload.current) upload.current.value = "";
     // Opens the last upload only where nothing would be lost: same drive still shown, no unsaved edits.
     const shown = last;
-    if (shown && live.current.scope === target && !live.current.dirty) setView(target, (v) => opened(v, shown));
+    if (shown && stillAssigned(target) && live.current.scope === scope && !live.current.dirty) setView(scope, (v) => opened(v, shown));
   };
 
   const copyPath = async () => {
@@ -301,6 +319,11 @@ export function DriveTab({ threadId }: { threadId: string }) {
           <ToolButton icon="CircleX" label="Cancel" onClick={() => setPrompt(null)} />
         </form>
       )}
+      {holdingDraft && (
+        <div role="alert" className="border-b border-border bg-muted px-3 py-2 text-xs">
+          This thread changed projects. Copy your edits before discarding this draft to switch drives.
+        </div>
+      )}
       {error && (
         <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-border bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
           <span className="min-w-0 flex-1 break-words">{error}</span>
@@ -320,9 +343,11 @@ export function DriveTab({ threadId }: { threadId: string }) {
               { value: "thread", label: <>Thread {count("thread")}</>, title: "Shared by the root thread and its children" },
               {
                 value: "project",
-                label: <>Project {count("project")}</>,
+                label: projectName
+                  ? <span className="max-w-32 truncate">Project · {projectName}</span>
+                  : <>Project {count("project")}</>,
                 disabled: !hasProject,
-                title: hasProject ? "Shared by every thread in this project" : "This thread has no project",
+                title: projectName ? `Project Drive · ${projectName}` : hasProject ? "Shared by every thread in this project" : "This thread has no project",
               },
             ]}
           />
@@ -421,8 +446,7 @@ export function DriveTab({ threadId }: { threadId: string }) {
             <FileView
               key={`${threadId}:${scope}:${view.selected}`}
               api={api}
-              threadId={threadId}
-              scope={scope}
+              target={targets[scope]}
               path={view.selected}
               rawUrl={rawUrl}
               editOnOpen={editOnOpen?.scope === scope && editOnOpen.path === view.selected}

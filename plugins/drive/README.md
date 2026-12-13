@@ -5,12 +5,23 @@ Two shared folders for every thread, outside git:
 - **Thread Drive**: the root thread's BB storage folder, `<dataDir>/thread-storage/<rootThreadId>/`.
   The root is found by following `parentThreadId` up (at most 20 hops), so a coordinator and every
   child and grandchild it spawns share one folder.
-- **Project Drive**: `<dataDir>/project-drives/<projectId>/`, shared by every thread of the BB
-  project: lasting plans, docs, designs and decisions.
+- **Project Drive**: `<dataDir>/project-drives/<projectId>/`, shared across the repos in a Project.
+  A standalone repo keeps its own folder under its BB project ID.
 
 Agents use them with their normal file tools. Every thread's instructions name both folders and
 list their top level (at most 12 names in 400 characters, dotfiles hidden). The **Drive** tab
 beside each thread browses, previews and edits them.
+
+## Projects
+
+In **Settings → Drive → Projects**, create a Project, choose its repos and add optional
+context for agents. The ID names the folder, so editing the display name keeps the same files.
+Claiming a repo moves its membership. Deleting a Project clears its assignments. Neither action
+moves or deletes any files. Reusing an ID opens the same folder again.
+
+A root thread assignment applies to the whole family. Without one, a thread uses its own
+assignment, then its repo’s Project. The [CLI guide](skills/drive-projects/SKILL.md) covers
+scripting, appearance overrides and clearing assignments.
 
 ## The tab
 
@@ -25,7 +36,17 @@ beside each thread browses, previews and edits them.
 
 ## Server
 
-- RPC (`shared/contract.ts`): `resolveScopes`, `list`, `read`, `save`, `change`.
+- Drive owns `<dataDir>/plugins/drive/projects.json`. Use the CLI or RPC to update it.
+  Writes are serialized, validated and atomically renamed. The plugin caches the last
+  committed snapshot in memory.
+- `listProjects` and local `GET /api/v1/plugins/drive/http/projects` return
+  `{ version: 1, projects, threadProjects, threadAppearance }`. The schema is in
+  [shared/projects.ts](shared/projects.ts). `listBbRepos` supplies the Settings picker.
+- `saveProject` takes a full Project, `deleteProject` takes `{ id }`, and
+  `setThreadProject` and `setThreadAppearance` take a thread ID and the overrides.
+  Each returns the updated registry. Changes publish `drive-projects-changed` and
+  notify Sidebar via its `projectsChanged` RPC when available.
+- File RPCs (`shared/contract.ts`): `resolveScopes`, `list`, `read`, `save`, `change`.
 - `GET /api/v1/plugins/drive/http/raw?threadId=&scope=&path=[&download=1]` (auth `local`).
   Only images are served inline; everything else is an attachment, and every response carries a
   sandbox CSP and `nosniff`.

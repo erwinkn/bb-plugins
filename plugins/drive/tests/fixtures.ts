@@ -6,6 +6,8 @@ export const scopes = {
   rootThreadId: "thr_root",
   threadPath: "/data/thread-storage/thr_root",
   projectId: "prj_1",
+  projectName: "Market",
+  isCrossRepoProject: false,
   projectPath: "/data/project-drives/prj_1",
 };
 

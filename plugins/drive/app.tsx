@@ -2,6 +2,7 @@ import { definePluginApp, type ExperimentalThreadTabProps } from "@get-bb/plugin
 import { QueryClientProvider } from "@tanstack/react-query";
 
 import { driveQueryClient } from "./lib/query";
+import { ProjectsSettings } from "./ui/projects-settings";
 import { DriveTab } from "./ui/drive-tab";
 
 function DrivePanel({ threadId }: ExperimentalThreadTabProps) {
@@ -13,6 +14,16 @@ function DrivePanel({ threadId }: ExperimentalThreadTabProps) {
 }
 
 export default definePluginApp((app) => {
+  app.slots.settingsSection({
+    id: "projects",
+    title: "Projects",
+    description: "Group repos to share a Project Drive and give their threads the same project context.",
+    component: () => (
+      <QueryClientProvider client={driveQueryClient()}>
+        <ProjectsSettings />
+      </QueryClientProvider>
+    ),
+  });
   app.slots.experimental_tab({
     id: "drive",
     context: { kind: "thread" },

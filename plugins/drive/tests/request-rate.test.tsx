@@ -98,6 +98,15 @@ describe("request rate of an open Drive tab", () => {
     expect(rate).toEqual({ list: 2 });
   });
 
+  it("coalesces a burst of registry changes into one scope read without refetching unchanged files", async () => {
+    const rate = await measure(async (slot) => {
+      for (let i = 0; i < 20; i++)
+        await slot.behavior.emitRealtime("drive-projects-changed", { at: Date.now() });
+      await advance(60_000);
+    });
+    expect(rate).toEqual({ list: 2, resolveScopes: 1 });
+  });
+
   it("hidden tab: nothing", async () => {
     visibility = "hidden";
     document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));

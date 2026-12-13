@@ -145,6 +145,33 @@ describe("Drive tab", () => {
     expect(solo.inspection.rpcCalls.filter((c) => c.method === "list").map((c) => (c.input as { scope: string }).scope)).toEqual(["thread"]);
   });
 
+  it("shows a cross-repo name, replaces the project tree on reassignment and preserves a dirty draft", async () => {
+    let id = "lab";
+    const slot = render({
+      resolveScopes: () => ({
+        ...scopes, projectId: id, projectName: id === "lab" ? "Lab" : "Equisafe",
+        isCrossRepoProject: true, projectPath: `/data/project-drives/${id}`,
+      }),
+      list: ({ expectedProjectId }: { expectedProjectId?: string }) => ({
+        rootPath: expectedProjectId ?? "", truncated: false,
+        entries: [entry(expectedProjectId === "lab" ? "app.ts" : "new.md")],
+      }),
+    });
+    fireEvent.click(await slot.findByRole("radio", { name: /Project · Lab/ }));
+    await openFile(slot, "app.ts");
+    fireEvent.click(await slot.findByRole("radio", { name: "Edit" }));
+    const editor = await slot.findByLabelText("Edit app.ts");
+    fireEvent.change(editor, { target: { value: "unsaved" } });
+    id = "eqs";
+    await slot.behavior.emitRealtime("drive-projects-changed", { at: Date.now() });
+    await slot.findByText(/changed projects/);
+    expect((editor as HTMLTextAreaElement).value).toBe("unsaved");
+    fireEvent.click(slot.getByRole("button", { name: "Discard" }));
+    await slot.findByRole("radio", { name: /Project · Equisafe/ });
+    await slot.findByRole("treeitem", { name: /new.md/ });
+    expect(slot.queryByText("app.ts")).toBeNull();
+  });
+
   it("previews markdown, then edits and saves it with Cmd+S", async () => {
     const slot = render();
     await openFile(slot, "docs", "plan.md");
@@ -422,6 +449,28 @@ describe("Drive tab", () => {
     fireEvent.click(slot.getByRole("radio", { name: /Thread/ }));
     expect(await slot.findByLabelText("Edit late.md")).toBeTruthy();
     expect(saves[0]).toMatchObject({ scope: "thread", path: "late.md" });
+  });
+
+  it("a late create cannot populate a newly assigned Project Drive", async () => {
+    let finish!: (value: DriveSave) => void;
+    let projectId = "lab";
+    const slot = render({
+      resolveScopes: () => ({ ...scopes, projectId, projectName: projectId, isCrossRepoProject: true }),
+      save: () => new Promise<DriveSave>((resolve) => (finish = resolve)),
+    });
+    fireEvent.click(await slot.findByRole("radio", { name: /Project · lab/ }));
+    fireEvent.click(slot.getByRole("button", { name: "New file" }));
+    const path = slot.getByLabelText("Path");
+    fireEvent.change(path, { target: { value: "late.md" } });
+    fireEvent.submit(path.closest("form")!);
+    await waitFor(() => expect(finish).toBeDefined());
+    expect(slot.inspection.rpcCalls.find((call) => call.method === "save")?.input)
+      .toMatchObject({ scope: "project", expectedProjectId: "lab" });
+    projectId = "new";
+    await slot.behavior.emitRealtime("drive-projects-changed", { at: Date.now() });
+    await slot.findByRole("radio", { name: /Project · new/ });
+    await act(async () => finish({ saved: file("late.md", "") }));
+    expect(slot.queryByTestId("file-view")).toBeNull();
   });
 
   it("refreshes the open drive's list and file on a change signal for it, and ignores other drives", async () => {

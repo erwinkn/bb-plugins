@@ -1,7 +1,10 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { TEXT_MAX_BYTES, UPLOAD_MAX_BYTES } from "./files";
+import { bbRepo, driveProject, projectId, projectsConfig, threadAppearance, threadProject } from "./projects";
+export type { DriveProject, ProjectsConfig } from "./projects";
 
+const empty = z.object({}).optional().nullable();
 const threadId = z.string().min(1).max(200);
 const scope = z.enum(["thread", "project"]);
 const path = z.string().min(1).max(1024);
@@ -21,6 +24,8 @@ const scopes = z.object({
   threadPath: z.string(),
   projectId: z.string().nullable(),
   projectPath: z.string().nullable(),
+  projectName: z.string().nullable(),
+  isCrossRepoProject: z.boolean(),
 });
 export type DriveScopes = z.infer<typeof scopes>;
 
@@ -66,15 +71,23 @@ const change = z.discriminatedUnion("kind", [
 ]);
 export type DriveChange = z.infer<typeof change>;
 
+// Pin requests from the tab to the project it showed when the action began.
+const target = { threadId, scope, expectedProjectId: z.string().optional() };
+
 export const contract = defineRpcContract({
+  listProjects: { input: empty, output: projectsConfig },
+  listBbRepos: { input: empty, output: z.object({ repos: z.array(bbRepo) }) },
+  saveProject: { input: driveProject, output: projectsConfig },
+  deleteProject: { input: z.strictObject({ id: projectId }), output: projectsConfig },
+  setThreadProject: { input: threadProject, output: projectsConfig },
+  setThreadAppearance: { input: threadAppearance, output: projectsConfig },
   resolveScopes: { input: z.object({ threadId }).strict(), output: scopes },
-  list: { input: z.object({ threadId, scope }).strict(), output: list },
-  read: { input: z.object({ threadId, scope, path }).strict(), output: file },
+  list: { input: z.strictObject(target), output: list },
+  read: { input: z.object({ ...target, path }).strict(), output: file },
   save: {
     input: z
       .object({
-        threadId,
-        scope,
+        ...target,
         path,
         // Characters, not bytes: the server checks the UTF-8 size.
         text: z.string().max(TEXT_MAX_BYTES),
@@ -84,5 +97,5 @@ export const contract = defineRpcContract({
       .strict(),
     output: save,
   },
-  change: { input: z.object({ threadId, scope, change }).strict(), output: z.null() },
+  change: { input: z.object({ ...target, change }).strict(), output: z.null() },
 });

@@ -22,6 +22,7 @@ export function describeTop(names: string[] | null): string {
 export function driveInstructions(drives: {
   threadPath: string;
   threadTop: string[] | null;
+  project?: { name: string; description?: string } | null;
   projectPath: string | null;
   projectTop: string[] | null;
 }): string {
@@ -29,9 +30,14 @@ export function driveInstructions(drives: {
     "Shared drives: plain folders on the BB server's machine, outside git. Read and write them with your normal file tools (no commit) to share plans, docs, handoffs and screenshots with your parent, child and sibling threads.",
     `- Thread Drive: ${drives.threadPath}/ — shared by this thread's whole family (its root thread and every thread spawned under it). ${describeTop(drives.threadTop)}`,
   ];
-  if (drives.projectPath)
+  if (drives.projectPath) {
+    const project = drives.project;
+    const shared = project
+      ? `shared across repos in ${JSON.stringify(project.name)}.${project.description ? ` ${JSON.stringify(project.description)}` : ""}`
+      : "shared by every thread in this BB project: lasting plans, docs, designs and decisions.";
     lines.push(
-      `- Project Drive: ${drives.projectPath}/ — shared by every thread in this BB project: lasting plans, docs, designs and decisions. ${describeTop(drives.projectTop)}`,
+      `- Project Drive: ${drives.projectPath}/ — ${shared} ${describeTop(drives.projectTop)}`,
     );
+  }
   return lines.join("\n");
 }

@@ -9,3 +9,5 @@ export function parseDriveChanged(payload: unknown): DriveChanged | null {
   const { scope, scopeId } = payload as Record<string, unknown>;
   return (scope === "thread" || scope === "project") && typeof scopeId === "string" ? { scope, scopeId } : null;
 }
+
+export const PROJECTS_CHANGED = "drive-projects-changed";

@@ -1,6 +1,7 @@
 import { join } from "node:path";
 
 import type { DriveScope } from "../shared/files";
+import type { DriveProject, ProjectsConfig } from "../shared/projects";
 import { DriveError } from "./drive-fs";
 
 /**
@@ -31,7 +32,19 @@ export class Scopes {
   constructor(
     readonly dataDir: string,
     private readonly getThread: (threadId: string) => Promise<ThreadFacts>,
+    private readonly projects: () => ProjectsConfig,
   ) {}
+
+  // Cache only BB ancestry and repo IDs. Every lookup overlays the latest registry,
+  // so even a walk in flight sees changes without losing a grandchild's known root.
+  projectFor(threadId: string, resolution: Resolution): DriveProject | null {
+    const { projects, threadProjects } = this.projects();
+    const override = (id: string) => Object.hasOwn(threadProjects, id) ? threadProjects[id] : undefined;
+    const assigned = override(resolution.rootThreadId) ?? override(threadId);
+    return projects.find((p) => p.id === assigned)
+      ?? projects.find((p) => resolution.projectId && p.repoIds.includes(resolution.projectId))
+      ?? null;
+  }
 
   threadRoot(rootThreadId: string) {
     if (!ID.test(rootThreadId)) throw new DriveError("Unknown thread.");
@@ -44,9 +57,13 @@ export class Scopes {
   }
 
   /** A drive's folder and the id its change signals carry. */
-  async drive(threadId: string, scope: DriveScope): Promise<{ root: string; scopeId: string }> {
-    const { rootThreadId, projectId } = await this.resolve(threadId);
+  async drive(threadId: string, scope: DriveScope, expectedProjectId?: string): Promise<{ root: string; scopeId: string }> {
+    const resolution = await this.resolve(threadId);
+    const { rootThreadId } = resolution;
     if (scope === "thread") return { root: this.threadRoot(rootThreadId), scopeId: rootThreadId };
+    const projectId = this.projectFor(threadId, resolution)?.id ?? resolution.projectId;
+    if (expectedProjectId !== undefined && expectedProjectId !== projectId)
+      throw new DriveError("This thread’s Project Drive changed. Reopen the Drive tab.");
     if (!projectId) throw new DriveError("This thread has no project.");
     return { root: this.projectRoot(projectId), scopeId: projectId };
   }

@@ -10,7 +10,7 @@
   },
   "bb": {
     "name": "Drive",
-    "description": "A shared folder per thread family and per project: agents read and write it with their file tools, you browse, preview and edit it in the Drive tab.",
+    "description": "Share files within a thread family or across repos. Manage Projects in Settings and browse or edit files in the Drive tab.",
     "branding": {
       "icon": "FolderOpen"
     },

@@ -7,10 +7,10 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
-import { fileQuery, queryKeys, type Api } from "../lib/queries";
+import { fileQuery, queryKeys, type Api, type Target } from "../lib/queries";
 import { refresh } from "../lib/query";
 import type { DriveFile } from "../shared/contract";
-import { baseName, humanSize, isMarkdown, parentOf, type DriveScope } from "../shared/files";
+import { baseName, humanSize, isMarkdown, parentOf } from "../shared/files";
 import { FileName, ToolButton, Segmented, cn, shortDate } from "./kit";
 
 type Draft = { text: string; base: string; original: string };
@@ -18,8 +18,7 @@ type Draft = { text: string; base: string; original: string };
 /** One file, full height: a preview or highlighted view, an editor, or an image. */
 export function FileView({
   api,
-  threadId,
-  scope,
+  target,
   path,
   rawUrl,
   editOnOpen,
@@ -31,8 +30,7 @@ export function FileView({
   onGone,
 }: {
   api: Api;
-  threadId: string;
-  scope: DriveScope;
+  target: Target;
   path: string;
   rawUrl: (path: string, download?: boolean) => string;
   editOnOpen: boolean;
@@ -44,8 +42,9 @@ export function FileView({
   /** The file is gone from disk (deleted or moved by an agent) and nothing unsaved holds it open. */
   onGone: () => void;
 }) {
+  const { threadId, scope } = target;
   const client = useQueryClient();
-  const file = useQuery(fileQuery(api, threadId, scope, path));
+  const file = useQuery(fileQuery(api, target, path));
   const data = file.data;
   const [mode, setMode] = useState<"view" | "edit">("view");
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -88,22 +87,22 @@ export function FileView({
   useEffect(() => {
     if (!deleted || dirty) return;
     // Forget the failed read, so the file opened again after an agent recreates it reads afresh.
-    client.removeQueries({ queryKey: queryKeys.file(threadId, scope, path), exact: true });
+    client.removeQueries({ queryKey: queryKeys.file(target, path), exact: true });
     onGone();
-  }, [deleted, dirty, onGone, client, threadId, scope, path]);
+  }, [deleted, dirty, onGone, client, target, path]);
 
   const save = useMutation({
     mutationFn: (input: { text: string; base: string | null }) =>
-      api.call("save", { threadId, scope, path, text: input.text, base: input.base }),
+      api.call("save", { ...target, path, text: input.text, base: input.base }),
     onSuccess: (result, input) => {
       if ("saved" in result) {
-        client.setQueryData(queryKeys.file(threadId, scope, path), result.saved);
+        client.setQueryData(queryKeys.file(target, path), result.saved);
         // Keep anything typed while the save was in flight.
         setDraft((d) => (d ? { text: d.text, base: result.saved.version, original: input.text } : d));
         setDeletedOnSave(false);
         refresh(client, queryKeys.list(threadId, scope));
       } else {
-        if (result.conflict) client.setQueryData(queryKeys.file(threadId, scope, path), result.conflict);
+        if (result.conflict) client.setQueryData(queryKeys.file(target, path), result.conflict);
         setDeletedOnSave(result.conflict === null);
       }
     },

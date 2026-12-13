@@ -1,11 +1,16 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { join } from "node:path";
 import { Readable } from "node:stream";
+import { z } from "zod";
 
 import { contract } from "./shared/contract";
-import { DRIVE_CHANGED, type DriveChanged } from "./shared/signal";
+import { DRIVE_CHANGED, PROJECTS_CHANGED, type DriveChanged } from "./shared/signal";
 import { baseName, isImage, mimeTypeOf, type DriveScope } from "./shared/files";
 import { DriveError, DriveFs, topLevel } from "./server/drive-fs";
 import { driveInstructions } from "./server/instructions";
+import { Projects } from "./server/projects";
+import { registerProjectsCli } from "./server/projects-cli";
+import type { BbRepo } from "./shared/projects";
 import { Scopes } from "./server/scopes";
 
 /** A drive's watch lives this long after the tab last read it; an open tab reads at least every minute. */
@@ -14,13 +19,42 @@ const SWEEP_MS = 60_000;
 
 export default function plugin(bb: BbPluginApi) {
   const drives = new DriveFs();
+  let projects: Projects | undefined;
+  const notifySidebar = async () => {
+    await bb.sdk.plugins.callRpc({
+      pluginId: "sidebar", method: "projectsChanged", input: {}, outputSchema: z.unknown(),
+    });
+  };
+  const registry = () =>
+    (projects ??= new Projects(join(bb.server.experimental_dataDir, "plugins", bb.pluginId), () => {
+      bb.realtime.publish(PROJECTS_CHANGED, { at: Date.now() });
+      void notifySidebar().catch(() => {});
+    }));
+  registerProjectsCli(bb, registry);
+  bb.http.route("GET", "/projects", (c) => {
+    c.header("cache-control", "no-store");
+    return c.json(registry().read());
+  }, { auth: "local" });
+
+  // One local BB directory read for the picker and standalone scope labels across tabs.
+  let directory: { at: number; repos: Promise<BbRepo[]> } | undefined;
+  const repos = async () => {
+    if (directory && Date.now() - directory.at < 30_000) return directory.repos;
+    const pending = bb.sdk.projects.list().then((items) => items.map(({ id, name, sources }) => ({
+      id, name, path: sources?.find((s) => s.isDefault)?.path ?? sources?.[0]?.path ?? null,
+    })));
+    directory = { at: Date.now(), repos: pending };
+    void pending.catch(() => { if (directory?.repos === pending) directory = undefined; });
+    return pending;
+  };
+
   let scopes: Scopes | undefined;
   // The data directory is read on first use, not while the factory runs.
   const getScopes = () =>
     (scopes ??= new Scopes(bb.server.experimental_dataDir, async (threadId) => {
       const thread = await bb.sdk.threads.get({ threadId });
       return { parentThreadId: thread.parentThreadId ?? null, projectId: thread.projectId || null };
-    }));
+    }, () => registry().read()));
   let ended = false;
 
   // Watches only the drives a Drive tab is showing, so thousands of idle thread folders cost nothing.
@@ -68,35 +102,50 @@ export default function plugin(bb: BbPluginApi) {
   }, SWEEP_MS);
   sweep.unref?.();
 
-  const drive = async (threadId: string, scope: DriveScope) => getScopes().drive(threadId, scope);
+  const drive = (threadId: string, scope: DriveScope, expectedProjectId?: string) =>
+    getScopes().drive(threadId, scope, expectedProjectId);
 
   bb.rpc.register(contract, {
+    listProjects: () => registry().read(),
+    listBbRepos: async () => ({ repos: await repos() }),
+    saveProject: (project) => registry().save(project),
+    deleteProject: ({ id }) => registry().delete(id),
+    setThreadProject: (input) => registry().assign(input),
+    setThreadAppearance: (input) => registry().appearance(input),
     resolveScopes: async ({ threadId }) => {
       const s = getScopes();
-      const { rootThreadId, projectId } = await s.resolve(threadId, true);
+      const resolution = await s.resolve(threadId, true);
+      const { rootThreadId } = resolution;
+      const project = s.projectFor(threadId, resolution);
+      const projectId = project?.id ?? resolution.projectId;
+      const projectName = project?.name ?? (projectId
+        ? (await repos().catch(() => [])).find((r) => r.id === projectId)?.name ?? null
+        : null);
       return {
         rootThreadId,
         threadPath: s.threadRoot(rootThreadId),
         projectId,
+        projectName,
+        isCrossRepoProject: !!project,
         projectPath: projectId ? s.projectRoot(projectId) : null,
       };
     },
-    list: async ({ threadId, scope }) => {
-      const { root, scopeId } = await drive(threadId, scope);
+    list: async ({ threadId, scope, expectedProjectId }) => {
+      const { root, scopeId } = await drive(threadId, scope, expectedProjectId);
       touch(scope, scopeId, root);
       return drives.list(root);
     },
-    read: async ({ threadId, scope, path }) => {
-      const { root, scopeId } = await drive(threadId, scope);
+    read: async ({ threadId, scope, expectedProjectId, path }) => {
+      const { root, scopeId } = await drive(threadId, scope, expectedProjectId);
       touch(scope, scopeId, root);
       return drives.read(root, path);
     },
-    save: async ({ threadId, scope, path, text, base }) => {
-      const { root } = await drive(threadId, scope);
+    save: async ({ threadId, scope, expectedProjectId, path, text, base }) => {
+      const { root } = await drive(threadId, scope, expectedProjectId);
       return drives.save(root, path, text, base);
     },
-    change: async ({ threadId, scope, change }) => {
-      const { root } = await drive(threadId, scope);
+    change: async ({ threadId, scope, expectedProjectId, change }) => {
+      const { root } = await drive(threadId, scope, expectedProjectId);
       await drives.change(root, change);
       return null;
     },
@@ -111,10 +160,11 @@ export default function plugin(bb: BbPluginApi) {
       const q = new URL(c.req.url).searchParams;
       const threadId = q.get("threadId") ?? "";
       const scope = q.get("scope");
+      const expectedProjectId = q.get("expectedProjectId") ?? undefined;
       const path = q.get("path") ?? "";
       try {
         if (scope !== "thread" && scope !== "project") throw new DriveError("Unknown scope.");
-        const { root } = await drive(threadId, scope);
+        const { root } = await drive(threadId, scope, expectedProjectId);
         // Streams from the handle that was checked, so a later swap of the path can't redirect it.
         const { handle, stat: facts } = await drives.open(root, path);
         const inline = isImage(path) && q.get("download") !== "1";
@@ -151,7 +201,10 @@ export default function plugin(bb: BbPluginApi) {
 
   bb.agents.configure((ctx) => {
     const s = getScopes();
-    const { rootThreadId, projectId, guessed } = s.peek(ctx.thread, ctx.project.id || null);
+    const resolution = s.peek(ctx.thread, ctx.project.id || null);
+    const { rootThreadId, guessed } = resolution;
+    const project = s.projectFor(ctx.thread.id, resolution);
+    const projectId = project?.id ?? resolution.projectId;
     // A guess now means a walk for the next configure.
     if (guessed) void s.resolve(ctx.thread.id, true).catch(() => {});
     let threadPath: string, projectPath: string | null;
@@ -167,6 +220,7 @@ export default function plugin(bb: BbPluginApi) {
       instructions: driveInstructions({
         threadPath,
         threadTop: topLevel(threadPath),
+        project,
         projectPath,
         projectTop: projectPath ? topLevel(projectPath) : null,
       }),

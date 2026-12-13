@@ -35,6 +35,7 @@ beforeEach(async () => {
     pluginId: "drive",
     dataDir,
     sdk: {
+      projects: { list: async () => [{ id: "prj_a", name: "Market", sources: [] }] },
       threads: {
         get: async ({ threadId }: { threadId: string }) => {
           gets.push(threadId);
@@ -63,6 +64,8 @@ describe("scopes", () => {
         rootThreadId: "root",
         threadPath: threadDrive("root"),
         projectId: "prj_a",
+        projectName: "Market",
+        isCrossRepoProject: false,
         projectPath: projectDrive("prj_a"),
       });
   });
