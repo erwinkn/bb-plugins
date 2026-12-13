@@ -32,7 +32,6 @@ export interface SessionResolverDeps {
   timers: SessionTimers;
   listRunning(signal: AbortSignal): Promise<Array<{ id: string }>>;
   identity(threadId: string, signal: AbortSignal): Promise<string | null>;
-  link(threadId: string, sessionId: string): void;
   log(message: string): void;
   timeoutMs?: number;
   retryMs?: number;
@@ -136,7 +135,6 @@ export class SessionResolver {
           if (thread === owner) this.threads.delete(previous);
         this.threads.set(sessionId, owner);
         if (this.threads.size > 1024) this.threads.delete(this.threads.keys().next().value!);
-        this.deps.link(owner, sessionId);
       }
     } catch (error) {
       this.deps.log(

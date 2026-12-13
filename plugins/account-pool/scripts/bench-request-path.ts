@@ -110,26 +110,6 @@ const upstreamFetch: typeof fetch = async (input) => {
   });
 };
 
-const coordinator = {
-  initiativeId: "prj_1",
-  initiativeName: "bench",
-  archived: false,
-  paused: false,
-  coordinator: { threadId: "thr_0", generation: 1 },
-  kind: "coordinator",
-  role: "coordinator",
-  worker: null,
-  generation: 1,
-  currentGeneration: 1,
-  state: "active",
-  former: false,
-  retired: false,
-  stopped: false,
-  parent: null,
-  assignment: null,
-  next: null,
-};
-
 function sessionOf(index: number): string {
   return `6f1d3c1e-0000-4000-8000-${String(index).padStart(12, "0")}`;
 }
@@ -146,7 +126,6 @@ async function main() {
         list: async () => ({
           plugins: [{ id: "account-pool-local", enabled: true }],
         }),
-        token: async () => ({ token: "projects-token" }),
       },
       threads: {
         events: {
@@ -169,15 +148,6 @@ async function main() {
     fetch: upstreamFetch,
     usageUrl: "data:application/json,{}",
     refreshUrl: `${UPSTREAM}/oauth/token`,
-    projectsFetch: async (input) => {
-      const threadId = new URL(String(input)).searchParams.get("threadId");
-      return Response.json({
-        version: 1,
-        threadId,
-        observedAt: 1,
-        membership: coordinator,
-      });
-    },
     importCredentials: async () => ({
       accessToken: "oauth-access",
       refreshToken: "oauth-refresh",

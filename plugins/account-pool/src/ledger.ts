@@ -83,9 +83,9 @@ export interface LedgerDeps {
   db: Database.Database;
   now: () => number;
   retentionDays: () => number;
-  // The BB thread behind a session key and its Initiative role, from what is already known.
+  // The BB thread behind a session key (role is preserved for historical ledger data; new rows pass null).
   thread: (sessionKey: string) => ThreadLabel | null;
-  // The Initiative role of a thread a caller named, from what is already known.
+  // Optional role lookup for a thread a caller named (preserved for historical ledger compatibility).
   role?: (threadId: string) => string | null;
   log: (message: string) => void;
   // Test seam: runs a flush after delayMs.

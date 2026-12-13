@@ -19,7 +19,7 @@ export interface RelinkSources {
   threads(): Promise<string[]>;
   // The provider sessions a thread's thread/identity events name.
   sessions(threadId: string): Promise<string[]>;
-  // The ledger's role label for a thread (threadRoleLabel), or null when unknown.
+  // The ledger's role label for a thread, or null when unknown.
   role(threadId: string): Promise<string | null>;
 }
 

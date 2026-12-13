@@ -482,7 +482,8 @@ cache usage, fixed weighted token estimates and observed quota advances:
 - `usage_requests`: one row per upstream model request (native
   or advisor; Claude `/v1/messages` and Codex POST routes, not `count_tokens` or
   `GET /v1/models`). A retried attempt gets its own row. Columns: start time,
-  kind, provider, session key, BB thread and Initiative role when already known,
+  kind, provider, session key, BB thread (and historical `role` column, preserved
+  for existing ledger rows; new rows record `null`),
   account, model and family, the tail breakpoint's cache TTL, HTTP status,
   latency, input, output, cache read and cache write (5m, 1h) tokens, and the
   idle gap since the session's previous native request on the same model. Codex
@@ -535,10 +536,10 @@ just before `--since`. The
 estimate uses fixed, model-agnostic comparison weights (input 1×, cache read 0.1×,
 5m write 1.25×, 1h write 2×, output 5×), retained for historical comparability.
 It measures neither current per-model API prices nor subscription debit.
-Subagents share their main session id, so a subagent on the main model can hide a cold start but never invents one. The thread and role
-columns come from the thread BB reports for the request's session, Claude Code or
-Codex. A session is linked from its first request, and a linked thread
-outside any Initiative is labelled `standalone`.
+Subagents share their main session id, so a subagent on the main model can hide a cold start but never invents one. The thread
+column comes from the thread BB reports for the request's session, Claude Code or
+Codex; a session is linked from its first request. The `role` column is preserved
+for historical ledger data (new rows record `null`).
 
 `usage relink` links older rows after the fact: a session's rows that name no
 thread get the one thread whose `thread/identity` events report that session,
@@ -877,7 +878,7 @@ npx vitest run src/json-scan.test.ts src/request-path.test.ts src/ledger.test.ts
 npx vitest run app.test.tsx -t 'validates and saves main TTL|edits Advanced config fields'
 npx vitest run src/advisor-config.test.ts src/advisor-transport.test.ts \
   src/session-routing.test.ts src/cache-usage.test.ts \
-  src/thread-context.test.ts feature-settings.test.tsx
+  feature-settings.test.tsx
 python3 -m unittest discover -s scripts -p 'test_*.py'
 npm run build
 ```

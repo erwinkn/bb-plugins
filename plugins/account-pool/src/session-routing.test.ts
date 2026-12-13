@@ -18,7 +18,6 @@ const UPSTREAM = "https://upstream.example";
 const EMPTY_USAGE_URL = "data:application/json,{}";
 const MINUTE = 60_000;
 const SESSION = "6f1d3c1e-1111-4111-8111-111111111111";
-const CONTEXT_ROUTE = "http://127.0.0.1:38886/api/v1/plugins/initiatives/http/context/v1/thread";
 const QUOTA_HEADERS = {
   "anthropic-ratelimit-unified-7d-utilization": "0.10",
   "anthropic-ratelimit-unified-7d-status": "allowed",
@@ -99,10 +98,6 @@ interface VendorCall {
 function vendor() {
   const native: VendorCall[] = [];
   const refreshes: string[] = [];
-  // When set, a native request waits on it before the vendor answers, so tests can overlap requests.
-  const control: { holdNative: ((body: Record<string, unknown>) => Promise<void> | null) | null } = {
-    holdNative: null,
-  };
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = String(input);
     if (url === EMPTY_USAGE_URL) return Response.json({});
@@ -117,64 +112,13 @@ function vendor() {
     ) as Record<string, unknown>;
     const call = { url, headers: Object.fromEntries(request.headers), body };
     native.push(call);
-    await control.holdNative?.(body);
     return url.endsWith("/responses") ? codexSseResponse() : sseResponse();
   };
-  return { native, refreshes, fetch, control };
+  return { native, refreshes, fetch };
 }
-
-type Membership = Record<string, unknown> | null;
-
-// The Initiatives route answers only its exact v1 path; anything else gets BB's own 404 (no version).
-// A context value may be a list, consumed one read at a time (the last one repeats).
-function projects(contexts: Record<string, Membership | Membership[]>) {
-  const reads: Array<{ url: string; token: string | null }> = [];
-  const served = new Map<string, number>();
-  const fetch: typeof globalThis.fetch = async (input, init) => {
-    const url = new URL(String(input));
-    reads.push({ url: String(input), token: new Headers(init?.headers).get("x-bb-plugin-token") });
-    if (`${url.origin}${url.pathname}` !== CONTEXT_ROUTE)
-      return Response.json({ ok: false, error: "plugin \"projects\" has no GET route" }, { status: 404 });
-    const threadId = url.searchParams.get("threadId") ?? "";
-    const entry = contexts[threadId];
-    const count = served.get(threadId) ?? 0;
-    served.set(threadId, count + 1);
-    const membership = Array.isArray(entry)
-      ? (entry[Math.min(count, entry.length - 1)] ?? null)
-      : (entry ?? null);
-    return Response.json({ version: 1, threadId, observedAt: 1, membership });
-  };
-  return { reads, fetch };
-}
-
-function assignment(phase: string, ref = "A1") {
-  return {
-    ref, tasks: ["T1"], role: "work", access: "write", route: "fresh", phase, state: phase,
-    cancelRequested: false, outcome: null, reportVersion: null, reportedAt: null,
-    updatedAt: 1791189116571, briefChars: 10, handoff: false,
-  };
-}
-
-function membership(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    initiativeId: "prj_1", initiativeName: "bb-plugins", archived: false, paused: false,
-    coordinator: { threadId: "thr_coord", generation: 1 }, kind: "coordinator", role: "coordinator",
-    worker: null, generation: 1, currentGeneration: 1, state: "active", former: false,
-    retired: false, stopped: false, parent: null, assignment: null, next: null,
-    ...overrides,
-  };
-}
-
-const COORDINATOR = membership();
-const WORKER = (phase: string, overrides: Record<string, unknown> = {}) =>
-  membership({
-    kind: "worker", role: "work", worker: "W1", parent: { forkedFrom: null, nativeParent: true },
-    assignment: assignment(phase), ...overrides,
-  });
 
 async function fixture(args: {
   seed?: Record<string, unknown>;
-  contexts?: Record<string, Membership | Membership[]>;
   accounts?: number;
   // BB's provider session per thread, as its latest thread/identity event reports it.
   sessions?: Record<string, string>;
@@ -186,7 +130,6 @@ async function fixture(args: {
   const start = Date.now();
   const clock = fakeClock(start);
   const upstream = vendor();
-  const projectContext = projects(args.contexts ?? { thr_coord: COORDINATOR });
   const dataDir = await mkdtemp(path.join(tmpdir(), "bb-session-routing-"));
   const host = createFakePluginHost({
     pluginId: "account-pool-local",
@@ -196,12 +139,8 @@ async function fixture(args: {
       system: { providerStates: async () => ({ providers: [] }) },
       plugins: {
         list: async () => ({
-          plugins: [
-            { id: "account-pool-local", enabled: true },
-            { id: "initiatives", enabled: true, status: "running" },
-          ],
+          plugins: [{ id: "account-pool-local", enabled: true }],
         }),
-        token: async ({ pluginId }: { pluginId: string }) => ({ token: `${pluginId}-token` }),
       },
       threads: {
         events: {
@@ -244,7 +183,6 @@ async function fixture(args: {
     fetch: upstream.fetch,
     now: clock.now,
     sessionTimers: clock.timers,
-    projectsFetch: projectContext.fetch,
     usageUrl: EMPTY_USAGE_URL,
     refreshUrl: `${UPSTREAM}/oauth/token`,
     importCredentials: async () => ({
@@ -300,7 +238,6 @@ async function fixture(args: {
     host,
     clock,
     upstream,
-    projectReads: projectContext.reads,
     stop,
     calls,
   };
@@ -436,8 +373,8 @@ describe("usage ledger through the plugin", () => {
     const applied = await f.host.harness.behavior.runCli(["usage", "relink", "--apply"]);
     expect(applied.stdout).toContain("Linked 2 rows; 1 row left with no thread.");
     expect(labels()).toEqual([
-      { session: `session:${SESSION}`, thread: "thr_coord", role: "coordinator" },
-      { session: `session:${SESSION}`, thread: "thr_coord", role: "coordinator" },
+      { session: `session:${SESSION}`, thread: "thr_coord", role: null },
+      { session: `session:${SESSION}`, thread: "thr_coord", role: null },
       { session: "session:no-thread-reports-it", thread: null, role: null },
     ]);
   });
@@ -501,25 +438,20 @@ describe("session lookup", () => {
     expect(reads.every((signal) => signal.aborted)).toBe(true);
   });
 
-  it("7: a Codex thread's compressed requests are labelled with its model, thread and role", async () => {
-    const f = await fixture({ codex: true, sessions: { thr_codex: "codex-thread" }, contexts: { thr_codex: WORKER("active") } });
-    // The first request is held until the thread link is read, as a real turn outlasts the lookup.
-    f.upstream.control.holdNative = () =>
-      vi.waitFor(() => expect(f.projectReads).toHaveLength(1), { interval: 1 });
+  it("7: a Codex thread's compressed requests are labelled with its model and thread", async () => {
+    const f = await fixture({ codex: true, sessions: { thr_codex: "codex-thread" } });
+    // First request triggers the background session lookup; once linked, subsequent rows carry its thread.
     expect(await codexRequest(f.host, "codex-thread")).toBe(200);
-    expect(await codexRequest(f.host, "codex-thread")).toBe(200);
+    await vi.waitFor(async () => {
+      expect(await codexRequest(f.host, "codex-thread")).toBe(200);
+      expect(
+        rows(f, "usage_requests").some(
+          (row) => row.provider === "codex" && row.model === "gpt-6.1-sol" && row.thread_id === "thr_codex" && row.role === null && row.cache_read_tokens === 800,
+        ),
+      ).toBe(true);
+    });
     // The vendor got the bytes as sent: still compressed, with their encoding.
-    expect(f.upstream.native.map((call) => [call.headers["content-encoding"], call.body.model])).toEqual([
-      ["zstd", "gpt-6.1-sol"],
-      ["zstd", "gpt-6.1-sol"],
-    ]);
-    await vi.waitFor(() => expect(rows(f, "usage_requests")).toHaveLength(2));
-    expect(
-      rows(f, "usage_requests").map((row) => [row.provider, row.model, row.thread_id, row.role, row.cache_read_tokens]),
-    ).toEqual([
-      ["codex", "gpt-6.1-sol", "thr_codex", "work", 800],
-      ["codex", "gpt-6.1-sol", "thr_codex", "work", 800],
-    ]);
+    expect(f.upstream.native.every((call) => call.headers["content-encoding"] === "zstd" && call.body.model === "gpt-6.1-sol")).toBe(true);
     // One lookup links the session for good.
     expect(f.calls.listRunning).toBe(1);
   });
@@ -529,52 +461,28 @@ describe("session lookup", () => {
     const f = await fixture({
       codex: true,
       sessions: threads,
-      contexts: { thr_a: WORKER("active"), thr_b: WORKER("active"), thr_c: WORKER("active") },
     });
-    f.upstream.control.holdNative = () =>
-      vi.waitFor(() => expect(f.projectReads).toHaveLength(3), { interval: 1 });
     const statuses = await Promise.all(Object.values(threads).map((session) => codexRequest(f.host, session)));
     expect(statuses).toEqual([200, 200, 200]);
-    await vi.waitFor(() => expect(rows(f, "usage_requests")).toHaveLength(3));
-    expect(rows(f, "usage_requests").map((row) => [row.session_key, row.thread_id]).sort()).toEqual([
-      ["session:codex-a", "thr_a"],
-      ["session:codex-b", "thr_b"],
-      ["session:codex-c", "thr_c"],
-    ]);
-  });
-
-  it("7: a linked thread whose context read failed is read again for its role, at most every 30 s", async () => {
-    const f = await fixture({ codex: true, sessions: { thr_codex: "codex-thread" }, contexts: { thr_codex: WORKER("active") } });
-    let tokens = 0;
-    f.host.harness.sdk.stub("plugins.token", async ({ pluginId }: { pluginId: string }) => {
-      tokens += 1;
-      if (tokens === 1) throw new Error("Initiatives is restarting");
-      return { token: `${pluginId}-token` };
+    // The third session waited for a free lookup slot and started automatically without another request.
+    await vi.waitFor(() => expect(f.calls.listRunning).toBe(3));
+    await vi.waitFor(async () => {
+      for (const session of Object.values(threads)) {
+        expect(await codexRequest(f.host, session)).toBe(200);
+      }
+      const linked = new Map(
+        rows(f, "usage_requests")
+          .filter((row) => row.thread_id !== null)
+          .map((row) => [row.session_key, row.thread_id]),
+      );
+      expect([...linked.entries()].sort()).toEqual([
+        ["session:codex-a", "thr_a"],
+        ["session:codex-b", "thr_b"],
+        ["session:codex-c", "thr_c"],
+      ]);
     });
-    // The link's context read fails: the rows name the thread without a role.
-    f.upstream.control.holdNative = () => vi.waitFor(() => expect(tokens).toBe(1), { interval: 1 });
-    expect(await codexRequest(f.host, "codex-thread")).toBe(200);
-    f.upstream.control.holdNative = null;
-    expect(await codexRequest(f.host, "codex-thread")).toBe(200);
-    await vi.waitFor(() => expect(rows(f, "usage_requests")).toHaveLength(2));
-    expect(tokens).toBe(1);
-    // 30 s later, a row with no role reads the context again; the rows after it have the role.
-    await f.clock.advanceTo(30_000);
-    expect(await codexRequest(f.host, "codex-thread")).toBe(200);
-    await vi.waitFor(() => expect(f.projectReads).toHaveLength(1));
-    await vi.waitFor(() => expect(rows(f, "usage_requests")).toHaveLength(3));
-    expect(await codexRequest(f.host, "codex-thread")).toBe(200);
-    await vi.waitFor(() => expect(rows(f, "usage_requests")).toHaveLength(4));
-    expect(rows(f, "usage_requests").map((row) => [row.thread_id, row.role])).toEqual([
-      ["thr_codex", null],
-      ["thr_codex", null],
-      ["thr_codex", null],
-      ["thr_codex", "work"],
-    ]);
-    expect(f.projectReads).toHaveLength(1);
+    expect(f.calls.listRunning).toBe(3);
   });
-
-
 });
 
 describe("an account scoped to some projects (account.projects), behind its own base URL", () => {

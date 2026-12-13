@@ -56,11 +56,6 @@ import {
   QuotaStore,
   RoutingStore,
 } from "./store.js";
-import {
-  createInitiativesContextReader,
-  INITIATIVES_PLUGIN_ID,
-  threadRoleLabel,
-} from "./thread-context.js";
 import { registerUsageSource } from "./usage-source.js";
 import { SessionResolver, realSessionTimers, type SessionTimers } from "./session-resolver.js";
 import { buildUsageReport } from "./usage-report.js";
@@ -87,16 +82,13 @@ export interface AccountPoolPluginOptions {
   oauthProfileUrl?: string;
   resetUrl?: (organizationUuid: string) => string;
   codexAuthBaseUrl?: string;
-  // Loopback fetch for the Initiatives context read; tests stub it.
-  projectsFetch?: typeof fetch;
   sessionTimers?: SessionTimers;
 }
 
 const DISPOSE_INSPECTION_TIMEOUT_MS = 2_000;
-// Background BB and Initiatives reads made while linking a thread give up after this long.
+// Background BB reads made while linking a thread give up after this long.
 const LINK_READ_TIMEOUT_MS = 5_000;
 const LABEL_RETRY_MS = 30_000;
-const MAX_LABEL_READS = 256;
 const MAX_THREAD_SCOPES = 256;
 // The most events BB's thread events route returns in a page.
 const IDENTITY_PAGE = 100;
@@ -183,7 +175,7 @@ export function createAccountPoolPlugin(
     let retentionDays = storedLedgerConfig.success
       ? storedLedgerConfig.data.retentionDays
       : DEFAULT_RETENTION_DAYS;
-    // Assigned below, once the session resolver and Initiatives reader exist.
+    // Assigned below, once the session resolver exists.
     let threadLabel: (sessionKey: string) => {
       threadId: string;
       role: string | null;
@@ -194,7 +186,7 @@ export function createAccountPoolPlugin(
       now,
       retentionDays: () => retentionDays,
       thread: (sessionKey) => threadLabel(sessionKey),
-      role: (threadId) => threadRoleLabel(projectsContext.peek(threadId)),
+      role: () => null,
       log: (message) => bb.log.warn(message),
     });
     const quotas = new QuotaStore(db, (quota) => ledger.quota(quota));
@@ -202,13 +194,6 @@ export function createAccountPoolPlugin(
       options.fetch === undefined ? createUpstreamTransport() : null;
     const upstreamFetch = options.fetch ?? transport?.fetch;
     let hubRef: AccountPoolHub | null = null;
-    const projectsContext = createInitiativesContextReader({
-      fetch: options.projectsFetch ?? fetch,
-      baseUrl: () => bb.server.loopbackBaseUrl,
-      token: async () =>
-        (await bb.sdk.plugins.token({ pluginId: INITIATIVES_PLUGIN_ID })).token,
-      now,
-    });
     // A thread's session is the providerThreadId of its latest thread/identity event, which BB
     // records when the Claude Code or Codex session starts, before its first request. (threads.context
     // names the session only in the snapshot BB takes at the end of a turn, so it cannot link a
@@ -229,31 +214,15 @@ export function createAccountPoolPlugin(
         : null;
     };
     // A request on a session no thread is linked to (a thread's first turn, or any turn after a
-    // reload) asks, in the background, which running thread reports that session. Linking also reads
-    // the thread's Initiative context, so the ledger labels its requests from the start.
+    // reload) asks, in the background, which running thread reports that session.
     const resolver = new SessionResolver({
       now,
       timers: options.sessionTimers ?? realSessionTimers,
       listRunning: (signal) => bb.sdk.threads.listRunning({ signal }),
       identity: threadIdentity,
-      link: (threadId) => readLabel(threadId),
       log: (message) => bb.log.debug(message),
     });
     bb.onDispose(() => resolver.dispose());
-    // A thread's Initiative context, read in the background for the ledger's role label: when its
-    // session links, and again at most every LABEL_RETRY_MS while no read has answered.
-    const labelReads = new Map<string, number>();
-    const readLabel = (threadId: string) => {
-      labelReads.delete(threadId);
-      labelReads.set(threadId, now());
-      while (labelReads.size > MAX_LABEL_READS) {
-        const oldest = labelReads.keys().next();
-        if (!oldest.done) labelReads.delete(oldest.value);
-      }
-      void projectsContext
-        .read(threadId, AbortSignal.timeout(LINK_READ_TIMEOUT_MS))
-        .catch(() => undefined);
-    };
     const threadScopes = new Map<string, string>();
     const threadScope = async (threadId: string, signal: AbortSignal) => {
       let scope = threadScopes.get(threadId);
@@ -297,11 +266,7 @@ export function createAccountPoolPlugin(
         ? resolver.threadOf(sessionKey.slice(8))
         : null;
       if (threadId === null) return null;
-      const context = projectsContext.peek(threadId);
-      const lastRead = labelReads.get(threadId);
-      if (context === null && (lastRead === undefined || now() - lastRead >= LABEL_RETRY_MS))
-        readLabel(threadId);
-      return { threadId, role: threadRoleLabel(context) };
+      return { threadId, role: null };
     };
     // The settings a usage report splits periods by: recorded now, and after every change.
     const recordLedgerSettings = () => {
@@ -489,10 +454,7 @@ export function createAccountPoolPlugin(
                 afterSeq = page.at(-1)!.seq;
               }
             },
-            role: async (threadId) =>
-              threadRoleLabel(
-                await projectsContext.read(threadId, AbortSignal.timeout(LINK_READ_TIMEOUT_MS)),
-              ),
+            role: async () => null,
           });
           return apply ? applyRelink(store, rollup, plan) : { plan, linkedRows: null };
         },
