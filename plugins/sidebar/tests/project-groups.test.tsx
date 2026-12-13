@@ -22,7 +22,7 @@ const directory = {
     { id: "q", name: "BB", repoIds: ["plugins"] },
   ],
   threadProjects: { override: "p", stale: "missing", worker: "q" },
-  threadAppearance: { lead: { color: "teal" } },
+  threadAppearance: { lead: { color: "teal", icon: "SpArkLes" } },
 };
 const projects = ["market", "dev", "plugins", "p"].map((id) => ({
   id, name: id === "p" ? "pulse-ui" : id, isPersonal: false, href: "/compose", settingsHref: "/settings",
@@ -75,6 +75,7 @@ it("resolves root overrides before repository membership and keeps all pins ahea
   expect(ids("pulse-ui")).toEqual(["solo"]);
   expect(slot.container.querySelectorAll("[data-child-arrow]")).toHaveLength(0);
   expect(row("lead")?.querySelector("svg[data-project-hue]")?.getAttribute("data-project-hue")).toBe("7");
+  expect(row("lead")?.querySelector('svg[data-project-icon="sparkles"]')).toBeTruthy();
   expect(row("ops")?.querySelector("svg[data-project-hue]")?.getAttribute("data-project-hue")).toBe(String(projectHueStep("Operations")));
   expect(marker("ops")).toBeUndefined();
   expect(row("plain")?.querySelector("[data-status-dot=done]")).toBeTruthy();
@@ -102,7 +103,12 @@ it.each(["project", "none", "status"] as const)("tracks hidden work through live
   expect(row("worker")).toBeNull();
   expect(row("lead")?.querySelector("svg[data-status-icon=working]")?.classList.contains("motion-safe:animate-spin")).toBe(true);
   const button = within(group).getByRole("button", { name: "Show 3 children of Platform" });
+  expect(button.textContent).toBe("");
+  expect(button.querySelector('[data-icon="ChevronDown"]')).toBeTruthy();
+  expect(button.classList.contains("pointer-fine:opacity-0")).toBe(true);
   fireEvent.click(button);
+  expect(button.textContent).toBe("");
+  expect(button.classList.contains("pointer-fine:opacity-0")).toBe(false);
   expect(marker("lead")).toBeUndefined();
   expect(marker("worker")).toBe("working");
   expect(marker("reply")).toBe("unread");
@@ -112,6 +118,7 @@ it.each(["project", "none", "status"] as const)("tracks hidden work through live
   slot.rerender(<Component {...props} />);
   expect(marker("lead")).toBe("attention");
   slot.rerender(<Component {...props} activeThreadId="deep" />);
+  expect(button.getAttribute("aria-expanded")).toBe("true");
   expect(row("deep")?.getAttribute("aria-current")).toBe("page");
   expect(marker("lead")).toBeUndefined();
   expect(marker("worker")).toBe("working");
@@ -129,7 +136,9 @@ it("rolls up hidden pages of one-off families until the worker is visible", () =
     })),
   ], async () => EMPTY_DIRECTORY);
   expect(marker("parent")).toBe("attention");
-  fireEvent.click(slot.getByRole("button", { name: "Show 4 children of Parent" }));
+  const button = slot.getByRole("button", { name: "Show 4 children of Parent" });
+  expect(button.textContent).toBe("4");
+  fireEvent.click(button);
   expect(marker("parent")).toBe("attention");
   fireEvent.click(slot.getByRole("button", { name: /Show more children/ }));
   expect(marker("parent")).toBeUndefined();

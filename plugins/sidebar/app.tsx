@@ -641,6 +641,7 @@ function ThreadsList(props: PluginThreadListProps) {
           sortBy={listing.sortBy}
           node={node}
           pinColor={directory.threadAppearance[thread.id]?.color}
+          pinIcon={directory.threadAppearance[thread.id]?.icon}
           depth={depth}
           project={projectNames.get(thread.projectId) ?? "Unknown project"}
           singleLine={singleLine}

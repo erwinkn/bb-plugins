@@ -70,7 +70,11 @@ export function useThreadChildren({
   const hidden = folded ? items : items.filter((_, index) => index >= limit && index !== activeIndex);
   // Pins reserve the status slot beside the age so the toggle stays put
   // when expanding a worker moves the spinner from parent to child.
-  const inset = compact ? (node.thread.isPinned ? "right-16" : "right-10") : "right-[4.25rem]";
+  const pinned = node.thread.isPinned;
+  const inset = compact ? (pinned ? "right-16" : "right-10") : "right-[4.25rem]";
+  const visibility = pinned && folded
+    ? "pointer-fine:opacity-0 pointer-fine:group-hover/pin:opacity-100 pointer-fine:focus-visible:opacity-100"
+    : "";
   const children = (
     <>
       <button
@@ -78,7 +82,7 @@ export function useThreadChildren({
         aria-controls={id}
         aria-expanded={!folded}
         aria-label={`${folded ? "Show" : "Hide"} ${items.length} ${noun} of ${parentTitle}`}
-        className={`absolute ${inset} top-1 flex h-6 w-8 items-center justify-center gap-0.5 rounded text-[11px] tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring`}
+        className={`absolute ${inset} ${visibility} top-1 flex h-6 ${pinned ? "w-6" : "w-8"} items-center justify-center gap-0.5 rounded text-[11px] tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring`}
         onClick={() => {
           setClosed(!folded);
           setDismissed(folded ? null : activeThreadId);
@@ -86,9 +90,9 @@ export function useThreadChildren({
       >
         <HostIcon
           name="ChevronDown"
-          className={`size-3 shrink-0 ${folded ? "-rotate-90" : ""}`}
+          className={`${pinned ? "size-3.5" : "size-3"} shrink-0 ${folded ? "-rotate-90" : ""}`}
         />
-        {items.length}
+        {!pinned && items.length}
       </button>
       <ul
         hidden={folded}

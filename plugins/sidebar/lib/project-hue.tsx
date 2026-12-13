@@ -1,7 +1,7 @@
 
 /**
  * Project identity color: a deterministic hue per project name on an
- * eight-step wheel. Pinned thread cubes and the accents on
+ * eight-step wheel. Pinned thread icons and the accents on
  * rows grouped by status or recency use this palette.
  *
  * The hue is written as a `data-project-hue` step; PROJECT_HUE_CSS maps each

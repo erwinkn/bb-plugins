@@ -25,8 +25,10 @@ other repositories. Hover or focus a thread for its repository and branch.
 A Project's **+** opens the composer in its first known repository, or opens
 the general composer if there is none.
 
-Pins appear first in their group, with a cube in the thread's Drive color
-or a hue derived from its title. Recent and Status views collect them in a
+Pins appear first in their group. Drive can set each pin's icon and color
+independently. Without a recognized icon, the sidebar uses title keywords
+(e.g. **Infra** gets a server) or picks a stable icon from the title.
+The title also determines the default hue. Recent and Status views collect pins in a
 separate **Pinned** section above **Threads**. Snoozed and Archived stay at
 the bottom and start collapsed.
 
@@ -104,8 +106,10 @@ most recently pinned. The selected date order breaks ties. Groups with pins come
 their most recent activity or creation date, including descendants, in the
 chosen direction. **No project** stays last.
 Children appear below their parent, with an inset arrow inside each child row
-instead of a connecting line outside the rows. Children start collapsed. The count beside a parent
-reveals up to three children or folds them again. Show more
+instead of a connecting line outside the rows. Children start collapsed.
+The chevron reveals up to three children or folds them again. Pins omit the
+count and show the folded chevron on hover or keyboard focus. Touch devices
+always show it. Show more
 reveals three more at a time. Show less restores the preview.
 The selected thread and its ancestor path remain visible even outside that preview.
 Expansion stays only while the family is mounted, not across reloads or group collapse.
@@ -171,7 +175,7 @@ whole-sidebar scroll option, so compact mode applies a small CSS adapter to
 BB's `data-sidebar` regions. It applies only while this list is mounted and
 does not change host inline styles. Check this host layout after BB upgrades.
 
-Pins and rows in Project view keep the title, optional child count and age
+Pins and rows in Project view keep the title and age
 on one line. The info card shows branch, project and provider on hover or
 focus. In Status and Recent views unpinned rows also show the provider glyph
 and a second line with project, branch and registered metadata such as
@@ -189,7 +193,7 @@ viewport edges. Escape, scrolling, or opening thread actions dismisses it.
 Touch keeps tap-to-open and long-press actions, without a hover card.
 Working rows have a green spinner, unread rows a blue bell and Needs
 Attention rows an amber exclamation mark. Drafts have a violet dashed circle.
-Idle one-offs in Project view have a muted dot. Idle pins show only the cube.
+Idle one-offs in Project view have a muted dot. Idle pins show only their project icon.
 Status groups keep their count chips. Folder headers show the project name.
 Their **+** appears on hover or focus with a mouse or trackpad and stays
 visible on touch devices. Unknown repositories have no button.
@@ -374,7 +378,7 @@ BB's `-text` tokens.
 
 Each project has an identity color: a deterministic hue from its name on an
 eight-step wheel (`lib/project-hue.tsx`). This palette colors pinned thread
-cubes and the 2px project accent in Recent and Status views. The color is BB's file blue with only the hue replaced through CSS
+icons and the 2px project accent in Recent and Status views. The color is BB's file blue with only the hue replaced through CSS
 relative color syntax, so lightness and chroma follow BB's light and dark
 palettes; browsers without relative colors keep the plain blue. Tailwind never
 sees these values, so no custom theme colors or literal oklch appear in

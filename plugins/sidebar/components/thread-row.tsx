@@ -84,6 +84,7 @@ export interface ThreadRowSnooze {
 export function ThreadRow({
   node,
   pinColor,
+  pinIcon,
   project,
   provider,
   providerRecord,
@@ -102,6 +103,7 @@ export function ThreadRow({
 }: {
   node: ThreadNode;
   pinColor?: string;
+  pinIcon?: string;
   project: string;
   /** Compact rows put status beside the title and leave details to ThreadInfo. */
   singleLine?: boolean;
@@ -256,7 +258,7 @@ export function ThreadRow({
       age
     );
   return (
-    <li data-thread-node={thread.id} className={`relative min-w-0 ${editing ? "[&>button]:hidden" : ""}`}>
+    <li data-thread-node={thread.id} className={`relative min-w-0 ${thread.isPinned ? "group/pin" : ""} ${editing ? "[&>button]:hidden" : ""}`}>
       <Popover.Root
         open={picker !== null}
         onOpenChange={(open) => {
@@ -419,7 +421,7 @@ export function ThreadRow({
                   {singleLine ? (
                     <span className="flex size-4 shrink-0 items-center justify-center">
                       {thread.isPinned ? (
-                        <ProjectGlyph name={title} color={pinColor} />
+                        <ProjectGlyph name={title} color={pinColor} icon={pinIcon} />
                       ) : status === "done" ? (
                         <span aria-hidden="true" data-status-dot="done" className="size-1.5 rounded-full bg-[var(--subtle-foreground)] opacity-60" />
                       ) : marker}

@@ -4,7 +4,7 @@
   before rendering Project, Status or Recent groups, then Snoozed and Archived.
 - `lib/project-groups.ts` resolves Drive assignments and repository fallbacks,
   orders groups and keeps pins above the other roots in each group.
-- `components/project-glyph.tsx` renders the cube for a pinned thread.
+- `components/project-glyph.tsx` resolves each pin’s icon and color from Drive and its title.
 - `lib/query.ts`: the plugin's one QueryClient (defaults, the synchronous
   `localStorage` restore and throttled save, `refresh` for change signals).
 - `lib/queries.tsx`: every query's key and read, which ones persist, the
