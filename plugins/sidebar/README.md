@@ -4,17 +4,22 @@ The plugin replaces BB's thread list using the public Plugin SDK.
 
 ## Layout
 
-**Project** is the default grouping. A folder can bring together threads from
+When Questions is installed, **Inbox** opens its panel and shows the number
+of unanswered questions. BB supplies the badge even if Inbox is hidden in
+the navigation rail.
+
+**Project** is the default grouping. A project can bring together threads from
 several repositories. For example, Equisafe can contain a pinned coordinator
 from `equisafe-market` and an API task from `equisafe-dev`.
 
 ```
+Inbox                                    2
 Projects                             ✓ ≡ +
-  ▱ Equisafe
+  Equisafe
   ◈ Platform                     › 3 ◌  4m
   ◈ Operations                       ! 22m
   • API examples                       33m
-  ▱ pulse-ui
+  pulse-ui
   • Tab navigation                      2h
 ```
 
@@ -26,9 +31,9 @@ A Project's **+** opens the composer in its first known repository, or opens
 the general composer if there is none.
 
 Pins appear first in their group. Drive can set each pin's icon and color
-independently. Without a recognized icon, the sidebar uses title keywords
-(e.g. **Infra** gets a server) or picks a stable icon from the title.
-The title also determines the default hue. Recent and Status views collect pins in a
+independently. The sidebar hashes the title separately for the default hue
+and for one of five shapes (`cube`, `layers`, `diamond`, `prism`, `pyramid`).
+Existing explicit icons still work. Recent and Status views collect pins in a
 separate **Pinned** section above **Threads**. Snoozed and Archived stay at
 the bottom and start collapsed.
 
@@ -197,7 +202,7 @@ Attention rows an amber exclamation mark. Drafts have a violet dashed circle.
 Pins keep their colored glyph on the left. Other threads keep a muted dot
 there. Status icons line up in a single column to the right of the age. Idle
 threads leave that column empty.
-Status groups keep their count chips. Folder headers show the project name.
+Status groups keep their count chips. Project headers show just the name.
 Their **+** appears on hover or focus with a mouse or trackpad and stays
 visible on touch devices. Unknown repositories have no button.
 

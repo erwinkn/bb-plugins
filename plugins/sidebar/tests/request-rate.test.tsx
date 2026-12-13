@@ -4,7 +4,7 @@ import { act, cleanup } from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { parseState, updateState } from "../lib/client-state";
 import { EMPTY_DIRECTORY } from "../lib/projects-directory-schema";
-import { thread } from "./fixtures";
+import { inboxItem, thread } from "./fixtures";
 
 const app = await loadPluginApp(() => import("../app"));
 const MINUTES = 10;
@@ -51,11 +51,16 @@ async function measure(during: (slot: ReturnType<typeof renderSlot>, minute: num
       searchQuery: "",
       onNavigate: () => {},
     },
-    { rpc: handlers, sidebarThreads: { threads, projects: [{ id: "project-1", name: "One", isPersonal: false, href: "/compose", settingsHref: "/settings" }] } },
+    {
+      rpc: handlers,
+      sidebarNavigation: { items: [inboxItem] },
+      sidebarThreads: { threads, projects: [{ id: "project-1", name: "One", isPersonal: false, href: "/compose", settingsHref: "/settings" }] },
+    },
   );
   slots.push(slot);
   // The mount's own reads settle first; the rate counts the steady state.
   await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+  expect(slot.getByRole("button", { name: "Inbox, 2 unanswered questions" })).toBeTruthy();
   const start = slot.inspection.rpcCalls.length;
   for (let minute = 0; minute < MINUTES; minute++) await during(slot, minute);
   const perMethod: Record<string, number> = {};

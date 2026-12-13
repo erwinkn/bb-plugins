@@ -7,43 +7,28 @@ import { projectHueStep } from "../lib/project-hue";
 afterEach(cleanup);
 
 describe("pinned thread icons", () => {
-  it("uses a known Drive icon before keywords and ignores unknown overrides", () => {
-    expect(projectIcon("Backend", "CuBe")).toBe("cube");
-    expect(projectIcon("Backend", "unknown")).toBe("database");
-    expect(projectIcon("Backend", "constructor")).toBe("database");
-    expect(projectIcon("Orbit", "unknown")).toBe(projectIcon("Orbit"));
+  const shapes = ["cube", "layers", "diamond", "prism", "pyramid"];
+
+  it("uses only the five solids even for titles with former keyword matches", () => {
+    const titles = ["Backend", "Infra", "Architecture", "Mobile", "Security", "Bug", "Tools", "CLI", "Config"];
+    expect(new Set(titles.map((title) => projectIcon(title)))).toEqual(new Set(shapes));
   });
 
-  it.each([
-    ["layers", "Structure", "Architecture", "Platform"],
-    ["server", "Infra", "Infrastructure", "DevOps", "Deployments", "Cloud", "Servers"],
-    ["database", "Backend", "API", "Data", "DB"],
-    ["bug", "Bugs", "Bugfix", "Fixes", "Triage"],
-    ["shield", "Security", "Authentication", "Cyber"],
-    ["lock", "Coffre", "Vault", "Secrets", "Passkeys", "Key"],
-    ["compass", "Product", "Design", "UX", "UI", "Roadmap"],
-    ["wrench", "Refactors", "cleanup", "debt", "Performance", "Tools"],
-    ["blocks", "bb-plugins", "Extension", "Module"],
-    ["sliders", "ai-config", "Setup", "Settings", "dotfiles"],
-    ["rocket", "Mobile", "App", "iOS", "Android"],
-    ["terminal", "CLI", "Shell", "Term", "Terminal"],
-  ])("recognizes %s hints in coordinator titles", (glyph, ...titles) => {
-    for (const title of titles) {
-      expect(projectIcon(title), title).toBe(glyph);
-    }
+  it.each([...shapes, "globe", "sparkles", "bug"])("honors explicit %s overrides", (icon) => {
+    const { container } = render(<ProjectGlyph name="Infra" icon={` ${icon.toUpperCase()} `} />);
+    expect(container.querySelector("svg")?.dataset.projectIcon).toBe(icon);
   });
 
-  it("doesn't read UI in build, CLI in client or arch in search", () => {
-    expect(projectIcon("Build_cli")).toBe("terminal");
-    expect(projectIcon("Client")).toBe("server");
-    expect(projectIcon("Search")).toBe("cube");
+  it("ignores unknown overrides and inherited property names", () => {
+    expect(projectIcon("Backend", "unknown")).toBe(projectIcon("Backend"));
+    expect(projectIcon("Backend", "constructor")).toBe(projectIcon("Backend"));
   });
 
   it("gives stable, distinct icons to titles with the same default hue", () => {
     const titles = ["Quasar", "Notebook", "Forest", "Moon"];
     expect(titles.map(projectHueStep)).toEqual([0, 0, 0, 0]);
     expect(titles.map((title) => projectIcon(title))).toEqual([
-      "database", "sliders", "terminal", "wrench",
+      "layers", "prism", "pyramid", "diamond",
     ]);
   });
 });

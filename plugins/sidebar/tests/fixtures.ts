@@ -1,5 +1,18 @@
 import { CACHE_VERSION, STORAGE_KEY } from "../lib/query";
-import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
+import type { ExperimentalSidebarNavigationItem, PluginSidebarThread } from "@get-bb/plugin-sdk/app";
+
+export const inboxItem: ExperimentalSidebarNavigationItem = {
+  id: "questions/inbox",
+  label: "Inbox",
+  icon: { kind: "plugin", pluginId: "questions", icon: "Inbox" },
+  action: { kind: "open-plugin-panel", pluginId: "questions", panelId: "inbox" },
+  isVisible: false,
+  isDisabled: false,
+  isLoading: false,
+  pluginId: "questions",
+  shortcut: null,
+  badge: { count: 2, label: "2 unanswered questions", tone: "critical" },
+};
 
 // dnd-kit mounts a visually-hidden aria-live="assertive" role="status" region
 // for drag announcements; the sidebar's own status elements never set

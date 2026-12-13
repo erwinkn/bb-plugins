@@ -15,6 +15,7 @@ import {
   useSdk,
   useBbNavigate,
   experimental_useProviders,
+  experimental_useSidebarNavigation,
   useRealtimeConnectionState,
   useRpc,
   type PluginThreadListProps,
@@ -59,7 +60,7 @@ import { ProjectHueStyle } from "./lib/project-hue";
 import { ThreadRoots } from "./components/thread-roots";
 import { ThreadDragOverlay } from "./components/thread-drag-overlay";
 import { DraftObserver } from "./components/draft-observer";
-import { HostIcon } from "./lib/host-icon";
+import { HostIcon, inboxFallback } from "./lib/host-icon";
 import { StatusIcon } from "./components/status-icon";
 import { GroupCount } from "./components/group-count";
 import { ArchiveIcon } from "./components/archive-icon";
@@ -88,6 +89,39 @@ import {
   ThreadDndContext,
   useThreadDndState,
 } from "./lib/thread-dnd-context";
+
+function InboxRow({ onNavigate }: Pick<PluginThreadListProps, "onNavigate">) {
+  const { items, activeItemId, actions } = experimental_useSidebarNavigation();
+  const inbox = items.find((item) => item.id === "questions/inbox");
+  if (!inbox) return null;
+
+  const active = activeItemId === inbox.id;
+  const count = inbox.badge?.count ?? 0;
+  return (
+    <button
+      type="button"
+      aria-label={count > 0 ? `Inbox, ${inbox.badge?.label}` : "Inbox"}
+      aria-current={active ? "page" : undefined}
+      disabled={inbox.isDisabled || inbox.isLoading}
+      onClick={() => {
+        actions.activate(inbox.id, { target: "current" });
+        onNavigate();
+      }}
+      className={`mb-1 flex h-8 w-full items-center gap-2 rounded-lg px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60"}`}
+    >
+      <HostIcon name="Inbox" className="size-4 shrink-0" />
+      Inbox
+      {count > 0 && (
+        <span
+          aria-hidden="true"
+          className="ml-auto min-w-5 rounded-full bg-[var(--surface-destructive)] px-1.5 text-[11px] font-medium leading-5 text-[var(--destructive-text)] tabular-nums"
+        >
+          {count > 99 ? "99+" : count}
+        </span>
+      )}
+    </button>
+  );
+}
 
 function Group({
   id,
@@ -835,7 +869,6 @@ function ThreadsList(props: PluginThreadListProps) {
                         id={group.id}
                         title={group.name}
                         reveal={revealChild(pins) ?? revealChild(rows)}
-                        icon={<HostIcon name="Folder" fallback="Folder02" className="size-4" />}
                         trailing={
                           group.isCrossRepoProject || project?.known ? (
                             <button
@@ -1027,7 +1060,10 @@ function ThreadsList(props: PluginThreadListProps) {
         }
       >
         <div className="px-2">
-          <div className="mt-2">{list}</div>
+          <div className="mt-2">
+            <InboxRow onNavigate={props.onNavigate} />
+            {list}
+          </div>
         </div>
       </div>
     </div>
@@ -1035,6 +1071,7 @@ function ThreadsList(props: PluginThreadListProps) {
 }
 
 export default definePluginApp((app) => {
+  app.experimental_icons.register(inboxFallback);
   app.slots.settingsSection({
     id: "snooze",
     title: "Snooze presets",

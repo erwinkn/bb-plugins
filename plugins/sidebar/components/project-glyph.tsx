@@ -13,10 +13,15 @@ const colorSteps = new Map([
 ]);
 
 // Draw at the final size. Cutouts let the row background show through on
-// hover and selection. Keep the order stable for titles without a keyword.
+// hover and selection. The five solids share roughly 1px facet gaps.
 const glyphs = {
   cube: <path d="M8 1 14.4 4.4 8 7.7 1.6 4.4Z M1.5 5.6 7.45 8.8V15L1.5 11.6Z M14.5 5.6 8.55 8.8V15L14.5 11.6Z" />,
   layers: <path d="M8 1 15 4.5 8 8 1 4.5Z M1 8l2.2-1.1L8 9.3l4.8-2.4L15 8l-7 3.5Z M1 11.5l2.2-1.1L8 12.8l4.8-2.4 2.2 1.1L8 15Z" />,
+  diamond: <path d="M7.45 1 1 7 7.45 9.2Z M8.55 1 15 7 8.55 9.2Z M1 8.2 7.45 10.4V15Z M15 8.2 8.55 10.4V15Z" />,
+  prism: <path d="M5.5 1.2H10.5L14 3.3 10.5 5.4H5.5L2 3.3Z M2 4.6 5 6.4V14.6L2 12.8Z M6.1 6.5H9.9V14.7H6.1Z M14 4.6 11 6.4V14.6L14 12.8Z" />,
+  pyramid: <path d="M7.45 1 0.8 11.4 7.45 15Z M8.55 1 15.2 11.4 8.55 15Z" />,
+
+  // Existing Drive overrides remain available by explicit name only.
   shield: <path d="M8 1Q11 2.8 14 3v4q0 5.3-6 8-6-2.7-6-8V3q3-.2 6-2Z M4.5 8l2.6 2.6 4.5-4.5-1.1-1.1-3.4 3.4-1.5-1.5Z" />,
   server: (
     <>
@@ -73,33 +78,11 @@ const glyphs = {
   ),
 };
 type Glyph = keyof typeof glyphs;
-const names = Object.keys(glyphs) as Glyph[];
-
-// Match stems at word starts (so "infrastructure" isn't "structure"),
-// keeping short hints like "ui" and "cli" out of "build" and "client".
-const hints: [RegExp, Glyph][] = [
-  [/\b(structure|arch\b|architect|platform)/, "layers"],
-  [/\b(infra|(?:dev)?ops\b|operations|deploy|cloud|server)/, "server"],
-  [/\b(backend|apis?\b|data|db\b)/, "database"],
-  [/\b(bug|(?:hot)?fix|triage)/, "bug"],
-  [/\b(security|auth|cyber)/, "shield"],
-  [/\b(coffre|vault|secret|passkey|keys?\b)/, "lock"],
-  [/\b(product|design|ux\b|ui\b|roadmap)/, "compass"],
-  [/\b(refactor|cleanup|debt|perf|tool)/, "wrench"],
-  [/\b(plugin|extension|module)/, "blocks"],
-  [/\b(config|setup|settings|dotfiles)/, "sliders"],
-  [/\b(mobile|apps?\b|ios\b|android)/, "rocket"],
-  [/\b(cli\b|shell|term\b|terminal)/, "terminal"],
-];
+const automatic = ["cube", "layers", "diamond", "prism", "pyramid"] as const;
 
 export function projectIcon(name: string, icon?: string | null): Glyph {
   const override = icon?.trim().toLowerCase();
   if (override && Object.hasOwn(glyphs, override)) return override as Glyph;
-
-  const title = name.toLowerCase().replaceAll("_", " ");
-  for (const [pattern, glyph] of hints) {
-    if (pattern.test(title)) return glyph;
-  }
 
   // Mix the high bits of a separate hash to avoid pairing icons with the
   // low bits of the FNV hash used for color.
@@ -108,7 +91,7 @@ export function projectIcon(name: string, icon?: string | null): Glyph {
     hash = Math.imul(hash, 33) ^ name.charCodeAt(i);
   }
   const fraction = (Math.imul(hash, 0x9e3779b1) >>> 0) / 2 ** 32;
-  return names[Math.floor(fraction * names.length)]!;
+  return automatic[Math.floor(fraction * automatic.length)]!;
 }
 
 export function ProjectGlyph({

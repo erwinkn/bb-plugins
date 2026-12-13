@@ -8,7 +8,7 @@ import {
 import { parseState, updateState } from "../lib/client-state";
 import { projectHueStep } from "../lib/project-hue";
 import { STATUS_COLOR_CLASS } from "../components/status-icon";
-import { thread } from "./fixtures";
+import { inboxItem, thread } from "./fixtures";
 
 const app = await loadPluginApp(() => import("../app"));
 const mountedSlots: ReturnType<typeof renderSdkSlot>[] = [];
@@ -93,6 +93,38 @@ const mount = (options: Parameters<typeof renderSlot>[2] = {}) =>
     sidebarThreads: { threads, projects },
     ...options,
   });
+
+describe("Inbox", () => {
+  it("omits the row when Questions is unavailable", () => {
+    expect(mount().queryByRole("button", { name: /Inbox/ })).toBeNull();
+  });
+
+  it("shows a hidden panel's badge above Projects and opens it in place", () => {
+    group("project");
+    const slot = mount({ sidebarNavigation: { items: [inboxItem] } });
+    const button = slot.getByRole("button", { name: "Inbox, 2 unanswered questions" });
+    expect(slot.container.querySelector("[data-sidebar-view] button")).toBe(button);
+    expect(button.textContent).toBe("Inbox2");
+    expect(button.hasAttribute("aria-current")).toBe(false);
+    const icon = button.querySelector('[data-icon="Inbox"]');
+    expect(app.icons.some(({ name }) => name === icon?.getAttribute("data-icon-fallback"))).toBe(true);
+    fireEvent.click(button);
+    expect(slot.inspection.sidebarNavigationCalls).toEqual([
+      { method: "activate", itemId: inboxItem.id, target: "current" },
+    ]);
+    expect(props.onNavigate).toHaveBeenCalledOnce();
+  });
+
+  it.each([null, { count: 0, label: "No questions" }])("marks the active Inbox without a zero badge (%j)", (badge) => {
+    const slot = mount({
+      sidebarNavigation: { items: [{ ...inboxItem, badge }], activeItemId: inboxItem.id },
+    });
+    const button = slot.getByRole("button", { name: "Inbox" });
+    expect(button.getAttribute("aria-current")).toBe("page");
+    expect(button.classList.contains("bg-accent")).toBe(true);
+    expect(button.textContent).toBe("Inbox");
+  });
+});
 
 describe("status colors", () => {
   it("maps every status onto a palette role with a BB fallback", () => {
@@ -202,7 +234,7 @@ describe("thread row glyphs", () => {
 });
 
 describe("project identity color", () => {
-  it("keeps repository folders neutral and accents rows in status view", () => {
+  it("accents rows in status view and omits the accent in project view", () => {
     const slot = mount();
     // Status view lists every project, so rows carry their project's accent.
     const accent = wrapper(slot, "done").querySelector("[data-project-accent]")!;
@@ -211,14 +243,8 @@ describe("project identity color", () => {
     expect(projectHueStep("One")).not.toBe(projectHueStep("Two"));
     expect(slot.container.querySelector("style[data-project-hue-style]")?.textContent).toContain('[data-project-hue="0"]');
     group("project");
-    const header = slot.getByRole("button", { name: "One" });
-    const glyph = header.querySelector("[data-group-icon]")!;
-    expect(glyph.hasAttribute("data-project-hue")).toBe(false);
-    expect(glyph.querySelector("[data-icon='Folder']")).not.toBeNull();
     // Under its own header the project is implied, so no accent.
     expect(wrapper(slot, "done").querySelector("[data-project-accent]")).toBeNull();
-    const personal = slot.getByRole("button", { name: "No project" }).querySelector("[data-group-icon]")!;
-    expect(personal.hasAttribute("data-project-hue")).toBe(false);
     group("status");
   });
 });
@@ -251,7 +277,7 @@ describe("group headers", () => {
     for (const name of ["One", "Two", "No project"]) {
       const header = slot.getByRole("button", { name });
       expect(header.querySelector("[data-group-count]")).toBeNull();
-      expect(header.querySelector("[data-group-icon] [data-icon='Folder']")).not.toBeNull();
+      expect(header.querySelector("[data-group-icon]")).toBeNull();
     }
     // Status groups keep their chips.
     group("status");
