@@ -66,16 +66,27 @@ export default async function antigravityPlugin(bb: BbPluginApi): Promise<void> 
     return pool.contributeEnvHealth();
   });
 
-  // agy reports Gemini quota exhaustion as a "⚠ Individual quota reached" line in a
-  // completed turn, never as `turn.failed`: read it on idle. Unpinned threads cost nothing.
+  // agy reports mid-stream HTTP 400 and Gemini quota exhaustion as trailing "⚠ …" lines in a
+  // completed turn, never as `turn.failed`: inspect all `acp-antigravity` threads on idle.
   const banners = quotaBannerWatcher({
     providerId: PROVIDER_ID,
     pinnedAccountId: (threadId) => pool.getPinnedAccountId(threadId),
     events: { list: (args) => bb.sdk.threads.events.list(args) },
     noteRateLimit: (input) => pool.noteThreadRateLimit(input),
+    hasHealthyAlternative: (accountId) => pool.hasHealthyAlternative(accountId),
+    send: ({ threadId, text }) =>
+      bb.sdk.threads.send({ threadId, mode: "queue-if-active", input: [{ type: "text", text, mentions: [] }] }),
+    retry: (args) => bb.sdk.threads.retry(args),
+  });
+  bb.onDispose(() => {
+    banners.dispose();
   });
   bb.events.on("thread.idle", async ({ thread }) => {
-    await banners.idle(thread).catch((error) => bb.log.warn(`Antigravity quota banner check failed: ${String(error)}`));
+    await banners.idle(thread).catch((error) => bb.log.warn(`Antigravity turn recovery failed: ${String(error)}`));
+  });
+
+  bb.events.on("thread.archived", ({ thread }) => {
+    banners.forget(thread.id);
   });
 
   bb.events.on("thread.deleted", async ({ thread }) => {
@@ -83,13 +94,23 @@ export default async function antigravityPlugin(bb: BbPluginApi): Promise<void> 
     await pool.unpinThread(thread.id);
   });
 
-  // A turn that fails on quota benches its account at once, so BB's retry or the
-  // next turn resumes the session on a healthy account. Only pinned threads (ones
-  // this plugin routed) count; the pool ignores every other thread.
+  // A turn that fails on quota benches its account at once, and if another healthy
+  // account is available, retries the failed turn once on the rotated account.
   bb.events.on("turn.failed", (event) => {
     const rateLimit = rateLimitFromTurnFailure(event, PROVIDER_ID);
     if (rateLimit) {
-      pool.noteThreadRateLimit({ threadId: event.threadId, resetsAtMs: rateLimit.resetsAtMs });
+      const benched = pool.noteThreadRateLimit({ threadId: event.threadId, resetsAtMs: rateLimit.resetsAtMs });
+      if (benched) {
+        void banners
+          .onFailover({
+            threadId: event.threadId,
+            requestId: event.requestId,
+            attemptNumber: event.attemptNumber,
+            benchedAccountId: benched,
+            reason: "Rotated to another Antigravity account after rate limit",
+          })
+          .catch((error) => bb.log.warn(`Antigravity turn failover retry failed: ${String(error)}`));
+      }
     }
   });
 

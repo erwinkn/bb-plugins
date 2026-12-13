@@ -963,25 +963,20 @@ export class AntigravityPool {
     return this.status();
   }
 
-  /**
-   * Non-blocking per-thread / host environment contribution for BB 0.51.0's
-   * built-in `acp-antigravity` provider. Never spawns subprocesses.
-   */
-  async contributeEnv(context: {
-    threadId: string | null;
-    projectId: string | null;
-    hostId: string;
-  }): Promise<ExperimentalPluginProviderEnvEntry[]> {
+  private async collectEligible(now: number): Promise<{
+    eligible: RoutingCandidate[];
+    staleIds: string[];
+    managedAgyPath: string | null;
+  } | null> {
     const accounts = [...this.accounts];
-    if (this.disposed || accounts.length === 0) return [];
-    const now = this.now();
+    if (this.disposed || accounts.length === 0) return null;
 
     const hasManaged = accounts.some((a) => a.managed && a.enabled);
     const [tokens, managedAgyPath] = await Promise.all([
       Promise.all(accounts.map((a) => readTokenInDir(a.appDataDir))),
       hasManaged ? this.resolveManagedAgyPath() : Promise.resolve(null),
     ]);
-    if (this.disposed) return [];
+    if (this.disposed) return null;
 
     const eligible: RoutingCandidate[] = [];
     const staleIds: string[] = [];
@@ -1007,6 +1002,39 @@ export class AntigravityPool {
         cooldownUntilMs: this.cooldownUntil(account.id, now),
       });
     }
+
+    return { eligible, staleIds, managedAgyPath };
+  }
+
+  /**
+   * True when the pool has at least one eligible healthy account other than
+   * `excludeAccountId` (enabled, signed in, non-expired, Gemini quota not
+   * exhausted, not degraded, and not cooling down).
+   */
+  async hasHealthyAlternative(excludeAccountId?: string): Promise<boolean> {
+    const now = this.now();
+    const loaded = await this.collectEligible(now);
+    if (!loaded) return false;
+    return loaded.eligible.some(
+      (candidate) =>
+        candidate.account.id !== excludeAccountId &&
+        isHealthy(assessCandidate(candidate, now)),
+    );
+  }
+
+  /**
+   * Non-blocking per-thread / host environment contribution for BB 0.51.0's
+   * built-in `acp-antigravity` provider. Never spawns subprocesses.
+   */
+  async contributeEnv(context: {
+    threadId: string | null;
+    projectId: string | null;
+    hostId: string;
+  }): Promise<ExperimentalPluginProviderEnvEntry[]> {
+    const now = this.now();
+    const loaded = await this.collectEligible(now);
+    if (!loaded) return [];
+    const { eligible, staleIds, managedAgyPath } = loaded;
 
     let selected: StoredAccount | null = null;
     let pinChanged = false;
@@ -1046,7 +1074,11 @@ export class AntigravityPool {
       } else if (target) {
         selected = target;
         this.pins.set(threadId, { accountId: selected.id, lastUsedAt: now });
-        selected.lastAssignedAt = now;
+        const maxAssigned = this.accounts.reduce(
+          (max, a) => Math.max(max, a.lastAssignedAt ?? 0),
+          0,
+        );
+        selected.lastAssignedAt = Math.max(now, maxAssigned + 1);
         selected.lastUsedAt = now;
         pinChanged = true;
         accountTimingChanged = true;
@@ -1238,28 +1270,9 @@ export class AntigravityPool {
   }
 
   async contributeEnvHealth(): Promise<ExperimentalPluginProviderEnvHealth | null> {
-    const accounts = [...this.accounts];
-    if (this.disposed || accounts.length === 0) return null;
-    const hasManaged = accounts.some((a) => a.managed && a.enabled);
-    const [tokens, managedAgyPath] = await Promise.all([
-      Promise.all(accounts.map((a) => readTokenInDir(a.appDataDir))),
-      hasManaged ? this.resolveManagedAgyPath() : Promise.resolve(null),
-    ]);
-    if (this.disposed) return null;
-    let healthyCount = 0;
-    for (let i = 0; i < accounts.length; i += 1) {
-      const account = accounts[i]!;
-      const token = tokens[i]!;
-      if (!this.getStoredAccount(account.id)) continue;
-      if (!account.enabled || !token.signedIn) continue;
-      if (account.managed && managedAgyPath === null) continue;
-      const cached = this.validCachedEntry(account.id, token);
-      if (cached?.snapshot.status === "expired" || cached?.snapshot.status === "unauthenticated") {
-        continue;
-      }
-      healthyCount += 1;
-    }
-    if (healthyCount === 0) return null;
+    const loaded = await this.collectEligible(this.now());
+    if (!loaded || loaded.eligible.length === 0) return null;
+    const healthyCount = loaded.eligible.length;
     const noun = healthyCount === 1 ? "account" : "accounts";
     return {
       label: `${healthyCount} Antigravity ${noun}`,

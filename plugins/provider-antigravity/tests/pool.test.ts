@@ -1117,7 +1117,7 @@ describe("Pinned-thread failover and session carryover", () => {
     expect(pool.noteThreadRateLimit({ threadId: "thr_1", resetsAtMs: T0 + 90 * 60_000 })).toBe("a");
     // The usage poll still reads `a` as healthy, yet the thread moves at once.
     expect(await route("thr_1")).toBe(dirsById.b);
-    expect(runUsage.mock.calls.some(([, dir]) => dir === dirsById.a)).toBe(true);
+    await vi.waitFor(() => expect(runUsage.mock.calls.some(([, dir]) => dir === dirsById.a)).toBe(true));
     // New threads avoid the benched account too.
     expect(await route("thr_2")).toBe(dirsById.b);
 
@@ -1298,6 +1298,113 @@ describe("Pinned-thread failover edge cases", () => {
     expect(await route("thr_3")).toBe(dirsById.a);
     pool.dispose();
   });
+
+  it("rotates cleanly across tied healthy accounts on same-ms sequential and concurrent spawns", async () => {
+    const { pool, dirsById, setUsage, ok, route } = await setup();
+    await setUsage("a", ok(usageJson(0.7, 0.7)));
+    await setUsage("b", ok(usageJson(0.7, 0.7)));
+
+    // Without advancing clock.now, sequential spawns strictly alternate via monotonic lastAssignedAt.
+    const sequential = [
+      await route("burst-1"),
+      await route("burst-2"),
+      await route("burst-3"),
+      await route("burst-4"),
+    ];
+    expect(sequential).toEqual([dirsById.a, dirsById.b, dirsById.a, dirsById.b]);
+
+    // Concurrent same-ms spawns also split evenly across both healthy accounts.
+    const concurrent = await Promise.all([route("conc-1"), route("conc-2")]);
+    expect(new Set(concurrent)).toEqual(new Set([dirsById.a, dirsById.b]));
+    pool.dispose();
+  });
+
+  it("reports hasHealthyAlternative accurately across healthy, exhausted, degraded, expired, disabled, missing-agy, and cooling-down accounts", async () => {
+    const { pool, clock, setUsage, ok, route } = await setup();
+    await setUsage("a", ok(usageJson(0.8, 0.8)));
+    await setUsage("b", ok(usageJson(0.8, 0.8)));
+
+    expect(await pool.hasHealthyAlternative("a")).toBe(true);
+    expect(await pool.hasHealthyAlternative("b")).toBe(true);
+
+    // Exhaust b's Gemini quota -> no healthy alternative for a.
+    await setUsage("b", ok(usageJson(0, 0.5)));
+    expect(await pool.hasHealthyAlternative("a")).toBe(false);
+    expect(await pool.hasHealthyAlternative("b")).toBe(true);
+
+    // Expired cached snapshot on b -> not eligible.
+    await setUsage("b", { code: 1, stdout: "", stderr: "Authentication required: log in with Google" });
+    expect(await pool.hasHealthyAlternative("a")).toBe(false);
+
+    // Recover b, then bench b via live rate-limit cooldown.
+    await setUsage("b", ok(usageJson(0.8, 0.8)));
+    await route("t1"); // pins a
+    await route("t2"); // pins b
+    pool.noteThreadRateLimit({ threadId: "t2", resetsAtMs: null });
+    expect(await pool.hasHealthyAlternative("a")).toBe(false);
+    expect(await pool.hasHealthyAlternative("b")).toBe(true);
+
+    // After cooldown lapses, b is healthy again; disabling b excludes it.
+    clock.now = T0 + 6 * 60_000;
+    expect(await pool.hasHealthyAlternative("a")).toBe(true);
+    await pool.updateAccount({ accountId: "b", enabled: false });
+    expect(await pool.hasHealthyAlternative("a")).toBe(false);
+    pool.dispose();
+
+    // Never-observed degraded account (probe error with no lastOkWindows) is NOT healthy.
+    const degraded = await setup();
+    await degraded.setUsage("a", degraded.ok(usageJson(0.8, 0.8)));
+    await degraded.setUsage("b", { code: 1, stdout: "", stderr: "network timeout" });
+    expect(await degraded.pool.hasHealthyAlternative("a")).toBe(false);
+    expect(await degraded.pool.hasHealthyAlternative("b")).toBe(true);
+    degraded.pool.dispose();
+
+    // Managed account with missing agy binary is NOT eligible.
+    const managedKv = createMemoryKv();
+    const managedRoot = await tmpDir("agy-managed-missing-");
+    const dirA = path.join(managedRoot, "a");
+    const dirB = path.join(managedRoot, "b");
+    await writeToken(dirA, "a@example.com", "rt-a");
+    await writeToken(dirB, "b@example.com", "rt-b");
+    await managedKv.set("antigravity:accounts:v1", {
+      version: 1,
+      defaultUnlinked: true,
+      accounts: [
+        {
+          id: "a",
+          label: "a",
+          email: "a@example.com",
+          appDataDir: dirA,
+          managed: false,
+          enabled: true,
+          createdAt: 1,
+          lastUsedAt: null,
+          lastAssignedAt: null,
+        },
+        {
+          id: "b",
+          label: "b",
+          email: "b@example.com",
+          appDataDir: dirB,
+          managed: true,
+          enabled: true,
+          createdAt: 2,
+          lastUsedAt: null,
+          lastAssignedAt: null,
+        },
+      ],
+      usageCache: {},
+    });
+    const missingAgy = new AntigravityPool({
+      kv: managedKv,
+      pluginDataDir: await tmpDir("agy-missing-data-"),
+      home: await tmpDir("agy-missing-home-"),
+      resolveAgy: async () => null,
+    });
+    await missingAgy.initialize();
+    expect(await missingAgy.hasHealthyAlternative("a")).toBe(false);
+    missingAgy.dispose();
+  });
 });
 
 describe("copySessionFiles", () => {
@@ -1437,9 +1544,17 @@ describe("server turn.failed wiring", () => {
         readonly { name: string; value: string }[]
       >;
       let disposeHook: (() => void) | undefined;
-      const eventsList = vi.fn(async () => [
+      const eventRows: Array<{ id: string; scope: Record<string, never>; threadId: string; seq: number; createdAt: number; type: string; data: unknown }> = [
         { id: "e1", scope: {}, threadId: "thr_1", seq: 3, createdAt: 1, type: "thread/identity", data: { providerThreadId: "sess-9" } },
-      ]);
+      ];
+      const eventsList = vi.fn(async (args: { types?: readonly string[]; limit?: string }) =>
+        eventRows
+          .filter((r) => !args.types || args.types.includes(r.type))
+          .sort((a, b) => b.seq - a.seq)
+          .slice(0, Number(args.limit ?? "10")),
+      );
+      const threadsSend = vi.fn(async () => ({}));
+      const threadsRetry = vi.fn(async () => ({}));
       const fakeBb = {
         pluginId: "provider-antigravity",
         server: { experimental_dataDir: await tmpDir("agy-srv-data-") },
@@ -1461,16 +1576,40 @@ describe("server turn.failed wiring", () => {
         }),
         sdk: {
           hosts: { list: async () => [{ id: "host_local", name: "hetzner", route: null }] },
-          threads: { events: { list: eventsList } },
+          threads: { events: { list: eventsList }, send: threadsSend, retry: threadsRetry },
         },
       } as unknown as BbPluginApi;
 
       await antigravityPlugin(fakeBb);
+      expect([...handlers.keys()].sort()).toEqual(["thread.archived", "thread.deleted", "thread.idle", "turn.failed"]);
       const appDataDir = async () =>
         (await contributeEnvFn({ threadId: "thr_1", projectId: "p", hostId: "host_local" })).find(
           (e) => e.name === "ANTIGRAVITY_APP_DATA_DIR",
         )?.value;
       expect(await appDataDir()).toBe(dirA);
+
+      // Verify thread.idle HTTP 400 recovery sends continuation with mentions: [].
+      eventRows.push(
+        { id: "e2", scope: {}, threadId: "thr_1", seq: 4, createdAt: 2, type: "client/turn/requested", data: {} },
+        {
+          id: "e3",
+          scope: {},
+          threadId: "thr_1",
+          seq: 5,
+          createdAt: 3,
+          type: "item/completed",
+          data: { item: { type: "agentMessage", text: "⚠ INVALID_ARGUMENT (code 400): bad batch" } },
+        },
+      );
+      await handlers.get("thread.idle")!({ thread: { id: "thr_1", providerId: "acp-antigravity" } });
+      expect(threadsSend).toHaveBeenCalledTimes(1);
+      expect(threadsSend).toHaveBeenCalledWith(
+        expect.objectContaining({
+          threadId: "thr_1",
+          mode: "queue-if-active",
+          input: [expect.objectContaining({ type: "text", mentions: [] })],
+        }),
+      );
 
       await handlers.get("turn.failed")!({
         threadId: "thr_1",
@@ -1482,11 +1621,16 @@ describe("server turn.failed wiring", () => {
         attemptNumber: 1,
         originPluginId: null,
       });
+      await vi.waitFor(() => expect(threadsRetry).toHaveBeenCalledTimes(1));
+      expect(threadsRetry).toHaveBeenCalledWith(
+        expect.objectContaining({ threadId: "thr_1", turnRequestId: "req_1" }),
+      );
       expect(await appDataDir()).toBe(dirB);
       expect(eventsList).toHaveBeenCalledWith(
         expect.objectContaining({ threadId: "thr_1", types: ["thread/identity"], order: "desc", limit: "1" }),
       );
       expect(await readFile(path.join(dirB, "conversations", "sess-9.db"), "utf8")).toBe("db:a");
+      handlers.get("thread.archived")!({ thread: { id: "thr_1" } });
       disposeHook?.();
     } finally {
       vi.unstubAllEnvs();
