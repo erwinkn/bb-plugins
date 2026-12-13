@@ -91,10 +91,14 @@ plugins from that checkout on every reload or restart.
 - Spawn children on the Linux host (BB's project default creates the
   worktree there), never on `env_pepnyn24rr` (its registered path is the Mac
   checkout), always with `--permission-mode full`.
-  Use one work child per substantial batch, combining related features. Choose
-  GPT-6.2 Astra High for general work, Opus 5.5 High for UI work, and Gemini
-  4 Neon High for planning and deep thinking. Use a fresh Gemini 4 Neon High
-  child for independent review. Small fixes get no
+  Use one work child per substantial batch, combining related features. Use
+  Gemini 4 Neon High (`acp-fx`, falling back to `acp-antigravity`) as the
+  default workhorse, GPT-6.3 Astra High (`codex`) for hard backend/architecture
+  work (never UI), and Claude Opus 5.5 High for UI work or Sonnet/Haiku for
+  straightforward non-slop tasks. Review Gemini 4 Neon and Claude workers with
+  a fresh Gemini 4 Neon High child (never review Neon with another model
+  family); Codex workers self-review by default (Gemini 4 Neon second opinion
+  only if needed). Small fixes get no
   separate review, and more work children need the user's explicit yes.
   Exception (Erwin, 2026-11-12): tooling gaps that other coordinators route
   here (bb-plugins or the BB fork) need no approval. The orchestrator spawns
