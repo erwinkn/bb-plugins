@@ -1,15 +1,17 @@
 # BB plugins
 
 - [Account Pooler](plugins/account-pool) routes Claude and Codex requests across accounts.
+- [Drive](plugins/drive) exposes shared root-thread storage and per-project shared files in a full-height thread tab with syntax highlighting, Markdown preview, and editing.
 - [Initiatives](plugins/initiatives) coordinates worker threads and tracks tasks and decisions across repositories.
 - [Machine load](plugins/machine-load) shows CPU, memory, and disk usage for enrolled machines.
 - [MCP servers](plugins/mcp-servers) connects remote MCP servers and makes their tools available to agents.
 - [Muse](plugins/muse) runs Meta's Muse Code as a BB provider.
 - [Plans](plugins/plans) lets users review, annotate, and approve agent plans.
+- [PR Watch](plugins/pr-watch) watches GitHub pull requests and wakes any BB thread on CI, review, comment, conflict, or merge changes.
 - [Antigravity](plugins/provider-antigravity) runs Google's Antigravity CLI as a BB provider.
 - [fx](plugins/provider-fx) pools Google AI Ultra accounts for the fx agent, with per-thread routing and rate-limit failover.
-- [Questions](plugins/questions) collects structured answers inline or in a thread panel.
-- [Sidebar](plugins/sidebar) groups threads by Initiative, project, or status.
+- [Questions](plugins/questions) collects structured answers inline, in a thread panel, or in a global Inbox, and forwards child-thread questions to parent threads.
+- [Sidebar](plugins/sidebar) renders a thread-first sidebar with pinned threads, project/status/recent grouping, snooze, and nested child threads.
 - [Theme](plugins/theme) pairs BB interface palettes with code themes.
 - [Usage stats](plugins/usage-stats) breaks down token usage, cost, cache hits, and quota history from the Account Pooler's ledger.
 
