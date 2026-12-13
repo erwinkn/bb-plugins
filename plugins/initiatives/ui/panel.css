@@ -60,9 +60,17 @@ button.ini-tint:not(:disabled):hover { background-color: color-mix(in oklab, var
 .ini-split { display: grid; grid-template-columns: minmax(0, 1fr); height: 100%; min-height: 0; }
 .ini-rail { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
 .ini-detail { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.ini-split[data-picked] > .ini-rail, .ini-split:not([data-picked]) > .ini-detail { display: none; }
+@container (width < 720px) {
+  .ini-split[data-picked] > .ini-rail, .ini-split:not([data-picked]) > .ini-detail { display: none; }
+  .ini-rail { border-right: 0; }
+  .ini-rail .ini-preview:not(:hover) { background-color: transparent; }
+}
+@container (width < 560px) {
+  .ini-tabs [role=tab] { flex: 1 0 auto; padding-inline: .375rem; }
+  .ini-tabs [role=tab] > :is(:first-child, .ini-count) { display: none; }
+  .ini-thread-model { display: none; }
+}
 @container (min-width: 720px) {
-  .ini-split { grid-template-columns: 15.5rem minmax(0, 1fr); }
-  .ini-split > .ini-rail, .ini-split > .ini-detail { display: flex; }
+  .ini-split { grid-template-columns: clamp(15rem, 24%, 19rem) minmax(0, 1fr); }
   .ini-back { display: none; }
 }

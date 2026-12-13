@@ -43,8 +43,8 @@ function PanelSkeleton() {
             <Skeleton className="h-3 w-28" />
           </div>
         </div>
-        <div className="grid grid-cols-4 gap-2 border-b border-border pb-2">
-          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-7" />)}
+        <div className="grid grid-cols-5 gap-2 border-b border-border pb-2">
+          {[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-7" />)}
         </div>
         <Skeleton className="h-28 rounded-xl" />
         <Skeleton className="h-40 rounded-xl" />
@@ -60,10 +60,11 @@ export function Panel({ id }: { id: string }) {
   const [dialog, setDialog] = useState<DialogKind | null>(null);
   const hover = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => () => clearTimeout(hover.current), []);
 
   useEffect(() => {
     if (!menu) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMenu(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setMenu(false); menuRef.current?.querySelector("button")?.focus(); } };
     const onPointer = (e: MouseEvent) => { if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenu(false); };
     document.addEventListener("keydown", onKey);
     document.addEventListener("mousedown", onPointer);
@@ -100,7 +101,7 @@ export function Panel({ id }: { id: string }) {
           <div className="ini-header-bar">
             <div className="ini-header-title">
               <InitiativeBadge name={data.project.name} appearance={data.project.appearance} size="md" />
-              <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight text-foreground">{data.project.name}</h2>
+              <h2 title={data.project.name} className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight text-foreground">{data.project.name}</h2>
             </div>
 
             <div className="ini-header-meta">
@@ -157,23 +158,32 @@ export function Panel({ id }: { id: string }) {
             </div>
           </div>
 
-          <nav role="tablist" aria-label="Initiative sections" className="mt-2 flex items-center gap-0.5 overflow-x-auto">
+          <nav role="tablist" aria-label="Initiative sections" className="ini-tabs mt-2 flex items-center gap-0.5 overflow-x-auto"
+            onKeyDown={(e) => {
+              const tabs = Array.from(e.currentTarget.querySelectorAll("button")), index = tabs.indexOf(e.target as HTMLButtonElement);
+              const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: -1 }[e.key];
+              if (index < 0 || next === undefined || e.altKey || e.ctrlKey || e.metaKey) return;
+              e.preventDefault();
+              const position = (next + tabs.length) % tabs.length;
+              tabs[position].focus();
+              setTab(TABS[position].id);
+            }}>
             {TABS.map((t) => {
               const active = tab === t.id, count = tabCounts[t.id];
               return (
-                <button key={t.id} type="button" role="tab" aria-selected={active}
+                <button key={t.id} type="button" role="tab" aria-selected={active} tabIndex={active ? 0 : -1}
                   onMouseEnter={() => { hover.current = setTimeout(() => prefetch(t.id), 120); }}
                   onMouseLeave={() => clearTimeout(hover.current)}
                   onFocus={() => prefetch(t.id)}
                   onClick={() => setTab(t.id)}
                   className={cx(
-                    "relative inline-flex shrink-0 cursor-pointer items-center gap-1.5 px-2.5 py-2 text-[13px] font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "relative inline-flex shrink-0 cursor-pointer items-center gap-1.5 px-2.5 py-2 text-[13px] font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                     active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
                   )}>
                   <span data-project-hue={active ? hue : undefined} className="inline-flex"><Icon name={t.icon} className="size-3.5" /></span>
                   <span>{t.id}</span>
                   {count !== undefined && (
-                    <span className={cx("rounded-full border px-1.5 text-[10px] font-medium tabular-nums", tint(t.tone))}>{count}</span>
+                    <span className={cx("ini-count rounded-full border px-1.5 text-[10px] font-medium tabular-nums", tint(t.tone))}>{count}</span>
                   )}
                   {active && <span aria-hidden="true" data-project-hue={hue} className="absolute inset-x-1.5 bottom-0 h-0.5 rounded-full bg-current" />}
                 </button>
@@ -183,7 +193,7 @@ export function Panel({ id }: { id: string }) {
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div key={tab} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div role="tabpanel" className="ini-panel-inner px-3 py-4 sm:px-5 sm:py-5">
           <InlineError error={write.error ?? overview.error} />
           {tab === "Overview" ? <OverviewTab data={data} />
@@ -263,12 +273,12 @@ function RailRow({ p, selected, picked }: { p: ProjectTree["projects"][number]; 
   const prefetch = () => void cache.prefetchQuery(queries.overview(api, p.id));
   useEffect(() => () => clearTimeout(dwell.current), []);
   return (
-    <button type="button" aria-current={picked ? "page" : undefined} onClick={() => nav.toPluginPanel("initiatives", { subPath: p.id })}
+    <button type="button" data-initiative={p.id} title={p.name} aria-current={picked ? "page" : undefined} onClick={() => nav.toPluginPanel("initiatives", { subPath: p.id })}
       onMouseEnter={() => { clearTimeout(dwell.current); dwell.current = setTimeout(prefetch, 120); }} onMouseLeave={() => clearTimeout(dwell.current)} onFocus={prefetch}
       className={cx("flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-        selected ? "bg-accent text-foreground" : "hover:bg-accent/60")}>
+        selected ? "ini-preview bg-accent text-foreground" : "hover:bg-accent/60")}>
       <InitiativeBadge name={p.name} appearance={p.appearance} size="sm" />
-      <span className="grid min-w-0 flex-1">
+      <span className="grid min-w-0 flex-1 grid-cols-1">
         <span className="truncate text-[13px] font-medium text-foreground">{p.name}</span>
         <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
           <span aria-hidden="true" className={cx("size-1.5 shrink-0 rounded-full bg-current", ink(p.paused ? "neutral" : "success"), p.inFlight > 0 && "animate-pulse")} />
@@ -288,6 +298,16 @@ function Home({ id }: { id?: string }) {
   const tree = useQuery(queries.tree(useApi())), nav = useBbNavigate();
   const [search, setSearch] = useState(""), [creating, setCreating] = useState(false);
   const projects = useMemo(() => [...(tree.data?.projects ?? [])].sort((a, b) => Number(a.paused) - Number(b.paused)), [tree.data]);
+  const split = useRef<HTMLDivElement>(null), previous = useRef(id);
+  useEffect(() => {
+    const last = previous.current;
+    previous.current = id;
+    if (id && !last) split.current?.querySelector<HTMLButtonElement>(".ini-back button")?.focus();
+    if (!id && last && split.current) {
+      const rows = split.current.querySelectorAll<HTMLButtonElement>("[data-initiative]");
+      Array.from(rows).find((b) => b.dataset.initiative === last)?.focus();
+    }
+  }, [id]);
   const q = search.trim().toLowerCase();
   const visible = q ? projects.filter((p) => p.name.toLowerCase().includes(q) || p.objective.toLowerCase().includes(q)) : projects;
   const shown = id ?? projects[0]?.id;
@@ -295,13 +315,13 @@ function Home({ id }: { id?: string }) {
 
   return (
     <main className="initiatives h-full min-h-0">
-      <div className="ini-split" data-picked={id ? "" : undefined}>
+      <div ref={split} className="ini-split" data-picked={id ? "" : undefined}>
         <nav aria-label="Initiatives" className="ini-rail">
           <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-3">
             <h1 className="text-sm font-semibold tracking-tight text-foreground">Initiatives</h1>
             <Btn variant="ghost" size="xs" onClick={() => setCreating(true)}><Icon name="Plus" className="size-3.5" /><span>New</span></Btn>
           </div>
-          {projects.length > 6 && (
+          {(projects.length > 6 || search) && (
             <div className="px-2 pb-2">
               <input type="search" aria-label="Search initiatives" placeholder="Search…" value={search}
                 onChange={(e) => setSearch(e.target.value)} className={cx(INPUT_CLASS, "h-8 text-xs")} />
@@ -329,7 +349,7 @@ function Home({ id }: { id?: string }) {
               : tree.data ? (
                 <div className="flex h-full items-center justify-center p-4">
                   <EmptyState icon="Target" title="No Initiatives yet"
-                    description="Create one to coordinate multi-repository work with a coordinator and worker threads." action={create} />
+                    action={create} />
                 </div>
               ) : !tree.error && <PanelSkeleton />}
           </div>
@@ -344,7 +364,7 @@ export default definePluginApp((app) => {
   app.slots.navPanel({
     id: "initiatives", path: "initiatives", title: "Initiatives", icon: "Target",
     component: withQueries(({ subPath }: { subPath: string }) => {
-      const [id, part] = subPath.split("/").map(decodeURIComponent);
+      const [id, part] = subPath.split("/").map((s) => { try { return decodeURIComponent(s); } catch { return s; } });
       return id && part === "compose" ? <Compose id={id} /> : <Home id={id || undefined} />;
     }),
     experimental_useBadge: () => {

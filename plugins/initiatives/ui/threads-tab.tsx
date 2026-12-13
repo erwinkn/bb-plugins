@@ -11,9 +11,9 @@ type Node = ProjectTree["projects"][number]["nodes"][number];
 /** BB's live view of a thread wins over the ledger's state: needs you, working, failed, unread. */
 function liveState(t: PluginSidebarThread | undefined, state: string): { tone: Tone; label: string; pulse?: boolean } {
   if (t?.hasPendingInteraction || t?.indicator === "waiting-for-input") return { tone: "attention", label: "Needs input" };
-  if (t?.indicator === "runtime") return { tone: "info", label: "Working", pulse: true };
+  if (t && ["runtime", "workflow", "background-agent", "background-command", "plan-mode", "working-draft"].includes(t.indicator)) return { tone: "info", label: "Working", pulse: true };
   if (t?.indicator === "unread-error") return { tone: "danger", label: "Error" };
-  if (t?.isUnread) return { tone: "success", label: "Unread" };
+  if (t?.isUnread || t?.indicator === "unread-success") return { tone: "success", label: "Unread" };
   // The ledger's "active" (or a member, or a coordinator at work) only means the thread is current, not running.
   return { tone: "neutral", label: !state || ["active", "member", "coordinating"].includes(state) ? "Idle" : state[0]!.toUpperCase() + state.slice(1) };
 }
@@ -22,7 +22,7 @@ function ThreadLine({ id, node, thread, lead, chip }: {
   id: string; node: Node; thread?: PluginSidebarThread; lead: ReactNode; chip?: ReactNode;
 }) {
   const nav = useBbNavigate(), [open, setOpen] = useState(false), s = liveState(thread, node.state);
-  const title = thread?.displayTitle && thread.displayTitle !== node.label ? thread.displayTitle : undefined;
+  const title = thread?.displayTitle && thread.displayTitle !== node.label ? `${node.label} · ${thread.displayTitle}` : node.label;
   return (
     <div>
       <div className="flex items-center gap-1 px-2 py-1.5">
@@ -52,11 +52,10 @@ function ThreadLine({ id, node, thread, lead, chip }: {
 function Section({ title, count, children }: { title: string; count: number; children: ReactNode }) {
   if (!count) return null;
   return (
-    <section aria-label={title} className="grid gap-1.5">
-      <div className="flex items-center gap-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>
-        <Pill>{count}</Pill>
-      </div>
+    <section aria-label={title} className="grid grid-cols-1 gap-1.5">
+      {title !== "Coordinator" && <h3 className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+        {title} <span className="tabular-nums">{count}</span>
+      </h3>}
       <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border bg-card">{children}</div>
     </section>
   );
@@ -84,9 +83,12 @@ export function ThreadsTab({ data, coordinator }: { data: FullOverview; coordina
   );
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">{tree.data ? `${shown} thread${shown === 1 ? "" : "s"}` : ""}</span>
+        <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+          {tree.data && <span>{shown} thread{shown === 1 ? "" : "s"}</span>}
+          {!!project?.retired && <span>· {project.retired} retired worker{project.retired === 1 ? "" : "s"}</span>}
+        </div>
         <Btn variant="secondary" size="xs" disabled={data.project.paused} title={data.project.paused ? "Resume the Initiative to start threads" : undefined} onClick={() => nav.toPluginPanel("initiatives", { subPath: encodeURIComponent(id) + "/compose" })}>
           <Icon name="Plus" className="size-3" /><span>New thread</span>
         </Btn>
@@ -98,7 +100,7 @@ export function ThreadsTab({ data, coordinator }: { data: FullOverview; coordina
         <>
           <Section title="Coordinator" count={lead ? 1 : 0}>
             {lead && line({ ...lead, label: "Coordinator" }, <Icon name="Target" className="size-3.5 text-muted-foreground" />, <>
-              <ModelChip provider={coordinator.provider + coordinator.model} className="ini-hide-narrow">{coordinator.model}</ModelChip>
+              <ModelChip provider={coordinator.provider + coordinator.model} className="ini-thread-model">{coordinator.model}</ModelChip>
               <MonoTag>G{data.project.generation}</MonoTag>
             </>)}
           </Section>
@@ -106,7 +108,7 @@ export function ThreadsTab({ data, coordinator }: { data: FullOverview; coordina
             {workers.map((n) => {
               const profile = n.worker ? profiles.get(n.worker) : null;
               return line(n, <>{n.worker && <Ref id={n.worker} />}{n.role === "review" && <Pill tone="violet">review</Pill>}</>,
-                profile ? <ModelChip provider={profile} className="ini-hide-narrow">{shortModel(profile)}</ModelChip> : undefined);
+                profile ? <ModelChip provider={profile} className="ini-thread-model">{shortModel(profile)}</ModelChip> : undefined);
             })}
           </Section>
           <Section title="Discussions" count={adhoc.length}>

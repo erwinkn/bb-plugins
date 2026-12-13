@@ -32,7 +32,7 @@ const node = (threadId: string, label: string, role: string, worker: string | nu
   ({ threadId, label, role, worker, parentWorker: null, state, bbProjectId: "repo" });
 const project = (id: string, name: string, extra = {}) => ({
   id, name, objective: "Ship " + name, paused: false, coordinatorThreadId: "lead", memberProjectIds: ["repo"], inFlight: 0,
-  remaining: 0, opinions: 0, needsYou: 0, generation: 1, revisit: 0, appearance: { icon: null, color: null }, retired: 0,
+  remaining: 0, opinions: 0, needsYou: 0, generation: 1, revisit: 0, appearance: { icon: null, color: null }, retired: 3,
   nodes: [node("lead", "Adventure", "coordinator", null, "coordinating"), node("w1", "Old worker", "work", "W1"),
     node("w2", "Panel polish", "work", "W2"), node("d1", "Kickoff chat", "adhoc", null, "member"),
     node("r1", "Review W2", "adhoc", null, "member"), node("gone", "Archived helper", "adhoc", null, "member"),
@@ -42,7 +42,7 @@ const project = (id: string, name: string, extra = {}) => ({
 function mount(data = overview, subPath = "p") {
   const rpc = {
     tree: vi.fn(async () => ({ version: 1, projects: [project("p", "Adventure"), project("q", "Quest", { paused: true, needsYou: 2, inFlight: 1 })] })),
-    childPage: vi.fn(async () => ({ rows: [{ id: "c1", title: "Helper", status: "idle" }], next: null, loading: false })),
+    childPage: vi.fn(async ({ offset }) => ({ rows: [{ id: "c1", title: offset ? "Second page" : "Helper", status: "idle" }], next: offset ? null : 50, loading: false })),
     overview: vi.fn(async () => data),
     command: vi.fn(async () => ({})),
     prs: vi.fn(async () => ({ rows: [], errors: [], loading: false })),
@@ -161,7 +161,9 @@ test("the rail lists Initiatives beside the first one's panel and navigates on p
 test("the Threads tab lists the coordinator, workers newest first and discussions, with live status", async () => {
   const { slot, rpc } = mount();
   try {
-    fireEvent.click(await slot.findByRole("tab", { name: "Threads" }));
+    fireEvent.keyDown(await slot.findByRole("tab", { name: "Overview" }), { key: "ArrowRight" });
+    expect(document.activeElement).toBe(slot.getByRole("tab", { name: "Threads", selected: true }));
+    expect(slot.getByText(/3 retired workers/)).toBeTruthy();
     const workers = await slot.findByRole("region", { name: "Workers" });
     expect(Array.from(workers.querySelectorAll("button[title], button:not([aria-label])")).map((b) => b.textContent))
       .toEqual(["W2Panel polishWorking", "W1Old workerIdle"]);
@@ -179,6 +181,10 @@ test("the Threads tab lists the coordinator, workers newest first and discussion
     fireEvent.click(await slot.findByText("Helper"));
     expect(rpc.childPage).toHaveBeenCalledWith({ projectId: "p", threadId: "w2", offset: 0 });
     expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "c1" });
+    fireEvent.click(slot.getByText("Next"));
+    await slot.findByText("Second page");
+    fireEvent.click(slot.getByText("Previous"));
+    await slot.findByText("Helper");
     fireEvent.click(slot.getByText("New thread"));
     expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toPluginPanel", options: { subPath: "p/compose" } });
   } finally {

@@ -20,27 +20,29 @@ function parseDecision(raw: string): DecisionBody {
 
 /** A thread's child threads, paged; `empty` says so instead of rendering nothing. */
 export function ChildThreads({ id, thread, empty }: { id: string; thread: string; empty?: boolean }) {
-  const [offset, setOffset] = useState(0), api = useApi(), page = useQuery(queries.child(api, id, thread, offset)), navigate = useBbNavigate();
-  if (!page.data?.rows.length && !page.data?.loading && !page.error && !page.data?.error)
+  const [pages, setPages] = useState([0]), api = useApi(), navigate = useBbNavigate();
+  const page = useQuery(queries.child(api, id, thread, pages[pages.length - 1]));
+  const next = page.data?.next;
+  if (pages.length === 1 && !page.isLoading && !page.data?.rows.length && !page.data?.loading && !page.error && !page.data?.error)
     return empty && page.data ? <p className="text-xs text-muted-foreground">No child threads.</p> : null;
   return (
-    <div className="grid gap-1.5 border-t border-border/70 pt-2.5">
-      <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Child threads</span>
-      <div className="grid gap-1">
-        {page.data?.rows.map((t) => (
-          <button key={t.id} type="button" onClick={() => navigate.toThread(t.id)}
-            className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-border/70 bg-background/70 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent">
-            <span className="flex min-w-0 items-center gap-1.5">
-              <Icon name="CornerDownRight" className="size-3 text-muted-foreground" />
-              <span className="truncate font-medium text-foreground">{t.title}</span>
-            </span>
-            <Pill tone={t.status === "active" ? "violet" : "neutral"}>{t.status}</Pill>
-          </button>
-        ))}
-      </div>
-      {page.data?.loading && <span className="text-xs text-muted-foreground">Loading child threads…</span>}
+    <div className="grid grid-cols-1 gap-1 border-l border-border pl-2">
+      {page.data?.rows.map((t) => (
+        <button key={t.id} type="button" title={t.title} onClick={() => navigate.toThread(t.id)}
+          className="flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-accent">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <Icon name="CornerDownRight" className="size-3 text-muted-foreground" />
+            <span className="truncate font-medium text-foreground">{t.title}</span>
+          </span>
+          <Pill tone={t.status === "active" ? "violet" : "neutral"}>{t.status}</Pill>
+        </button>
+      ))}
+      {(page.isLoading || page.data?.loading) && <span className="text-xs text-muted-foreground">Loading child threads…</span>}
       <InlineError error={page.error ?? page.data?.error} />
-      {page.data?.next != null && <div><Btn variant="ghost" size="xs" onClick={() => setOffset(page.data!.next!)}>Load more</Btn></div>}
+      {(pages.length > 1 || next != null) && <div className="flex gap-2">
+        <Btn variant="ghost" size="xs" disabled={pages.length === 1} onClick={() => setPages(pages.slice(0, -1))}>Previous</Btn>
+        <Btn variant="ghost" size="xs" disabled={next == null} onClick={() => next != null && setPages([...pages, next])}>Next</Btn>
+      </div>}
     </div>
   );
 }
