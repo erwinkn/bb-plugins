@@ -8,7 +8,7 @@ import {
 import { parseState, updateState } from "../lib/client-state";
 import { projectHueStep } from "../lib/project-hue";
 import { STATUS_COLOR_CLASS } from "../components/status-icon";
-import { thread, seedInitiativeCache } from "./fixtures";
+import { thread } from "./fixtures";
 
 const app = await loadPluginApp(() => import("../app"));
 const mountedSlots: ReturnType<typeof renderSdkSlot>[] = [];
@@ -63,7 +63,6 @@ let finePointer = false;
 const originalMatchMedia = window.matchMedia;
 beforeEach(() => {
   window.localStorage.clear();
-  seedInitiativeCache();
   // Most tests read the status groups.
   updateState(() => {
     const state = parseState(null);
@@ -108,7 +107,7 @@ describe("status colors", () => {
       expect(value).not.toMatch(/oklch|sky-|violet-/);
     }
   });
-  it("washes attention rows, keeps the green spinner, colors the unread dot, and keeps child arrows subtle", () => {
+  it("washes attention rows, keeps the green spinner, colors the unread bell, and keeps child arrows subtle", () => {
     const slot = mount();
     expect(wrapper(slot, "attention").className).toContain("bg-[var(--surface-attention)]");
     expect(wrapper(slot, "attention").getAttribute("data-thread-status")).toBe("attention");
@@ -117,8 +116,8 @@ describe("status colors", () => {
     expect(spinner.getAttribute("data-status-icon")).toBe("working");
     expect(spinner.classList.contains("text-[var(--bbp-done,var(--success))]")).toBe(true);
     expect(spinner.classList.contains("motion-safe:animate-spin")).toBe(true);
-    const dot = row(slot, "unread").querySelector("[data-status-dot='unread']")!;
-    expect(dot.classList.contains("bg-[var(--bbp-file,var(--timeline-accent))]")).toBe(true);
+    const bell = row(slot, "unread").querySelector("[data-status-icon='unread']")!;
+    expect(bell.classList.contains("text-[var(--bbp-file,var(--timeline-accent))]")).toBe(true);
     // Both child arrows, the inset arrow under a parent and the ↳ of a child
     // whose parent is missing, stay in the subtle text color: no agent purple.
     fireEvent.click(slot.getByRole("button", { name: "Show 1 child of Running" }));
@@ -221,15 +220,15 @@ describe("group headers", () => {
     // An empty group is not rendered, so an attention count is never a colored zero.
     expect(slot.container.querySelector("[data-group-count-tone='attention'][data-group-count='0']")).toBeNull();
   });
-  it("keeps Projects and repository headers free of counts", () => {
+  it("keeps Pinned and repository headers free of counts", () => {
     const slot = mount({
       sidebarThreads: {
         projects,
         threads: [...threads, thread({ id: "pin", title: "Pinned one", isPinned: true, projectId: "project-2" })],
       },
     });
-    expect(slot.getByRole("button", { name: "Projects" }).querySelector("[data-group-count]")).toBeNull();
-    expect(row(slot, "pin").querySelector("[data-icon='Pin']")).not.toBeNull();
+    expect(slot.getByRole("button", { name: "Pinned" }).querySelector("[data-group-count]")).toBeNull();
+    expect(row(slot, "pin").querySelector("[data-project-hue]")).not.toBeNull();
     group("project");
     for (const name of ["One", "Two", "No project"]) {
       const header = slot.getByRole("button", { name });
@@ -245,7 +244,7 @@ describe("group headers", () => {
 describe("project header new thread", () => {
   const project = () => group("project");
   const headerLine = (slot: { container: HTMLElement }, id: string) =>
-    slot.container.querySelector(`[data-group-header="project:${id}"]`) as HTMLElement;
+    slot.container.querySelector(`[data-group-header="repo:${id}"]`) as HTMLElement;
   const plus = (slot: { container: HTMLElement }, id: string) =>
     slot.container.querySelector(`[data-project-new-thread="${id}"]`) as HTMLElement | null;
   it("always shows a '+' on touch viewports that opens a new thread in that project", () => {

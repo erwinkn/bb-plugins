@@ -17,22 +17,14 @@ export interface ThreadListing {
 export interface ClientState {
   listing: ThreadListing;
   hidden: Status[];
-  /** Opt in to listing Initiative members alongside regular threads. */
-  showInitiativeThreads: boolean;
   showArchives: boolean;
   showSnoozed: boolean;
   collapsed: string[];
   drafts: string[];
   expandedArchives: string[];
 }
-/**
- * Local-storage key of this client's state. Fields of removed features (the
- * view switch's `mode`, `spaceId`, the Adventures picker's `selected` and
- * `workerListing`, the folded Other threads entry) may linger in it; parsing
- * drops them.
- */
+// parseState reads only current fields, ignoring retired preferences.
 const KEY = "bb-plugin-sidebar:v1";
-const DISPLAY_VERSION = 3;
 export const DEFAULT_LISTING: ThreadListing = {
   groupBy: "project",
   sortBy: "updated",
@@ -41,7 +33,6 @@ export const DEFAULT_LISTING: ThreadListing = {
 const DEFAULT: ClientState = {
   listing: DEFAULT_LISTING,
   hidden: [],
-  showInitiativeThreads: false,
   showArchives: false,
   showSnoozed: true,
   collapsed: [],
@@ -71,19 +62,11 @@ export function parseState(raw: string | null): ClientState {
   try {
     const value = JSON.parse(raw ?? "null");
     if (!value || typeof value !== "object") return DEFAULT;
-    // Older clients saved both defaults on every write, including draft edits.
-    // Migrate the old pair together. Preserve other grouping and sort choices.
-    const legacy = !value.displayVersion || value.displayVersion < 2;
-    const listing = parseListing(value.listing ?? value.initiativesListing);
-    if (legacy && value.showInitiativeThreads === false && listing.groupBy === "none")
-      listing.groupBy = DEFAULT_LISTING.groupBy;
     return {
-      listing,
+      listing: parseListing(value.listing),
       hidden: strings(value.hidden).filter((s): s is Status =>
         STATUSES.includes(s as Status),
       ),
-      // v2 wrote true by default, even on unrelated draft edits.
-      showInitiativeThreads: value.displayVersion === DISPLAY_VERSION && value.showInitiativeThreads === true,
       showArchives: value.showArchives === true,
       showSnoozed: value.showSnoozed !== false,
       collapsed: strings(value.collapsed).filter((key) => key !== "other-threads"),
@@ -159,7 +142,7 @@ export function updateState(change: (current: ClientState) => ClientState) {
     return;
   state = next;
   try {
-    window.localStorage.setItem(KEY, JSON.stringify({ ...next, displayVersion: DISPLAY_VERSION }));
+    window.localStorage.setItem(KEY, serialized);
     pendingWrite = false;
   } catch {
     pendingWrite = true;

@@ -103,6 +103,16 @@ export function compareThreads(
   sortBy: SortBy = "updated",
   direction: SortDirection = "descending",
 ): number {
+  // BB compares manual keys in binary order, then lists unkeyed pins
+  // by pin time. Use the selected date order when neither distinguishes them.
+  if (a.isPinned && b.isPinned) {
+    if (a.pinSortKey !== b.pinSortKey) {
+      if (a.pinSortKey === null) return 1;
+      if (b.pinSortKey === null) return -1;
+      return a.pinSortKey < b.pinSortKey ? -1 : 1;
+    }
+    if (a.pinnedAt !== b.pinnedAt) return (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0);
+  }
   const delta = sortTime(a, sortBy) - sortTime(b, sortBy);
   // Pins lead in both directions; only the date order flips.
   return (

@@ -25,14 +25,16 @@ interface Mirror {
   collapsedProjects: string[];
 }
 
-const PROJECT_PREFIX = "project:";
+// Only standalone repositories have a matching BB project. Drive groups
+// collapse locally, even when their ids coincide with a repository id.
+const REPO_PREFIX = "repo:";
 
 function projectionOf(state: ClientState): Mirror {
   return {
     pinnedCollapsed: state.collapsed.includes("pinned"),
     collapsedProjects: state.collapsed
-      .filter((key) => key.startsWith(PROJECT_PREFIX))
-      .map((key) => key.slice(PROJECT_PREFIX.length))
+      .filter((key) => key.startsWith(REPO_PREFIX))
+      .map((key) => key.slice(REPO_PREFIX.length))
       .sort(),
   };
 }
@@ -46,11 +48,11 @@ function mirrorOf(host: SyncedPreferences): Mirror {
 
 function applyMirror(current: ClientState, mirror: Mirror): ClientState {
   const collapsed = current.collapsed.filter(
-    (key) => key !== "pinned" && !key.startsWith(PROJECT_PREFIX),
+    (key) => key !== "pinned" && !key.startsWith(REPO_PREFIX),
   );
   if (mirror.pinnedCollapsed) collapsed.push("pinned");
   for (const id of mirror.collapsedProjects)
-    collapsed.push(`${PROJECT_PREFIX}${id}`);
+    collapsed.push(`${REPO_PREFIX}${id}`);
   return { ...current, collapsed };
 }
 

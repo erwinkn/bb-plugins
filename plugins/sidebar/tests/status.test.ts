@@ -76,6 +76,18 @@ describe("status policy", () => {
     expect(statusOf(t, true)).toBe("draft");
     expect(statusOf(t, false)).toBe("done");
   });
+  it("preserves BB's manual order and most recent pins in either sort direction", () => {
+    const rows = [
+      thread({ id: "older", isPinned: true, pinnedAt: 10, updatedAt: 600 }),
+      thread({ id: "newer", isPinned: true, pinnedAt: 20, updatedAt: 500 }),
+      thread({ id: "last-key", isPinned: true, pinSortKey: "a" }),
+      thread({ id: "first-key", isPinned: true, pinSortKey: "Z" }),
+    ];
+    for (const direction of ["ascending", "descending"] as const) {
+      const sorted = [...rows].sort((a, b) => compareThreads(a, b, "updated", direction));
+      expect(sorted.map((t) => t.id)).toEqual(["first-key", "last-key", "newer", "older"]);
+    }
+  });
   it("sorts pins then updated date with a stable tie break", () => {
     const rows = [
       thread({ id: "b" }),
@@ -150,33 +162,6 @@ describe("client storage boundary", () => {
     expect(state.drafts).toEqual(["thread:1"]);
     expect(state).not.toHaveProperty("projectId");
   });
-  it("reads a legacy stored initiativesListing as the listing", () => {
-    expect(
-      parseState(
-        JSON.stringify({
-          initiativesListing: {
-            groupBy: "status",
-            sortBy: "created",
-            sortDirection: "ascending",
-          },
-        }),
-      ).listing,
-    ).toEqual({
-      groupBy: "status",
-      sortBy: "created",
-      sortDirection: "ascending",
-    });
-  });
-  it("prefers listing over a legacy initiativesListing", () => {
-    expect(
-      parseState(
-        JSON.stringify({
-          listing: { groupBy: "project" },
-          initiativesListing: { groupBy: "status" },
-        }),
-      ).listing.groupBy,
-    ).toBe("project");
-  });
   it("drops the Adventures picker's fields and the folded Other threads entry", () => {
     const state = parseState(
       JSON.stringify({
@@ -189,27 +174,15 @@ describe("client storage boundary", () => {
     expect(state).not.toHaveProperty("workerListing");
     expect(state.collapsed).toEqual(["status:done"]);
   });
-  it("migrates the old implicit opt-in and respects subsequent choices", () => {
-    expect(parseState(JSON.stringify({ displayVersion: 2, showInitiativeThreads: true })).showInitiativeThreads).toBe(false);
-    expect(parseState(JSON.stringify({ displayVersion: 3, showInitiativeThreads: true })).showInitiativeThreads).toBe(true);
-    expect(parseState(null).showInitiativeThreads).toBe(false);
-    expect(parseState(JSON.stringify({ showInitiativeThreads: false, drafts: ["new:one"] })).showInitiativeThreads).toBe(false);
-    expect(parseState(JSON.stringify({ displayVersion: 2, showInitiativeThreads: false })).showInitiativeThreads).toBe(false);
-    expect(parseState(JSON.stringify({ displayVersion: 2, showInitiativeThreads: "false" })).showInitiativeThreads).toBe(false);
-    expect(parseState(JSON.stringify({ listing: { groupBy: "none" } })).listing.groupBy).toBe("none");
-  });
-  it("restores projects for the old default pair without losing archives, ordering or a custom grouping", () => {
-    const old = { showInitiativeThreads: false, showArchives: true, listing: { groupBy: "none", sortBy: "created" } };
-    expect(parseState(JSON.stringify(old))).toMatchObject({
-      showInitiativeThreads: false, showArchives: true, listing: { groupBy: "project", sortBy: "created" },
-    });
-    expect(parseState(JSON.stringify({ ...old, listing: { groupBy: "status" } })).listing.groupBy).toBe("status");
-    expect(parseState(JSON.stringify({ ...old, displayVersion: 2 }))).toMatchObject(old);
+  it("ignores retired display settings without losing explicit preferences", () => {
+    const listing = { groupBy: "none", sortBy: "created", sortDirection: "ascending" };
+    const state = parseState(JSON.stringify({ displayVersion: 3, oldToggle: true, listing }));
+    expect(state).toEqual({ ...parseState(null), listing });
   });
   it("drops leftover mode, grouping, order and space fields", () => {
     const state = parseState(
       JSON.stringify({
-        mode: "initiatives",
+        mode: "old",
         groupBy: "project",
         sortBy: "created",
         sortDirection: "ascending",
@@ -280,7 +253,6 @@ describe("client storage boundary", () => {
         sortDirection: "descending",
       },
       hidden: ["done"],
-      showInitiativeThreads: false,
       showArchives: false,
       showSnoozed: true,
       drafts: ["thread:1"],

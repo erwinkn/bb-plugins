@@ -155,11 +155,6 @@ describe("sidebar display settings", () => {
     const direction = slot.getByRole("radiogroup", { name: "Sort direction" });
     fireEvent.click(within(direction).getByRole("radio", { name: "Oldest first" }));
 
-    const initiativeSwitch = slot.getByRole("switch", { name: "Show Initiative threads in Repositories" });
-    expect(initiativeSwitch.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(initiativeSwitch);
-    expect(initiativeSwitch.getAttribute("aria-checked")).toBe("true");
-
     const donePill = slot.getByRole("button", { name: "Done" });
     expect(donePill.getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(donePill);
@@ -176,7 +171,6 @@ describe("sidebar display settings", () => {
       sortBy: "created",
       sortDirection: "ascending",
     });
-    expect(persisted.showInitiativeThreads).toBe(true);
     expect(persisted.hidden).toEqual(["done"]);
     expect(persisted.showArchives).toBe(true);
     expect(reset.hasAttribute("disabled")).toBe(false);
@@ -188,7 +182,6 @@ describe("sidebar display settings", () => {
       sortBy: "updated",
       sortDirection: "descending",
     });
-    expect(restored.showInitiativeThreads).toBe(false);
     expect(restored.hidden).toEqual([]);
     expect(restored.showSnoozed).toBe(true);
     expect(restored.showArchives).toBe(false);

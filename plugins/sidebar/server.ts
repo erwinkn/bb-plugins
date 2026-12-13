@@ -1,5 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { registerProjectMode } from "./lib/project-mode-server";
+import { registerProjectsDirectory } from "./lib/projects-directory";
 import { archiveContract } from "./lib/archive-contract";
 import { archiveTree } from "./lib/archive-tree";
 import { threadTitle } from "./lib/status";
@@ -10,7 +10,7 @@ import { registerUiPreferences } from "./lib/ui-preferences-store";
 import { nestingContract } from "./lib/nesting-contract";
 
 export default function plugin(bb: BbPluginApi) {
-  const projectMode = registerProjectMode(bb);
+  registerProjectsDirectory(bb);
   const snoozes = registerSnoozes(bb);
   registerSidebarCli(bb, { snoozes });
   registerProjects(bb);
@@ -23,7 +23,6 @@ export default function plugin(bb: BbPluginApi) {
           await bb.sdk.threads.unpin({ threadId });
       }
       await bb.sdk.threads.update({ threadId, parentThreadId });
-      projectMode.threadMoved(threadId, parentThreadId);
       return { ok: true as const };
     },
   });

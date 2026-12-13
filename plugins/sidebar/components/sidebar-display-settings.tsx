@@ -143,7 +143,6 @@ export function SidebarDisplaySettings() {
     listing.sortBy === DEFAULT_LISTING.sortBy &&
     listing.sortDirection === DEFAULT_LISTING.sortDirection &&
     state.hidden.length === 0 &&
-    !state.showInitiativeThreads &&
     state.showSnoozed === true &&
     state.showArchives === false;
 
@@ -152,7 +151,6 @@ export function SidebarDisplaySettings() {
       ...current,
       listing: { ...DEFAULT_LISTING },
       hidden: [],
-      showInitiativeThreads: false,
       showSnoozed: true,
       showArchives: false,
     }));
@@ -164,7 +162,7 @@ export function SidebarDisplaySettings() {
     >
       <SettingsRow
         label="Group threads by"
-        description="How threads below Pinned are organized."
+        description="Project keeps pins with related threads. Status and Recent put pins first."
       >
         <Segmented
           label="Group threads by"
@@ -261,33 +259,6 @@ export function SidebarDisplaySettings() {
             }
           />
         </div>
-      </SettingsRow>
-      <SettingsRow
-        label="Show Initiative threads in Repositories"
-        description="Include coordinators, workers, and discussions."
-      >
-        <button
-          type="button"
-          role="switch"
-          aria-checked={state.showInitiativeThreads}
-          aria-label="Show Initiative threads in Repositories"
-          onClick={() =>
-            updateState((current) => ({
-              ...current,
-              showInitiativeThreads: !current.showInitiativeThreads,
-            }))
-          }
-          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-0 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
-            state.showInitiativeThreads ? "bg-primary" : "bg-muted-foreground/30"
-          }`}
-        >
-          <span
-            aria-hidden="true"
-            className={`inline-block size-4 rounded-full bg-background shadow-sm transition-transform ${
-              state.showInitiativeThreads ? "translate-x-[18px]" : "translate-x-0.5"
-            }`}
-          />
-        </button>
       </SettingsRow>
       <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/30 px-4 py-3">
         <span className="text-xs text-muted-foreground">

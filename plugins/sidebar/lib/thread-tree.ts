@@ -1,7 +1,6 @@
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import {
   compareThreads,
-  STATUSES,
   type SortBy,
   type SortDirection,
   type Status,
@@ -101,12 +100,13 @@ export function buildThreadTree(
   return roots;
 }
 
-// Family priority follows the visible category order, without changing any
-// thread's own status or unread state.
-export function familyStatus(node: ThreadNode): Status {
-  return node.children.reduce((highest, child) => {
+// A hidden worker's live work outranks an older unread reply. A draft belongs
+// only to the thread it was written in.
+const priority = { attention: 3, working: 2, unread: 1, draft: 0, done: 0 };
+export function familyStatus(node: ThreadNode, children = node.children): Status {
+  return children.reduce((highest, child) => {
     const next = familyStatus(child);
-    return STATUSES.indexOf(next) < STATUSES.indexOf(highest) ? next : highest;
+    return priority[next] > priority[highest] ? next : highest;
   }, node.status);
 }
 

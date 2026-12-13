@@ -5,7 +5,7 @@ import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { parseState, updateState } from "../lib/client-state";
 import type { SnoozeDoc } from "../lib/snooze-schema";
-import { seedInitiativeCache, thread } from "./fixtures";
+import { thread } from "./fixtures";
 
 // BB's live thread list, which a test can change as the host would.
 const host = vi.hoisted(() => {
@@ -69,9 +69,7 @@ const shownTime = (slot: ReturnType<typeof renderSlot>, id: string) =>
 
 beforeEach(() => {
   localStorage.clear();
-  seedInitiativeCache();
-  // Exercise the membership guard when Initiative threads are hidden.
-  updateState(() => ({ ...parseState(null), showInitiativeThreads: false }));
+  updateState(() => parseState(null));
 });
 afterEach(() => {
   for (const slot of slots.splice(0)) slot.unmount();
@@ -159,40 +157,16 @@ describe("thread list and read state", () => {
     );
   });
 
-  it("offers Mark all as read only once Initiative threads are known", async () => {
-    localStorage.clear();
-    let answer!: (ids: { available: true; threadIds: string[]; status: "ready" }) => void;
+  it("offers Mark all as read without waiting on the project directory", () => {
     host.set([
       thread({ id: "plain", title: "Plain", isUnread: true }),
-      thread({ id: "worker", title: "Adventure worker", isUnread: true }),
+      thread({ id: "worker", title: "Worker", isUnread: true }),
     ]);
-    const slot = mount({
-      initiativeThreads: () =>
-        new Promise<Parameters<typeof answer>[0]>((resolve) => (answer = resolve)),
-    });
-    await slot.findByText(/Loading/);
-    expect(slot.queryByRole("button", { name: "Mark all as read" })).toBeNull();
-    await act(async () =>
-      answer({ available: true, threadIds: ["worker"], status: "ready" }),
-    );
-    await waitFor(() => expect(listed(slot)).toEqual(["plain"]));
+    const slot = mount({ getProjectsDirectory: () => new Promise(() => {}) });
+    expect(listed(slot)).toEqual(["plain", "worker"]);
     expect(slot.getByRole("button", { name: "Mark all as read" }).getAttribute("title")).toBe(
-      "Mark all as read (1)",
+      "Mark all as read (2)",
     );
-  });
-
-  it("does not offer Mark all as read when the first membership read failed", async () => {
-    localStorage.clear();
-    host.set([
-      thread({ id: "plain", title: "Plain", isUnread: true }),
-      thread({ id: "worker", title: "Adventure worker", isUnread: true }),
-    ]);
-    const slot = mount({
-      initiativeThreads: async () => ({ available: true, threadIds: [], status: "failed" }),
-    });
-    // The list falls back to every thread; the bulk action waits for a real answer.
-    await waitFor(() => expect(listed(slot)).toEqual(["plain", "worker"]));
-    expect(slot.queryByRole("button", { name: "Mark all as read" })).toBeNull();
   });
 
   it("reports the threads BB refused to mark read", async () => {

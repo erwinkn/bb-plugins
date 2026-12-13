@@ -17,15 +17,12 @@ import { persistQueryClientSubscribe } from "@tanstack/react-query-persist-clien
  */
 
 /** Bump when a persisted query's data changes shape: an older cache is dropped whole. */
-export const CACHE_VERSION = "2";
+export const CACHE_VERSION = "3";
 export const STORAGE_KEY = "bb-plugin-sidebar:query-cache";
 /** A cache older than this is dropped instead of drawn. */
 const MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 /** Entries of the hand-rolled caches this one replaced; deleted on first use. */
 const RETIRED_KEYS = [
-  "bb-plugin-sidebar:initiative-tree:v1",
-  "bb-plugin-sidebar:adventure-workers:v1",
-  "bb-plugin-sidebar:initiative-threads-cache",
   "bb-plugin-sidebar:snooze-cache",
   "bb-plugin-sidebar:snooze-presets-cache",
 ];

@@ -105,32 +105,3 @@ export function persistedQueries(): Record<string, unknown[]> {
     (out[query.queryKey[0]!] ??= []).push(query.state.data);
   return out;
 }
-
-/** A known Initiative thread set (empty by default), so the list renders at first paint. */
-export function seedInitiativeCache(ids: string[] = []) {
-  seedQueryCache([[["initiative-threads"], { threadIds: ids, projects: [] }]]);
-}
-
-export type ThreadLink = { id: string; parent: string | null; archived?: boolean };
-/** A host thread store: `threads.list` filters the links by parent and archive flag, when given. */
-export const threadsList =
-  (links: ThreadLink[]) =>
-  async (
-    q: { parentThreadId?: string; archived?: boolean; limit?: number; offset?: number } = {},
-  ) =>
-    links
-      .filter(
-        (link) =>
-          (q.parentThreadId === undefined || link.parent === q.parentThreadId) &&
-          (q.archived === undefined || !!link.archived === q.archived),
-      )
-      .slice(q.offset ?? 0, (q.offset ?? 0) + (q.limit ?? 200))
-      .map((link) => ({ id: link.id, parentThreadId: link.parent }));
-/** The same store's `threads.get`: a thread it does not hold is a 404, as BB's is. */
-export const threadsGet =
-  (links: ThreadLink[]) =>
-  async ({ threadId }: { threadId: string }) => {
-    const link = links.find((l) => l.id === threadId);
-    if (!link) throw Object.assign(new Error(`Thread ${threadId} not found`), { status: 404 });
-    return { id: link.id, parentThreadId: link.parent };
-  };

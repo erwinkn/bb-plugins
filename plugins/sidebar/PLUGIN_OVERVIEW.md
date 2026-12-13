@@ -1,22 +1,21 @@
-# Threads plugin
+# Sidebar plugin
 
-- `app.tsx` registers Projects, the main Repositories or Threads list,
-  Snoozed and Archived.
-- `components/initiative-row.tsx` renders an Initiative, links its coordinator
-  and dashboard, and derives activity from BB's live thread list.
+- `app.tsx` registers the thread list and settings. It builds thread families
+  before rendering Project, Status or Recent groups, then Snoozed and Archived.
+- `lib/project-groups.ts` resolves Drive assignments and repository fallbacks,
+  orders groups and keeps pins above the other roots in each group.
+- `components/project-glyph.tsx` renders the cube for a pinned thread.
 - `lib/query.ts`: the plugin's one QueryClient (defaults, the synchronous
   `localStorage` restore and throttled save, `refresh` for change signals).
 - `lib/queries.tsx`: every query's key and read, which ones persist, the
   realtime routing (`QuerySync`) and `withQueries`, which wraps each slot.
-- `lib/project-mode-server.ts`, `lib/project-mode-contract.ts`,
-  `lib/initiative-threads.ts`: the server's shared snapshot of active Initiatives,
-  current and former thread ids, and their descendants.
-- `lib/use-initiative-threads.ts`: the client's single read for both Initiative
-  rows and membership filtering.
+- `lib/projects-directory.ts` caches Drive's Project directory and handles
+  change notifications. `lib/projects-directory-schema.ts` validates the
+  Drive snapshot and the directory served to clients.
 - `lib/status.ts`: pure status rules and within-group order.
 - `lib/thread-tree.ts`: parent/child nesting, sibling order, and family status.
 - `lib/client-state.ts`: versioned per-client preferences (the thread list's
-  grouping and order, hidden statuses, Initiative threads shown), archive
+  grouping and order, hidden statuses, collapsed Drive groups), archive
   visibility, and draft flags.
 - `lib/mobile-sidebar-scroll.ts`: scoped mobile whole-sidebar scroll styles.
 - `lib/host-icon-names.ts`: the icon names bb ships, generated from the pinned
@@ -29,8 +28,8 @@
 - `components/menus.tsx`: grouping, date sorting, order, and status visibility
   controls for the thread list.
 - `components/sidebar-display-settings.tsx`: the same choices in Settings →
-  Display, plus Show Initiative threads in Repositories.
-- `lib/ui-preferences-schema.ts`: the two shared Sidebar preferences (collapsed Pinned and project groups), shared by server and frontend.
+  Display.
+- `lib/ui-preferences-schema.ts`: the two shared Sidebar preferences (collapsed Pinned and repository groups), shared by server and frontend.
 - `lib/ui-preferences-contract.ts`, `lib/ui-preferences-store.ts`: read and
   compare-and-swap write RPCs over plugin KV, with a
   realtime signal per write.
@@ -38,8 +37,8 @@
   mount, focus, and reconnect, and writes local changes through.
 - `components/project-forms.tsx`: inline rename and remove forms.
 - `components/inline-form.tsx`: shared inline form (focus, Escape, errors).
-- `components/project-header-menu.tsx`: right-click/long-press menu on project
-  group headers.
+- `components/project-header-menu.tsx`: right-click/long-press menu on standalone
+  repository headers.
 - `server.ts`: archive list and restore RPCs through BB, with change signals.
 - `lib/archive-contract.ts`: validated archive RPC contract.
 - `lib/use-archives.ts`: paged archive loading and refresh handling.

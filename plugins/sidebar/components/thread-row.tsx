@@ -22,7 +22,6 @@ import {
   sortTime,
   STATUS_LABEL,
   threadTitle,
-  type Status,
   type SortBy,
 } from "../lib/status";
 import type { archiveContract } from "../lib/archive-contract";
@@ -36,6 +35,9 @@ import {
 import { menuItemClass } from "./menus";
 import { usePortalScopeProps } from "../lib/portal-scope";
 import { relativeAge } from "../lib/time";
+import { useThreadChildren } from "./thread-children";
+import type { ThreadNode } from "../lib/thread-tree";
+import { ProjectGlyph } from "./project-glyph";
 import { StatusIcon } from "./status-icon";
 import { ArchiveIcon } from "./archive-icon";
 import { ThreadInfo } from "./thread-info";
@@ -80,15 +82,16 @@ export interface ThreadRowSnooze {
 }
 
 export function ThreadRow({
-  thread,
-  status,
+  node,
+  pinColor,
   project,
   provider,
   providerRecord,
   parent,
   depth = 0,
-  children,
-  active,
+  activeThreadId,
+  expandSignal,
+  renderRow,
   now,
   sortBy,
   singleLine = false,
@@ -97,8 +100,8 @@ export function ThreadRow({
   onNavigate,
   onError,
 }: {
-  thread: PluginSidebarThread;
-  status: Status;
+  node: ThreadNode;
+  pinColor?: string;
   project: string;
   /** Compact rows put status beside the title and leave details to ThreadInfo. */
   singleLine?: boolean;
@@ -110,8 +113,9 @@ export function ThreadRow({
   providerRecord?: ProviderIconRecord;
   parent?: string;
   depth?: number;
-  children?: ReactNode;
-  active: boolean;
+  activeThreadId: string | null;
+  expandSignal?: number;
+  renderRow: (node: ThreadNode, depth: number) => ReactNode;
   now: number;
   sortBy: SortBy;
   nesting?: ThreadRowNesting;
@@ -120,6 +124,13 @@ export function ThreadRow({
   onNavigate: () => void;
   onError: (error: unknown) => void;
 }) {
+  const { thread } = node;
+  const active = thread.id === activeThreadId;
+  const title = threadTitle(thread);
+  const { status, children } = useThreadChildren({
+    node, parentTitle: title, depth: depth + 1, activeThreadId, renderRow,
+    compact: singleLine, expandSignal,
+  });
   const rpc = useRpc<typeof archiveContract>();
   const changeSnooze = useSnoozeChange(onError);
   const navigate = useBbNavigate();
@@ -180,7 +191,6 @@ export function ThreadRow({
   const { splitProps, isAvailable } = experimental_useSidebarThreadSplit(
     thread.id,
   );
-  const title = threadTitle(thread);
   const branch = thread.environment?.branchName;
   // The project accent only appears where the project name does, so a row
   // under its own project header stays plain.
@@ -220,15 +230,7 @@ export function ThreadRow({
       aria-label={thread.isArchived ? "Archived" : STATUS_LABEL[status]}
       className="flex size-4 shrink-0 items-center justify-center"
     >
-      {thread.isArchived ? <ArchiveIcon /> : status === "unread" ? (
-        <span
-          aria-hidden="true"
-          data-status-dot="unread"
-          className="size-1.5 rounded-full bg-[var(--bbp-file,var(--timeline-accent))]"
-        />
-      ) : (
-        <StatusIcon status={status} />
-      )}
+      {thread.isArchived ? <ArchiveIcon /> : <StatusIcon status={status} />}
     </span>
   );
   const open = (split = false) => {
@@ -337,7 +339,7 @@ export function ThreadRow({
         >
           <ThreadInfo
             thread={thread}
-            status={status}
+            status={node.status}
             project={project}
             provider={provider}
             parent={parent}
@@ -392,7 +394,7 @@ export function ThreadRow({
                   if (dnd?.consumeClickSuppression()) return;
                   open(event.metaKey || event.ctrlKey);
                 }}
-                className={`flex min-w-0 flex-1 select-none flex-col rounded-md py-1.5 pr-2 text-left no-underline outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+                className={`flex min-w-0 flex-1 select-none flex-col rounded-md ${singleLine ? "h-8 justify-center" : "py-1.5"} pr-2 text-left no-underline outline-none focus-visible:ring-2 focus-visible:ring-ring`}
                 style={{
                   paddingLeft: `${nested ? 1.75 + (depth - 1) * 1.5 : 0.5}rem`,
                 }}
@@ -417,7 +419,7 @@ export function ThreadRow({
                   {singleLine ? (
                     <span className="flex size-4 shrink-0 items-center justify-center">
                       {thread.isPinned ? (
-                        <HostIcon name="Pin" className="size-3.5 text-[var(--bbp-file,var(--timeline-accent))]" />
+                        <ProjectGlyph name={title} color={pinColor} />
                       ) : status === "done" ? (
                         <span aria-hidden="true" data-status-dot="done" className="size-1.5 rounded-full bg-[var(--subtle-foreground)] opacity-60" />
                       ) : marker}
@@ -442,9 +444,11 @@ export function ThreadRow({
                   }>
                     {title}
                   </span>
-                  {singleLine && thread.isPinned && status !== "done" && marker}
-                  {/* The sibling disclosure button in ThreadChildren occupies this slot. */}
+                  {/* The sibling disclosure button occupies this slot. */}
                   {children && <span aria-hidden="true" className={singleLine ? "w-5 shrink-0" : "w-8 shrink-0"} />}
+                  {singleLine && thread.isPinned && (
+                    status !== "done" ? marker : children && <span aria-hidden="true" className="size-4 shrink-0" />
+                  )}
                   {sleeping && children && !showHoverControls && <span aria-hidden="true" className="w-7 shrink-0" />}
                   {!sleeping && !(showHoverControls && canSnooze) && stamp}
                   {showHoverControls && (

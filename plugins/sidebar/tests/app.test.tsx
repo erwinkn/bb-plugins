@@ -13,7 +13,7 @@ import {
 } from "@get-bb/plugin-sdk/testing/app";
 import { parseState, updateState, recordDraft } from "../lib/client-state";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
-import { thread, visibleStatus, seedInitiativeCache } from "./fixtures";
+import { thread, visibleStatus } from "./fixtures";
 
 const splitOverride = vi.hoisted(() => ({ enabled: false, drag: vi.fn() }));
 const renameOverride = vi.hoisted(() => ({ handler: null as null | ((id: string, title: string) => Promise<void>) }));
@@ -108,7 +108,6 @@ function touch(target: Element, type: string, pointerType = "touch") {
 }
 beforeEach(() => {
   localStorage.clear();
-  seedInitiativeCache();
   // These tests read the thread list, grouped by status.
   updateState(() => ({
     ...parseState(null),
@@ -184,7 +183,7 @@ describe("activity sidebar", () => {
     expect(document.activeElement).toBe(slot.container.querySelector('[data-sidebar-thread-id="working"]'));
   });
   it.each(["status", "project"] as const)(
-    "keeps pins above %s groups, including children and filtered statuses",
+    "keeps pins first in %s view, including children and filtered statuses",
     (groupBy) => {
       updateState((state) => ({ ...state, listing: { ...state.listing, groupBy }, hidden: ["done"] }));
       const slot = renderSlot(app.threadLists[0], props, {
@@ -214,14 +213,13 @@ describe("activity sidebar", () => {
         },
       });
       expect(groupRegions(slot)[0].getAttribute("aria-label")).toBe(
-        "Projects",
+        groupBy === "project" ? "One" : "Pinned",
       );
       expandChildren(slot);
-      const pins = slot.getByRole("list", { name: "Pinned threads" });
+      const pins = slot.getAllByRole("list", { name: "Pinned threads" });
       expect(
-        Array.from(pins.querySelectorAll("[data-sidebar-thread-id]"), (row) =>
-          row.getAttribute("data-sidebar-thread-id"),
-        ),
+        pins.flatMap((list) => Array.from(list.querySelectorAll("[data-sidebar-thread-id]"),
+          (row) => row.getAttribute("data-sidebar-thread-id"))),
       ).toEqual(["pin-child", "pin-parent", "child"]);
       expect(
         slot.container.querySelectorAll("[data-sidebar-thread-id]"),
@@ -239,7 +237,7 @@ describe("activity sidebar", () => {
         })),
       );
       expect(groupRegions(slot)[0].getAttribute("aria-label")).toBe(
-        "Projects",
+        groupBy === "project" ? "Pinned" : "One",
       );
     },
   );
@@ -282,7 +280,7 @@ describe("activity sidebar", () => {
 
   it("hides the pinned section when there are no pins", () => {
     const slot = mount();
-    expect(slot.queryByRole("region", { name: "Projects" })).toBeNull();
+    expect(slot.queryByRole("region", { name: "Pinned" })).toBeNull();
   });
 
   it("lists No project last, above Archived, in Project view", async () => {
@@ -1188,7 +1186,7 @@ describe("activity sidebar", () => {
     ]);
   });
   it("reveals only the active child path, even inside a collapsed repository or pinned family", () => {
-    updateState(() => ({ ...parseState(null), collapsed: ["project:project-1"] }));
+    updateState(() => ({ ...parseState(null), collapsed: ["repo:project-1"] }));
     const slot = renderSlot(app.threadLists[0], { ...props, activeThreadId: "deep" }, {
       sidebarThreads: { projects, threads: [
         thread({ id: "pin", isPinned: true }),
@@ -1207,7 +1205,8 @@ describe("activity sidebar", () => {
     const Component = app.threadLists[0].component;
     slot.rerender(<Component {...props} activeThreadId="pin-child" />);
     expect(row("pin-child")?.getAttribute("aria-current")).toBe("page");
-    expect(row("root")).toBeNull();
+    expect(row("root")).not.toBeNull();
+    expect(row("deep")).toBeNull();
     slot.rerender(<Component {...props} activeThreadId="other-child" />);
     expect(row("other-child")?.getAttribute("aria-current")).toBe("page");
     expect(row("child")).toBeNull();
@@ -1773,8 +1772,7 @@ describe("activity sidebar", () => {
         } else {
           const marker = within(row).getByRole("img", { name: label });
           if (id === "unread") {
-            expect(marker.querySelector("[data-status-dot='unread']")).not.toBeNull();
-            expect(marker.querySelector("svg")).toBeNull();
+            expect(marker.querySelector("svg[data-status-icon='unread']")).not.toBeNull();
           } else {
             expect(marker.querySelector("svg")).not.toBeNull();
             if (id === "working") {
@@ -1816,7 +1814,7 @@ describe("activity sidebar", () => {
     expect(slot.getByText("Visible")).toBeTruthy();
     expect(slot.queryByText("Helper")).toBeNull();
   });
-  it("uses group labels with a glyph and count, and status icons for attention, draft, and working, plus unread dots", () => {
+  it("uses group labels with a glyph and count, and status icons for attention, draft, and working, plus unread bells", () => {
     const slot = mount(["done"]);
     expandChildren(slot);
     act(() => {
@@ -1848,8 +1846,7 @@ describe("activity sidebar", () => {
       within(unread as HTMLElement)
         .getByRole("img", { name: "Unread" })
         .querySelector("svg"),
-    ).toBeNull();
-    expect(unread.querySelector(".rounded-full")).not.toBeNull();
+    ).not.toBeNull();
     const draft = slot.container.querySelector(
       '[data-sidebar-thread-id="done"]',
     )!;
@@ -2034,10 +2031,12 @@ describe("activity sidebar", () => {
   it("shows the thread list without filters and ignores the old saved project selector and Adventure pick", () => {
     updateState(() => parseState(JSON.stringify({ projectId: "project-1", selected: "p1" })));
     const slot = mount();
-    expect(slot.getByRole("heading", { name: "Repositories" })).toBeTruthy();
+    expect(slot.getByRole("heading", { name: "Projects" })).toBeTruthy();
     expect(slot.queryByRole("textbox")).toBeNull();
     expect(slot.queryByRole("combobox")).toBeNull();
     expect(slot.getByText("New reply")).toBeTruthy();
+    expect(slot.queryByText("Blocked child")).toBeNull();
+    expandChildren(slot);
     expect(slot.getByText("Blocked child")).toBeTruthy();
     expect(slot.inspection.navigateCalls).toEqual([]);
   });
@@ -2144,7 +2143,7 @@ describe("activity sidebar", () => {
         `[data-sidebar-thread-id="${id}"] > span:nth-child(2) > span`,
       )!;
     for (const id of ["branch", "plain", "pinned"]) expect(meta(id)).toBeNull();
-    expect(slot.container.querySelector('[data-sidebar-thread-id="pinned"] [data-icon="Pin"]')).toBeTruthy();
+    expect(slot.container.querySelector('[data-sidebar-thread-id="pinned"] [data-project-hue]')).toBeTruthy();
     expect(slot.getByRole("region", { name: "One" })).toBeTruthy();
   });
   it.each([false, true])("fetches a missing parent title on focus with compact=%s, without loading archives", async (isCompactViewport) => {
@@ -2352,7 +2351,9 @@ describe("activity sidebar", () => {
     });
     expect(
       groupRegions(slot).map((region) => region.getAttribute("aria-label")),
-    ).toEqual(["One", "Two"]);
+    ).toEqual(["One"]);
+    expandChildren(slot);
+    expect(within(groupRegions(slot)[0]).getByText("Blocked child")).toBeTruthy();
   });
   it.each(["status", "project"] as const)(
     "sorts by created or updated date in %s view and keeps the choice",

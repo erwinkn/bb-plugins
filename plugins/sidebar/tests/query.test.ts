@@ -89,10 +89,8 @@ describe("persistence", () => {
   });
 
   it("forgets the hand-rolled caches it replaced", () => {
-    window.localStorage.setItem("bb-plugin-sidebar:initiative-tree:v1", "{}");
     window.localStorage.setItem("bb-plugin-sidebar:snooze-cache", "{}");
     open();
-    expect(window.localStorage.getItem("bb-plugin-sidebar:initiative-tree:v1")).toBeNull();
     expect(window.localStorage.getItem("bb-plugin-sidebar:snooze-cache")).toBeNull();
   });
 });

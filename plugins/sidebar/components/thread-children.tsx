@@ -5,11 +5,12 @@ import {
   MAX_NESTING_DEPTH,
   containsThread,
   flattenDescendants,
+  familyStatus,
   type ThreadNode,
 } from "../lib/thread-tree";
 
-export function ThreadChildren({
-  nodes,
+export function useThreadChildren({
+  node,
   parentTitle,
   depth,
   activeThreadId,
@@ -18,7 +19,7 @@ export function ThreadChildren({
   expandSignal = 0,
 }: {
   compact: boolean;
-  nodes: ThreadNode[];
+  node: ThreadNode;
   parentTitle: string;
   depth: number;
   activeThreadId: string | null;
@@ -40,6 +41,10 @@ export function ThreadChildren({
     setClosed(false);
     setLimit(Number.MAX_SAFE_INTEGER);
   }, [expandSignal]);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  useEffect(() => setDismissed(null), [activeThreadId]);
+  const nodes = node.children;
+  if (!nodes.length) return { status: node.status, children: null };
   const flat = depth === MAX_NESTING_DEPTH;
   const relationship = flat ? "descendants" : "children";
   const items = flat ? flattenDescendants(nodes) : nodes;
@@ -52,8 +57,6 @@ export function ThreadChildren({
   );
   // An automatic reveal lasts only while this path is active. Keep explicit
   // opens across navigation and allow the user to close the selected path.
-  const [dismissed, setDismissed] = useState<string | null>(null);
-  useEffect(() => setDismissed(null), [activeThreadId]);
   const folded = closed && (activeIndex < 0 || dismissed === activeThreadId);
   const shown = folded
     ? []
@@ -63,15 +66,19 @@ export function ThreadChildren({
   const buttonClass =
     "flex min-h-8 items-center gap-2 rounded px-2 text-xs text-[var(--subtle-foreground)] outline-none hover:bg-accent hover:text-foreground active:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11";
   const collapse = () => setLimit(CHILD_PAGE_SIZE);
-  return (
+  // Include workers on later pages, but leave visible subtrees to their own rows.
+  const hidden = folded ? items : items.filter((_, index) => index >= limit && index !== activeIndex);
+  // Pins reserve the status slot beside the age so the toggle stays put
+  // when expanding a worker moves the spinner from parent to child.
+  const inset = compact ? (node.thread.isPinned ? "right-16" : "right-10") : "right-[4.25rem]";
+  const children = (
     <>
-      {/* Reserve the timestamp and, on detailed rows, the status slot. */}
       <button
         type="button"
         aria-controls={id}
         aria-expanded={!folded}
         aria-label={`${folded ? "Show" : "Hide"} ${items.length} ${noun} of ${parentTitle}`}
-        className={`absolute ${compact ? "right-10" : "right-[4.25rem]"} top-1 flex h-6 w-8 items-center justify-center gap-0.5 rounded text-[11px] tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring`}
+        className={`absolute ${inset} top-1 flex h-6 w-8 items-center justify-center gap-0.5 rounded text-[11px] tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring`}
         onClick={() => {
           setClosed(!folded);
           setDismissed(folded ? null : activeThreadId);
@@ -138,4 +145,5 @@ export function ThreadChildren({
       </ul>
     </>
   );
+  return { status: familyStatus(node, hidden), children };
 }

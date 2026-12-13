@@ -31,15 +31,6 @@ const threads = [
   thread({ id: "b", title: "B", projectId: "project-2", updatedAt: 200 }),
   thread({ id: "pin", title: "Pinned", isPinned: true, updatedAt: 100 }),
 ];
-// Rpc handlers the thread list calls on every mount.
-const initiativeRpc = {
-  initiativeThreads: async () => ({
-    available: true,
-    threadIds: [],
-    status: "ready",
-  }),
-  listArchived: async () => [],
-};
 const entry = <T,>(value: T, revision = 1) => ({ revision, value });
 const hostDefaults = (): SyncedPreferences => ({
   "sidebar.collapsedSections": entry([]),
@@ -64,7 +55,6 @@ function mount(
   const slot = renderSdkSlot(app.threadLists[0], props, {
     sidebarThreads: { threads, projects },
     rpc: {
-      ...initiativeRpc,
       "uiPreferences.read": async () => {
         if (readError.current) throw readError.current;
         return host;
@@ -140,20 +130,20 @@ describe("synced sidebar preferences", () => {
     host["sidebar.collapsedProjects"] = entry(["project-2", "project-9"]);
     updateState((state) => ({
       ...state,
-      collapsed: ["status:done", "project:project-1"],
+      collapsed: ["status:done", "repo:project-1"],
     }));
     const slot = mount(host);
     await waitFor(() =>
       expect(current().collapsed).toEqual([
         "status:done",
         "pinned",
-        "project:project-2",
-        "project:project-9",
+        "repo:project-2",
+        "repo:project-9",
       ]),
     );
     expect(
       slot
-        .getByRole("button", { name: "Projects" })
+        .getByRole("button", { name: "Two" })
         .getAttribute("aria-expanded"),
     ).toBe("false");
     // Adopting the host is not a change; nothing is written back.
@@ -196,13 +186,15 @@ describe("synced sidebar preferences", () => {
       value: ["project-9", "project-2"],
       expectedRevision: 4,
     });
-    await toggleGroup(slot, "Projects");
+    act(() => setListing({ groupBy: "status" }));
+    await toggleGroup(slot, "Pinned");
     await waitFor(() => expect(writes(slot)).toHaveLength(2));
     expect(writes(slot)[1]).toEqual({
       key: "sidebar.collapsedSections",
       value: ["pinned"],
       expectedRevision: 1,
     });
+    act(() => setListing({ groupBy: "project" }));
     // The second write of a key uses the revision the first one returned.
     await toggleGroup(slot, "Two");
     await waitFor(() => expect(writes(slot)).toHaveLength(3));
@@ -247,7 +239,7 @@ describe("synced sidebar preferences", () => {
       window.dispatchEvent(new Event("focus"));
     });
     await waitFor(() =>
-      expect(current().collapsed).toContain("project:project-2"),
+      expect(current().collapsed).toContain("repo:project-2"),
     );
     expect(reads(slot)).toBe(2);
     await slot.behavior.setRealtimeConnectionState("reconnecting");
@@ -275,7 +267,6 @@ describe("synced sidebar preferences", () => {
     const slot = renderSdkSlot(app.threadLists[0], props, {
       sidebarThreads: { threads, projects },
       rpc: {
-        ...initiativeRpc,
         "uiPreferences.read": async () => {
           throw new Error("Not available");
         },
@@ -320,7 +311,7 @@ describe("synced sidebar preferences", () => {
     // The write and its recovery read both fail; the local change stays.
     await waitFor(() => expect(writes(slot)).toHaveLength(1));
     await settle();
-    expect(current().collapsed).toContain("project:project-2");
+    expect(current().collapsed).toContain("repo:project-2");
     // A later host snapshot must not drop the pending local value, and the
     // retry writes it against the fresh revision.
     readError.current = null;
@@ -337,7 +328,7 @@ describe("synced sidebar preferences", () => {
     // Mount read, the failed recovery read, and the focus read.
     await waitFor(() => expect(reads(slot)).toBe(3));
     expect(host["sidebar.collapsedProjects"]).toEqual(entry(["project-2"], 6));
-    expect(current().collapsed).toContain("project:project-2");
+    expect(current().collapsed).toContain("repo:project-2");
   });
 
   it("keeps the newer host revision when a stale write acknowledgement lands", async () => {
@@ -366,12 +357,12 @@ describe("synced sidebar preferences", () => {
       value: [],
     });
     await settle();
-    expect(current().collapsed).toContain("project:project-2");
+    expect(current().collapsed).toContain("repo:project-2");
     // The stale acknowledgement clears the pending value but must not roll
     // host or UI back over the newer revision.
     await act(async () => release());
     await settle();
-    expect(current().collapsed).not.toContain("project:project-2");
+    expect(current().collapsed).not.toContain("repo:project-2");
     expect(writes(slot)).toHaveLength(1);
   });
 
@@ -405,6 +396,6 @@ describe("synced sidebar preferences", () => {
       expectedRevision: 2,
     });
     expect(host["sidebar.collapsedProjects"]).toEqual(entry([], 3));
-    expect(current().collapsed).not.toContain("project:project-2");
+    expect(current().collapsed).not.toContain("repo:project-2");
   });
 });

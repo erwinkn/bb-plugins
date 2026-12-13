@@ -1,45 +1,38 @@
-# Threads
+# Sidebar
 
-A thread-first BB sidebar. It replaces only the thread list, not the rest of
-the sidebar. It uses the public Plugin SDK. It does not use a six-hour activity
-window, automatically archive threads, or run cleanup jobs.
+The plugin replaces BB's thread list using the public Plugin SDK.
 
 ## Layout
 
-**Projects** collects pinned threads and active Initiatives. **Repositories**
-groups the remaining threads by BB project. Status and Recent grouping use
-the heading **Threads**. Snoozed and Archived start collapsed when shown.
+**Project** is the default grouping. A folder can bring together threads from
+several repositories. For example, Equisafe can contain a pinned coordinator
+from `equisafe-market` and an API task from `equisafe-dev`.
 
 ```
-Projects                                 ◫
-  ⚑ Release coordination             › 1 43m
-  ◈ Billing revamp                        3d
-  ◈ Onboarding                            6d
-
-Repositories                         ✓ ≡ +
-  ▱ bb-plugins
-  • Usage dashboard                  › 4  8m
-  • Invite by email                       1h
-  ▱ coffre
-  ◌ Webhook retries                       2h
+Projects                             ✓ ≡ +
+  ▱ Equisafe
+  ◈ Platform                     › 3 ◌  4m
+  ◈ Operations                       ! 22m
+  • API examples                       33m
+  ▱ pulse-ui
+  • Tab navigation                      2h
 ```
 
-**Projects.** Click a pin to open its thread. Right-click for BB's actions.
-Click an Initiative to open its coordinator, or its dashboard if it has no
-coordinator. Hover or focus the row to reveal the dashboard arrow. On touch
-the arrow stays visible. The Layers button opens all Initiatives, even when
-the navigation item is in the overflow menu. The cube uses the Initiative's
-chosen color or a hue derived from its name. A dot marks work or attention.
-The age is the latest activity among its current threads visible to the host.
-If none have an activity time, the row omits the age.
+A thread's explicit Drive Project wins when it still exists. Otherwise the
+first Drive Project containing its repository wins. Unassigned repositories
+keep their BB names. Each root brings its children, including workers from
+other repositories. Hover or focus a thread for its repository and branch.
+A Project's **+** opens the composer in its first known repository, or opens
+the general composer if there is none.
 
-**Repository controls.** Mark all as read (✓, only while a listed thread is unread or
-back from snooze), the list options (≡), and New thread (+, BB's composer in
-the open thread's project). Mark all as read does what opening each thread
-would: BB marks it read, four calls at a time since BB has no bulk call, and
-its snooze stops asking for attention. Reading clears an unread error, not a
-pending question. When hiding Initiative threads, the button waits for the
-membership list so it never marks a hidden Initiative thread read.
+Pins appear first in their group, with a cube in the thread's Drive color
+or a hue derived from its title. Recent and Status views collect them in a
+separate **Pinned** section above **Threads**. Snoozed and Archived stay at
+the bottom and start collapsed.
+
+**Mark all as read** appears when a listed thread is unread or back from
+snooze. It marks those threads read in BB, four at a time, and acknowledges
+their snoozes. Pending questions still need an answer.
 
 **List options.** Grouping (Project, Status, Recent) and Ordering (date updated
 or created, newest or oldest first) submenus that name the current choice,
@@ -48,87 +41,22 @@ client's own (by project, most recent first by default) and are also in
 Settings → Display. Ungrouped, new-thread drafts lead the list and 25 threads
 show before Show more.
 
-**Initiative threads.** Use **Settings → Display → Show Initiative threads in
-Repositories** to include coordinators, workers and discussions in the main
-list. The switch starts off, including on upgrade from the previous release
-which saved it as on by default. Existing grouping and sort choices carry over.
+## Reading projects
 
-**How the sidebar reads.** Every server read goes through TanStack Query
-(`lib/query.ts`, `lib/queries.tsx`): one client shared by every mounted slot,
-so two views of a query read it once. The Initiative rows, thread ids and both
-snooze documents are saved to `localStorage` and restored before the first
-render, so a cold open draws at once and reads each again in the background;
-the archive list stays in memory. Realtime signals drive the reads: a signal
-marks its queries stale and reads the ones on screen once, 200 ms after a
-burst, and a read in flight finishes and is followed by exactly one more (its
-answer may predate the change). A signal carrying a document applies it
-without a read, as does a snooze write's answer. A reconnect reads everything
-on screen again, since signals are not replayed; a tab coming back reads what
-is older than 30 s. A failed read retries once immediately. A missing or
-failed first snapshot retries every 60 s in visible tabs. In
-`tests/request-rate.test.tsx` a healthy sidebar sends zero steady-state
-reads per minute idle, two with a membership signal every 30 s, and zero
-while idle in a hidden tab. Both visibility settings share one snapshot.
+The server reads Drive's version 1 `listProjects` snapshot on startup. It
+serves the directory from memory, so the list can use BB repository names
+immediately even when Drive is slow, stopped or absent. Drive calls the
+sidebar's `projectsChanged` RPC after a change. If a read is in progress,
+the server queues a single follow-up read. Only a changed snapshot emits
+`projects-changed`.
 
-The sidebar builds independently of the Initiatives plugin; the tree schema
-it reads is checked against Initiatives' own in
-`tests/project-tree-contract.test.ts`. If Initiatives is disabled or not
-installed, every thread is listed, with no error.
-
-## Hiding Initiative threads
-
-By default the main list omits the tree's current members, retired workers,
-earlier coordinator and worker generations, and their descendants. This
-includes children of archived or unlisted intermediate threads. Pins always
-keep their own rows in Projects. Each Initiative's Threads tab holds its
-workers. Turning on the Display switch also lists those threads under their
-repositories, even when their coordinator is pinned.
-
-The rows and ids come from the `initiativeThreads` RPC. The server keeps one snapshot
-for all clients and answers at once from it, announcing a change on its own
-realtime channel. A walk reads the Initiatives tree, then the host's parent
-links by the page (`threads.list`, hidden threads included, 200 rows a page,
-30 s deadline), and collects every descendant in memory, so the client needs
-no ancestry walk of its own for threads the server has seen. Each walk reads
-the active threads (about two pages); the archived ones, thousands that seldom
-change, are read on the first walk and then every 6 hours; in between, BB's
-`thread.archived` and `thread.unarchived` events and the Sidebar's own **Make
-child of…** record each thread's link as it changes, winning over a read sent
-before. A link is kept once seen. Each walk also reads on its own every
-archived ancestor of an active thread (archiving cascades, so live there are
-none), and any parent no read listed (a restore while the archived pages are
-read can shift a row past a page boundary). A deleted thread (a 404, or BB's
-`thread.deleted`) is cut from its parent, so its surviving children show
-again; any other failure fails the walk, keeping the last snapshot. Only an archived thread moved outside the Sidebar (BB's
-CLI) keeps its old link, for its own row in Archived, until the next archived
-read. Before, a walk read each thread's children with one call per
-thread: about 3,500 calls and 6.5 s of server time on the live install; now
-it is 2 calls and about 70 ms, or 26 calls and about 1 s with the archived
-read. At most one walk runs, walks start at
-least 30 s apart however often the snapshot is read, and Initiatives ledger
-changes in between are coalesced into the next allowed walk. A walk that times
-out or fails cancels its reads before the next may start. `status` is `loading` until the first read
-finishes, `failed` when that first read failed (no snapshot exists, and a
-failure is never reported as a confirmed empty set), and `ready` otherwise.
-The client keeps the last confirmed set in its query cache, saved to
-`localStorage`. With a saved set the list renders at once and a refresh never
-blocks it; without one the list
-shows "Loading threads…" until the first answer (a failed or timed-out first
-read also ends the wait, with nothing hidden and nothing cached until a read
-succeeds). A client that has a set keeps it and its cache through any failed or
-slow read; only a confirmed answer replaces it, and an Initiatives plugin that
-is not running hides nothing. Each read has a 30 s deadline and late answers
-are ignored, so a stalled request cannot stop later refreshes. The set is read
-again on reconnection, on the snapshot change signal (a ledger change starts a
-walk on the server, which announces its result there), when the host thread
-list gains or loses a thread, and on return to a stale tab.
-For a thread newer than the snapshot, the client also follows the live parent
-links, using loaded archived rows too; a named parent hides its children even
-when its own row is missing from the list.
-
-Older trees may omit `formerThreadIds`. The sidebar can only hide earlier
-generations when Initiatives identifies them or a parent link connects them
-to a known member.
+The frontend shares one TanStack Query client across slots. It restores the
+directory and both snooze documents from local storage before rendering,
+then refreshes them in the background. Archives stay in memory. Change
+signals coalesce over 200 ms. Snooze signals carry the document directly.
+A reconnect refreshes active queries. There is no directory poll.
+`tests/request-rate.test.tsx` checks for zero idle RPCs per minute with
+and without Drive, and one directory read per burst of changes.
 
 ## Status rules
 
@@ -141,7 +69,7 @@ the initial limit. Children do not count toward this limit. New-thread drafts
 share the Draft limit with existing threads. The selected thread's family stays
 visible even beyond the limit, so a group can show one extra top-level thread.
 Expansion resets when a group closes or the view reloads. Project grouping initially
-shows ten top-level threads per project, with ten more per Show more action.
+shows every pin and ten other roots per project, with ten more per Show more action.
 It uses the same selected-family exception and includes new-thread drafts in
 the limit.
 
@@ -171,7 +99,10 @@ own list sorts by; a child, which BB never stamps that way, uses `updatedAt`.
 `updatedAt` alone would move a thread whenever it is read, pinned or renamed,
 so opening an unread thread made it jump to the top. A snooze that ended
 counts as activity at its wake time until the thread is opened. Pinned
-threads lead their group in both orders.
+threads keep BB's manual order, followed by unpositioned pins in order of
+most recently pinned. The selected date order breaks ties. Groups with pins come first. Within each set, groups sort by
+their most recent activity or creation date, including descendants, in the
+chosen direction. **No project** stays last.
 Children appear below their parent, with an inset arrow inside each child row
 instead of a connecting line outside the rows. Children start collapsed. The count beside a parent
 reveals up to three children or folds them again. Show more
@@ -180,22 +111,20 @@ The selected thread and its ancestor path remain visible even outside that previ
 Expansion stays only while the family is mounted, not across reloads or group collapse.
 Indentation stops at two levels below a root: children and grandchildren.
 Deeper descendants appear at the second level in family order, with their actual
-parent still shown in the info card. Hidden descendants still contribute to the
-family's status. Grouped by status, a family appears in its highest-priority
-category using the group order above. Each row keeps its own status.
-Rows in Repositories show a status dot or icon on the left. Pins have a
-pin icon and show status beside the age. Every row has a full-width hover,
-selection and click area. Nesting indents only the contents.
-Project grouping nests children within the same project.
-If a parent is missing, archived, or hidden by a status filter, its visible
-children appear as separate roots. Cross-project children appear under their
-own project when grouped by project. Parent names appear in the hover info card.
+parent still shown in the info card.
+
+A collapsed row includes the statuses of hidden descendants. Needs Attention
+wins over Working, then Unread, then the parent's own status. Expanding the
+row moves each visible worker's signal to that worker. Workers on later pages
+still count toward the parent. Status grouping uses the whole family, while
+the info card always reports the thread's own status. When a parent is
+missing, archived or filtered out, visible children become roots.
 
 Rows can be nested by dragging, mirroring BB's own sidebar: after a short
 movement (4 px with a mouse, a 200 ms hold with touch), holding a row over the
 center of another row for a moment arms a nest drop — the target highlights and
 collapsed children expand. Dropping on a status or project group detaches the
-thread to top level; dropping on Projects pins it, and dropping a
+thread to top level. Dropping on Pinned pins it, and dropping a
 pinned thread elsewhere unpins it. Nesting a pinned thread unpins it first.
 Self, descendant, and archived targets are refused, and Escape cancels. A row
 menu offers the same moves without dragging: **Make child of…** lists valid
@@ -203,29 +132,22 @@ parents, and nested threads get **Move to top level**.
 If a parent's title is absent from the sidebar data, opening the info card
 fetches only that thread's title, without loading the archive list. A failed
 lookup shows Unavailable and retries when the card is reopened.
-If project details are missing, its threads remain in an Unknown project
-group. BB's personal project, which holds threads outside any project, is
+When neither Drive nor BB has a name for a repository, its threads stay in
+an **Unknown project** group. BB's personal project, which holds threads outside any project, is
 shown as **No project** everywhere in the plugin.
 Each missing project keeps its own group until BB supplies its name.
 
-The list options switch between no grouping, Status and Project grouping and
-show or hide each status. **Snoozed** and **Archived** close the **Show**
-list, below **Done**.
-Status groups keep the order above. Project groups sort by
-name, except **No project**, which always closes the list above Archived. Pins, roots, and siblings follow the selected date sort.
-Children in each family stay below their parent. A child's timestamp or pin does not
-move its parent. New-thread drafts have no thread timestamp and appear after dated
-threads in their group. Groups can collapse. There is no thread search field.
-Old saved project filters and space selections are ignored.
-Sorting and grouping do not change thread state.
+New-thread drafts have no thread timestamp. In Project and Status views
+they follow the dated threads in their group. Grouping and sorting leave the
+threads themselves unchanged.
 
-The Sidebar plugin stores collapsed Projects and repository groups in its own KV,
+The Sidebar plugin stores the Pinned section and repository collapse state in its own KV,
 shared across clients. On first use it imports the two preferences and their
 revisions from older BB hosts. Missing keys start empty at revision zero.
 
 | Plugin setting | Preference |
 | --- | --- |
-| Projects collapsed | `pinned` in `sidebar.collapsedSections` |
+| Pinned collapsed | `pinned` in `sidebar.collapsedSections` |
 | Repository collapsed | the project id in `sidebar.collapsedProjects` |
 
 Clients receive each saved entry over realtime and reread preferences on
@@ -233,7 +155,7 @@ mount, focus, and reconnect. A write that races another client retries once
 against the fresh revision, and a second failure is reported.
 Entries the plugin does not show, such as other collapsed projects or the
 Threads section, are preserved. Grouping, order, hidden statuses, collapsed
-status groups, archive visibility, and expanded archives stay on this
+status and Drive groups, archive visibility, and expanded archives stay on this
 client. localStorage remains the cache and the fallback while BB is
 unreachable.
 If browser storage rejects a write, this tab keeps its unsaved preferences and
@@ -249,9 +171,9 @@ whole-sidebar scroll option, so compact mode applies a small CSS adapter to
 BB's `data-sidebar` regions. It applies only while this list is mounted and
 does not change host inline styles. Check this host layout after BB upgrades.
 
-Pinned and repository rows keep the title, optional child count and age
+Pins and rows in Project view keep the title, optional child count and age
 on one line. The info card shows branch, project and provider on hover or
-focus. In Status and Recent views the rows also show the provider glyph
+focus. In Status and Recent views unpinned rows also show the provider glyph
 and a second line with project, branch and registered metadata such as
 the GitHub PR badge. The age refreshes each minute. Sleeping threads show
 their wake time.
@@ -265,17 +187,14 @@ It uses BB's reported machine name, not a guessed local/cloud label. There is
 no environment management action. Long text wraps, and the card adjusts at
 viewport edges. Escape, scrolling, or opening thread actions dismisses it.
 Touch keeps tap-to-open and long-press actions, without a hover card.
-Working rows have a green spinner; unread rows have a
-blue dot. Needs Attention rows have an amber alert icon. Draft rows, including
-new-thread drafts, have a violet dashed-circle icon. Idle repository threads
-have a muted dot. Status groups keep their count chips. Repository headers
-show a neutral folder and the project name. The `+`
-button opens BB's new-thread composer in that project, the same path as the
-header menu's **New thread**, without collapsing the group. On a mouse or
-trackpad (`pointer: fine`) the button appears only while the header line is
-hovered or focused; touch viewports always show it. Its accessible name is
-"New thread in" followed by the project name. Unknown projects have no button.
-Right-click or long-press a project header for **New thread**, **Rename…** and
+Working rows have a green spinner, unread rows a blue bell and Needs
+Attention rows an amber exclamation mark. Drafts have a violet dashed circle.
+Idle one-offs in Project view have a muted dot. Idle pins show only the cube.
+Status groups keep their count chips. Folder headers show the project name.
+Their **+** appears on hover or focus with a mouse or trackpad and stays
+visible on touch devices. Unknown repositories have no button.
+
+Right-click or long-press a standalone repository header for **New thread**, **Rename…** and
 **Remove…** (inline forms under the header). Both go through BB's own project
 API, so every client sees the change. **Remove…** says how many active
 threads the project has and requires typing its name; BB then deletes the
@@ -335,7 +254,7 @@ or trackpad a clock control appears on hover, left of the archive control,
 and opens the same presets in a small popover. A snoozed row's control and
 menu entry become **Unsnooze**.
 
-- A sleeping thread leaves the main list and Projects, together with its
+- A sleeping thread leaves the main list and Pinned, together with its
   descendants, including children created later. The **Snoozed** group,
   closed by default and placed before Archived, lists sleeping families
   soonest first, with the wake time in place of the age. Unchecking
@@ -390,8 +309,7 @@ under the project. Clearing the composer removes the project flag.
 
 ## Local installation
 
-Requires BB 0.50.1 or later and Plugin SDK 0.6.157 or later. The saved-flag
-mirror uses per-thread plugin metadata, which arrived in BB 0.43.1.
+Requires BB 0.50.1 or later and Plugin SDK 0.6.157 or later.
 
 ```sh
 cd plugins/sidebar
@@ -408,8 +326,8 @@ development. To remove it, run `bb plugin remove sidebar`.
 
 Tests cover status precedence, grouping and date sorting, synced collapsed
 groups, navigation, storage validation, draft text and attachments, fallback
-UI, a disconnected realtime connection, hiding Initiative threads and the
-setting that lists them, the query cache's persistence, deduplication and
+UI, a disconnected realtime connection, Drive project resolution and fallback,
+collapsed worker status, the query cache's persistence, deduplication and
 signal-driven reads, the request rate, project rename and removal through BB's API, and the snooze CLI.
 They use the SDK's frontend harness. The live BB view still needs visual checks
 after SDK upgrades because the sidebar API is experimental.
@@ -455,7 +373,7 @@ keeps its own shape, so color never carries it alone; colored text only uses
 BB's `-text` tokens.
 
 Each project has an identity color: a deterministic hue from its name on an
-eight-step wheel (`lib/project-hue.tsx`). This palette colors Initiative
+eight-step wheel (`lib/project-hue.tsx`). This palette colors pinned thread
 cubes and the 2px project accent in Recent and Status views. The color is BB's file blue with only the hue replaced through CSS
 relative color syntax, so lightness and chroma follow BB's light and dark
 palettes; browsers without relative colors keep the plain blue. Tailwind never

@@ -101,7 +101,7 @@ describe("thread families", () => {
       );
     },
   );
-  it("uses the highest visible category across descendants without changing own statuses", () => {
+  it("prioritizes attention, then work, then unread across descendants without changing own statuses", () => {
     const tree = buildThreadTree(
       rows(
         thread({ id: "parent" }),
@@ -123,7 +123,11 @@ describe("thread families", () => {
     expect(tree[0].status).toBe("done");
     expect(tree[0].children[0].status).toBe("working");
     tree[0].children[0].children[0].children = [];
+    expect(familyStatus(tree[0])).toBe("working");
+    tree[0].children[0].status = "done";
     expect(familyStatus(tree[0])).toBe("unread");
+    tree[0].children[0].children[0].status = "draft";
+    expect(familyStatus(tree[0])).toBe("done");
   });
 });
 
