@@ -370,27 +370,15 @@ describe("activity sidebar", () => {
     expect(list).not.toHaveBeenCalled();
     expect(slot.queryByRole("button", { name: "Archived" })).toBeNull();
 
-    fireEvent.keyDown(
-      slot.getByRole("button", { name: "Thread list options" }),
-      { key: "Enter" },
-    );
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    const toggle = slot.getByRole("menuitemcheckbox", {
-      name: "Archived",
-      hidden: true,
-    });
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    expect(
-      toggle.querySelector("[data-icon]")?.getAttribute("aria-hidden"),
-    ).toBe("true");
+    const settings = renderSlot(app.settingsSections.find(section => section.id === "display")!, {}, {});
+    const toggle = within(settings.container).getByRole("button", { name: "Archived" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(toggle);
 
     await waitFor(() =>
       expect(list).toHaveBeenCalledWith({ offset: 0 }),
     );
-    const archive = await slot.findByRole("button", {
+    const archive = await within(slot.container).findByRole("button", {
       name: "Archived",
       hidden: true,
     });
@@ -400,12 +388,8 @@ describe("activity sidebar", () => {
         .showArchives,
     ).toBe(true);
 
-    fireEvent.click(
-      slot.getByRole("menuitemcheckbox", {
-        name: "Archived",
-        hidden: true,
-      }),
-    );
+    fireEvent.click(toggle);
+    settings.unmount();
     expect(
       slot.queryByRole("button", { name: "Archived", hidden: true }),
     ).toBeNull();
@@ -446,7 +430,7 @@ describe("activity sidebar", () => {
         marker.querySelector("[data-icon]")?.getAttribute("aria-hidden"),
       ).toBe("true");
       // The title follows the dot on archived rows too.
-      expect(marker.parentElement?.children[1]?.textContent).toBe("Old thread 0");
+      expect(marker.parentElement?.parentElement?.children[1]?.textContent).toBe("Old thread 0");
       fireEvent.click(target);
       expect(slot.inspection.navigateCalls).toContainEqual({
         method: "toThread",
@@ -616,16 +600,16 @@ describe("activity sidebar", () => {
           rows[0].parentElement?.className,
         );
         expect(row.parentElement?.querySelector("button[aria-controls]") !== null).toBe(depth < 2);
-        expect(row.querySelector("time")?.parentElement).toBe(row.querySelector("[data-thread-dot]")?.parentElement?.parentElement);
+        expect(row.querySelector("time")?.parentElement?.parentElement).toBe(row.querySelector("[data-thread-dot]")?.parentElement?.parentElement);
         if (label !== "Done") {
           const marker = within(row).getByRole("img", { name: label });
-          // The marker ends the title line; nesting never moves it.
+          // The marker precedes the age at every depth.
           expect(marker.classList.contains("absolute")).toBe(false);
           expect(marker.style.left).toBe("");
-          expect(marker.parentElement?.children[1]?.textContent).toBe(
+          expect(marker.parentElement?.parentElement?.children[1]?.textContent).toBe(
             "Test thread",
           );
-          expect(marker.parentElement?.lastElementChild).toBe(marker);
+          expect(marker.nextElementSibling).toBe(row.querySelector("time"));
         }
       });
       for (const list of Array.from(
@@ -2031,7 +2015,8 @@ describe("activity sidebar", () => {
   it("shows the thread list without filters and ignores the old saved project selector and Adventure pick", () => {
     updateState(() => parseState(JSON.stringify({ projectId: "project-1", selected: "p1" })));
     const slot = mount();
-    expect(slot.getByRole("heading", { name: "Projects" })).toBeTruthy();
+    expect(slot.queryByRole("heading", { name: "Projects" })).toBeNull();
+    expect(slot.queryByRole("button", { name: "Thread list options" })).toBeNull();
     expect(slot.queryByRole("textbox")).toBeNull();
     expect(slot.queryByRole("combobox")).toBeNull();
     expect(slot.getByText("New reply")).toBeTruthy();
@@ -2308,50 +2293,15 @@ describe("activity sidebar", () => {
       { method: "toThread", threadId: "done", options: { split: false } },
     ]);
   });
-  it("supports keyboard menus, status filters, and project grouping", async () => {
+  it("keeps status visibility and grouping in Display, without a list menu", () => {
     const slot = mount();
-    fireEvent.keyDown(
-      slot.getByRole("button", { name: "Thread list options" }),
-      { key: "Enter" },
-    );
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(
-      slot
-        .getAllByRole("menuitemcheckbox", { hidden: true })
-        .map((item) => item.textContent?.replace("✓", "")),
-    ).toEqual([
-      "Needs Attention",
-      "Unread",
-      "Working",
-      "Draft",
-      "Done",
-      "Snoozed",
-      "Archived",
-    ]);
-    fireEvent.click(
-      slot.getByRole("menuitemcheckbox", { name: "Done", hidden: true }),
-    );
-    expect(
-      slot.container.querySelector('section[aria-label="Done"]'),
-    ).toBeNull();
-    fireEvent.keyDown(
-      slot.getByRole("menuitem", { name: /Grouping/, hidden: true }),
-      { key: "ArrowRight" },
-    );
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    fireEvent.click(
-      slot.getByRole("menuitemradio", { name: "Project", hidden: true }),
-    );
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(
-      groupRegions(slot).map((region) => region.getAttribute("aria-label")),
-    ).toEqual(["One"]);
+    expect(slot.queryByRole("button", { name: "Thread list options" })).toBeNull();
+    const settings = renderSlot(app.settingsSections.find(section => section.id === "display")!, {}, {});
+    const display = within(settings.container);
+    fireEvent.click(display.getByRole("button", { name: "Done" }));
+    expect(slot.container.querySelector('section[aria-label="Done"]')).toBeNull();
+    fireEvent.click(display.getByRole("radio", { name: "Project" }));
+    expect(groupRegions(slot).map(region => region.getAttribute("aria-label"))).toEqual(["One"]);
     expandChildren(slot);
     expect(within(groupRegions(slot)[0]).getByText("Blocked child")).toBeTruthy();
   });
@@ -2389,26 +2339,9 @@ describe("activity sidebar", () => {
           slot.container.querySelectorAll("[data-sidebar-thread-id]"),
         ).map((row) => row.getAttribute("data-sidebar-thread-id"));
       const chooseSort = async (name: string) => {
-        fireEvent.keyDown(
-          slot.getByRole("button", { name: "Thread list options" }),
-          { key: "Enter" },
-        );
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 0));
-        });
-        fireEvent.keyDown(
-          slot.getByRole("menuitem", { name: /Ordering/, hidden: true }),
-          { key: "ArrowRight" },
-        );
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 0));
-        });
-        fireEvent.click(
-          slot.getByRole("menuitemradio", { name, hidden: true }),
-        );
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 0));
-        });
+        const settings = renderSlot(app.settingsSections.find(section => section.id === "display")!, {}, {});
+        fireEvent.click(within(settings.container).getByRole("radio", { name }));
+        settings.unmount();
       };
       expect(order()).toEqual(["pinned", "new-updated", "new-created"]);
       await chooseSort("Date created");

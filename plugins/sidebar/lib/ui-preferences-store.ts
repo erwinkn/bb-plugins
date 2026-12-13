@@ -1,7 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { uiPreferencesContract } from "./ui-preferences-contract";
 import {
-  SYNCED_KEYS,
   UI_PREFERENCES_CHANNEL,
   syncedPreferenceEntrySchema,
   syncedPreferencesSchema,
@@ -33,9 +32,10 @@ export function registerUiPreferences(bb: BbPluginApi) {
     const stored = await bb.storage.kv.get(STORE_KEY);
     if (stored != null) return syncedPreferencesSchema.parse(stored);
     const preferences = await legacyPreferences(bb);
-    const initial = syncedPreferencesSchema.parse(Object.fromEntries(
-      SYNCED_KEYS.map(key => [key, preferences[key] ?? { revision: 0, value: [] }]),
-    ));
+    const initial = syncedPreferencesSchema.parse({
+      "sidebar.collapsedSections": preferences["sidebar.collapsedSections"] ?? { revision: 0, value: [] },
+      "sidebar.collapsedProjects": preferences["sidebar.collapsedProjects"] ?? { revision: 0, value: [] },
+    });
     await bb.storage.kv.set(STORE_KEY, initial);
     return initial;
   };

@@ -1,8 +1,7 @@
 // Adapted from bb apps/app/src/components/sidebar/useSectionThreadDnd.ts at
 // desktop-v0.43.0 (MIT). The port keeps bb's activation thresholds, center-band
-// arming, and invalid-drop states but reduces the decision set to thread rows
-// and flat groups: bb's section moves, pinned sibling ordering, and drop
-// previews have no plugin-side model here.
+// arming, and invalid-drop states. Project and pin ordering share the same
+// sensors, but use insertion edges instead of nesting.
 import type {
   Collision,
   CollisionDetection,
@@ -45,11 +44,13 @@ export type ThreadNestTargetState = "valid" | "blocked" | "unchanged";
 
 export interface ThreadDndLookup {
   threadById: ReadonlyMap<string, DndThreadInfo>;
+  pinGroups: ReadonlyMap<string, string>;
   childrenById: ReadonlyMap<string, readonly string[]>;
 }
 
 export function buildThreadDndLookup(
   threads: readonly DndThreadInfo[],
+  pinGroups: ReadonlyMap<string, string> = new Map(),
 ): ThreadDndLookup {
   const threadById = new Map<string, DndThreadInfo>();
   const childrenById = new Map<string, string[]>();
@@ -61,7 +62,7 @@ export function buildThreadDndLookup(
       else childrenById.set(thread.parentThreadId, [thread.id]);
     }
   }
-  return { threadById, childrenById };
+  return { threadById, childrenById, pinGroups };
 }
 
 export function isThreadWithinSubtree(
@@ -73,7 +74,8 @@ export function isThreadWithinSubtree(
   const visited = new Set<string>();
   while (queue.length) {
     const current = queue.pop() as string;
-    if (!visited.add(current)) continue;
+    if (visited.has(current)) continue;
+    visited.add(current);
     if (current === candidateThreadId) return true;
     for (const childId of lookup.childrenById.get(current) ?? [])
       queue.push(childId);
@@ -81,7 +83,33 @@ export function isThreadWithinSubtree(
   return false;
 }
 
+export const isProjectGroup = (id: string) =>
+  id.startsWith("project:") || id.startsWith("repo:");
+
+export interface Insertion {
+  kind: "project" | "reorder-pin";
+  activeId: string;
+  targetId: string;
+  edge: "before" | "after";
+}
+
+/** The same move applies to the visible project list and BB's global pin list. */
+export function insertAtEdge<T>(
+  items: T[], move: Insertion, id: (item: T) => string,
+): T[] {
+  const from = items.findIndex(item => id(item) === move.activeId);
+  const target = items.findIndex(item => id(item) === move.targetId);
+  if (from < 0 || target < 0 || from === target) return items;
+  const to = target + Number(move.edge === "after") - Number(from < target);
+  if (from === to) return items;
+  const result = [...items];
+  result.splice(from, 1);
+  result.splice(to, 0, items[from]!);
+  return result;
+}
+
 export type ThreadDropDecision =
+  | Insertion
   | {
       kind: "nest";
       activeId: string;
@@ -107,7 +135,14 @@ export function resolveThreadDropDecision(
   lookup: ThreadDndLookup,
   activeId: string,
   overId: UniqueIdentifier,
+  edge?: Insertion["edge"],
 ): ThreadDropDecision | null {
+  if (isProjectGroup(activeId)) {
+    const targetId = parseThreadGroupDroppableId(String(overId));
+    return targetId && targetId !== activeId && isProjectGroup(targetId) && edge
+      ? { kind: "project", activeId, targetId, edge }
+      : null;
+  }
   const activeThread = lookup.threadById.get(activeId);
   if (!activeThread) return null;
   const overIdString = String(overId);
@@ -116,6 +151,12 @@ export function resolveThreadDropDecision(
     if (overThreadId === activeId) return null;
     const overThread = lookup.threadById.get(overThreadId);
     if (!overThread) return null;
+    if (edge) {
+      const group = lookup.pinGroups.get(activeId);
+      return group && group === lookup.pinGroups.get(overThreadId)
+        ? { kind: "reorder-pin", activeId, targetId: overThreadId, edge }
+        : null;
+    }
     if (overThread.isArchived)
       return {
         kind: "rejected",
@@ -201,10 +242,9 @@ export function resolveRowDropState(decision: ThreadDropDecision | null): {
   return null;
 }
 
-export interface ThreadRowPointerInfo {
-  threadId: string;
-  relativeY: number;
-  nesting: boolean;
+function edgeCollision(collision: Collision, y: number, height: number): Collision {
+  const edge = y < height / 2 ? "before" : "after";
+  return { ...collision, data: { ...collision.data, edge } };
 }
 
 type DroppableRectMap = ReadonlyMap<
@@ -217,7 +257,7 @@ export function resolveThreadRowNestCollisions(args: {
   droppableRects: DroppableRectMap;
   pointerCoordinates: { x: number; y: number } | null;
   getBandFraction: (threadId: string) => number | null;
-  onRowPointer?: (info: ThreadRowPointerInfo) => void;
+  isPinnedTarget?: (threadId: string) => boolean;
   holdNestCandidate: (threadId: string | null) => boolean;
 }): Collision[] {
   const {
@@ -225,7 +265,7 @@ export function resolveThreadRowNestCollisions(args: {
     droppableRects,
     pointerCoordinates,
     getBandFraction,
-    onRowPointer,
+    isPinnedTarget,
     holdNestCandidate,
   } = args;
   const otherCollisions: Collision[] = [];
@@ -258,7 +298,13 @@ export function resolveThreadRowNestCollisions(args: {
     bandFraction != null &&
     Math.abs(relativeY - rect.height / 2) <=
       (rect.height * bandFraction) / 2;
-  onRowPointer?.({ threadId, relativeY, nesting });
+  // A pin over another pin owns the whole row. Never fall through to
+  // an enclosing project's unpin action while waiting for the center dwell.
+  if (bandFraction != null && isPinnedTarget?.(threadId)) {
+    if (nesting) return holdNestCandidate(threadId) ? [rowCollision] : [];
+    holdNestCandidate(null);
+    return [edgeCollision(rowCollision, relativeY, rect.height)];
+  }
   if (!nesting) {
     holdNestCandidate(null);
     // Rows that can never nest (the dragged row, archived rows) still own
@@ -342,13 +388,28 @@ export class ThreadDndProjectionGate {
   }
 }
 
-export function getEventIds(event: {
-  active: { id: UniqueIdentifier };
-  over: { id: UniqueIdentifier } | null;
-}): { activeId: string; overId: UniqueIdentifier } | null {
-  const activeId = String(event.active.id);
-  if (!event.over) return null;
-  return { activeId, overId: event.over.id };
-}
+// Project drags ignore all row targets. The full section, including a
+// collapsed header, is split in half. Include half of the 8px group gap.
+export const projectCollisions: CollisionDetection = ({ pointerCoordinates, droppableRects, active }) => {
+  if (!pointerCoordinates) return [];
+  const { x, y } = pointerCoordinates;
+  for (const [id, rect] of droppableRects) {
+    const group = parseThreadGroupDroppableId(String(id));
+    if (!group || !isProjectGroup(group) || group === active.id) continue;
+    if (x >= rect.left && x <= rect.right && y >= rect.top - 4 && y <= rect.bottom + 4)
+      return [edgeCollision({ id }, y - rect.top, rect.height)];
+  }
+  return [];
+};
 
-export type ThreadDndCollisionDetection = CollisionDetection;
+// dnd-kit only fires DragOver on an ID change. DragMove also carries
+// collisions, so a change of edge within the same target updates the line.
+export function decisionForEvent(
+  lookup: ThreadDndLookup,
+  event: { active: { id: UniqueIdentifier }; collisions: Collision[] | null },
+) {
+  const hit = event.collisions?.[0];
+  return hit
+    ? resolveThreadDropDecision(lookup, String(event.active.id), hit.id, hit.data?.edge)
+    : null;
+}

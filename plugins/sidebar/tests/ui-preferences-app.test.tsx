@@ -35,6 +35,7 @@ const entry = <T,>(value: T, revision = 1) => ({ revision, value });
 const hostDefaults = (): SyncedPreferences => ({
   "sidebar.collapsedSections": entry([]),
   "sidebar.collapsedProjects": entry([]),
+  "sidebar.projectOrder": entry([]),
 });
 type Host = SyncedPreferences;
 
@@ -364,6 +365,33 @@ describe("synced sidebar preferences", () => {
     await settle();
     expect(current().collapsed).not.toContain("repo:project-2");
     expect(writes(slot)).toHaveLength(1);
+  });
+
+  it("keeps a second project drop when realtime echoes the first before its acknowledgement", async () => {
+    const host = hostDefaults();
+    let release!: () => void;
+    const holdWrite: { current: ((entry: SyncedPreferenceEntry) => Promise<SyncedPreferenceEntry>) | null } = {
+      current: entry => new Promise(resolve => {
+        holdWrite.current = null;
+        release = () => resolve(entry);
+      }),
+    };
+    const slot = mount(host, { holdWrite });
+    await settle();
+    const first = ["repo:project-2", "repo:project-1"];
+    const second = [...first].reverse();
+    act(() => updateState(state => ({ ...state, projectOrder: first })));
+    await waitFor(() => expect(writes(slot)).toHaveLength(1));
+    act(() => updateState(state => ({ ...state, projectOrder: second })));
+    await slot.behavior.emitRealtime("ui-preferences-changed", {
+      key: "sidebar.projectOrder", revision: 2, value: first,
+    });
+    const whilePending = current().projectOrder;
+    await act(async () => release());
+    await settle();
+    expect(whilePending).toEqual(second);
+    expect(host["sidebar.projectOrder"]).toEqual(entry(second, 3));
+    expect(writes(slot)).toHaveLength(2);
   });
 
   it("writes a newer value queued behind a held request for the same key", async () => {

@@ -16,6 +16,7 @@ export interface ThreadListing {
 
 export interface ClientState {
   listing: ThreadListing;
+  projectOrder: string[];
   hidden: Status[];
   showArchives: boolean;
   showSnoozed: boolean;
@@ -32,6 +33,7 @@ export const DEFAULT_LISTING: ThreadListing = {
 };
 const DEFAULT: ClientState = {
   listing: DEFAULT_LISTING,
+  projectOrder: [],
   hidden: [],
   showArchives: false,
   showSnoozed: true,
@@ -64,6 +66,7 @@ export function parseState(raw: string | null): ClientState {
     if (!value || typeof value !== "object") return DEFAULT;
     return {
       listing: parseListing(value.listing),
+      projectOrder: strings(value.projectOrder).filter((id) => /^(project|repo):.+/.test(id)),
       hidden: strings(value.hidden).filter((s): s is Status =>
         STATUSES.includes(s as Status),
       ),

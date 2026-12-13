@@ -143,6 +143,21 @@ async function openMenu(slot: ReturnType<typeof renderSlot>, id: string) {
 }
 
 describe("snoozed group", () => {
+  it("places Snoozed directly after Archived below the projects", async () => {
+    updateState(() => ({ ...parseState(null), showArchives: true }));
+    const fake = server();
+    const slot = renderSlot(app.threadLists[0], props, {
+      sidebarThreads: { threads, projects },
+      rpc: { ...fake.rpc, listArchived: async () => [thread({ id: "old" })] },
+    });
+    mounted.push(slot);
+    await tick();
+    expect(Array.from(slot.container.querySelectorAll("section"), el => el.getAttribute("aria-label")))
+      .toEqual(["One", "Archived", "Snoozed"]);
+    expect(slot.queryByText("Projects")).toBeNull();
+    expect(slot.queryByRole("button", { name: "Thread list options" })).toBeNull();
+  });
+
   it("moves sleeping families into a closed Snoozed group with the wake time, and woke threads into Needs Attention", async () => {
     const slot = mount();
     await tick();

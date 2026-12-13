@@ -14,13 +14,16 @@ from `equisafe-market` and an API task from `equisafe-dev`.
 
 ```
 Inbox                                    2
-Projects                             ✓ ≡ +
-  Equisafe
-  ◈ Platform                     › 3 ◌  4m
+
+Equisafe
+  ◈ Platform                         ◌  4m
   ◈ Operations                       ! 22m
   • API examples                       33m
-  pulse-ui
+pulse-ui
   • Tab navigation                      2h
+
+Archived                                13
+Snoozed                                  1
 ```
 
 A thread's explicit Drive Project wins when it still exists. Otherwise the
@@ -34,19 +37,26 @@ Pins appear first in their group. Drive can set each pin's icon and color
 independently. The sidebar hashes the title separately for the default hue
 and for one of five shapes (`cube`, `layers`, `diamond`, `prism`, `pyramid`).
 Existing explicit icons still work. Recent and Status views collect pins in a
-separate **Pinned** section above **Threads**. Snoozed and Archived stay at
-the bottom and start collapsed.
+separate **Pinned** section. Archived and then Snoozed appear below the
+active groups when enabled and populated. Both start collapsed.
 
-**Mark all as read** appears when a listed thread is unread or back from
-snooze. It marks those threads read in BB, four at a time, and acknowledges
-their snoozes. Pending questions still need an answer.
+Drag a project header to the upper or lower half of another group. A line
+marks where the group will land. The order syncs across devices. New groups
+follow the saved groups in their usual order. **Reset display defaults** in
+Settings → Display clears the custom order.
 
-**List options.** Grouping (Project, Status, Recent) and Ordering (date updated
-or created, newest or oldest first) submenus that name the current choice,
-then Show options for each status, Snoozed and Archived. The choices are this
-client's own (by project, most recent first by default) and are also in
-Settings → Display. Ungrouped, new-thread drafts lead the list and 25 threads
-show before Show more.
+Drag a pin to the upper or lower edge of another pin in its group to
+reorder it. BB saves one pin order across projects. A pin directly under
+another pinned thread has its own row, but BB excludes it from reordering.
+Hold over the center of a row to nest instead.
+
+**Mark all as read** appears in a thread's context menu when a listed thread
+is unread or back from snooze. It marks those threads read in BB, four at a
+time, and acknowledges their snoozes. Pending questions still need an answer.
+
+**Settings → Display** holds the grouping, sorting and visibility preferences.
+The default is Project with recent activity first. In Recent view, new-thread
+drafts lead the list and 25 threads show before Show more.
 
 ## Reading projects
 
@@ -95,8 +105,7 @@ this precedence.
 Each pin gets its own top-level row in Projects, even under another pin.
 Unpinned regular descendants stay with the pin regardless of status or
 repository. Status filters leave pinned families visible.
-Archived threads stay hidden until you enable Archived in the list options.
-The list options' **Ordering** offers **Date updated**
+**Settings → Display** offers **Date updated**
 (the default) and **Date created**, and **Newest first** (the
 default) or **Oldest first**. The choice applies in
 every grouping and stays when you reload.
@@ -106,10 +115,11 @@ own list sorts by; a child, which BB never stamps that way, uses `updatedAt`.
 `updatedAt` alone would move a thread whenever it is read, pinned or renamed,
 so opening an unread thread made it jump to the top. A snooze that ended
 counts as activity at its wake time until the thread is opened. Pinned
-threads keep BB's manual order, followed by unpositioned pins in order of
-most recently pinned. The selected date order breaks ties. Groups with pins come first. Within each set, groups sort by
-their most recent activity or creation date, including descendants, in the
-chosen direction. **No project** stays last.
+threads follow BB's manual sort keys in binary order, with thread ID breaking
+ties. Older pins without keys follow in most recently pinned order. By
+default, groups with pins come first. Within each set, groups sort by their
+most recent activity or creation date, including descendants, in the chosen
+direction. **No project** comes last unless manually positioned.
 Children appear below their parent, with an inset arrow inside each child row
 instead of a connecting line outside the rows. Children start collapsed.
 The chevron reveals up to three children or folds them again. On every parent,
@@ -151,12 +161,13 @@ New-thread drafts have no thread timestamp. In Project and Status views
 they follow the dated threads in their group. Grouping and sorting leave the
 threads themselves unchanged.
 
-The Sidebar plugin stores the Pinned section and repository collapse state in its own KV,
-shared across clients. On first use it imports the two preferences and their
-revisions from older BB hosts. Missing keys start empty at revision zero.
+The Sidebar plugin stores project order and collapse state in its own KV,
+shared across clients. On first use it imports the two collapse preferences
+and their revisions from older BB hosts. Missing keys start empty at revision zero.
 
 | Plugin setting | Preference |
 | --- | --- |
+| Project order | Drive `project:<id>` and standalone `repo:<id>` keys in `sidebar.projectOrder` |
 | Pinned collapsed | `pinned` in `sidebar.collapsedSections` |
 | Repository collapsed | the project id in `sidebar.collapsedProjects` |
 
@@ -164,7 +175,7 @@ Clients receive each saved entry over realtime and reread preferences on
 mount, focus, and reconnect. A write that races another client retries once
 against the fresh revision, and a second failure is reported.
 Entries the plugin does not show, such as other collapsed projects or the
-Threads section, are preserved. Grouping, order, hidden statuses, collapsed
+Threads section, are preserved. Grouping, date sort, hidden statuses, collapsed
 status and Drive groups, archive visibility, and expanded archives stay on this
 client. localStorage remains the cache and the fallback while BB is
 unreachable.
@@ -174,9 +185,8 @@ does not change. Until that write succeeds, this tab's unsaved snapshot takes
 precedence over storage events from other tabs. Normal cross-tab updates resume
 after storage recovers. Reloading before a successful write loses those unsaved changes.
 
-On mobile, the whole sidebar scrolls together, including navigation, the Threads
-heading, groups, and footer. There is no separate thread-list scroll area.
-Desktop keeps its fixed heading and scrolling thread list. The SDK has no
+On mobile, the whole sidebar scrolls together, including navigation, groups,
+and footer. Desktop keeps a separate scrolling thread list. The SDK has no
 whole-sidebar scroll option, so compact mode applies a small CSS adapter to
 BB's `data-sidebar` regions. It applies only while this list is mounted and
 does not change host inline styles. Check this host layout after BB upgrades.
@@ -200,8 +210,8 @@ Touch keeps tap-to-open and long-press actions, without a hover card.
 Working rows have a green spinner, unread rows a blue bell and Needs
 Attention rows an amber exclamation mark. Drafts have a violet dashed circle.
 Pins keep their colored glyph on the left. Other threads keep a muted dot
-there. Status icons line up in a single column to the right of the age. Idle
-threads leave that column empty.
+there. Ages align at the right edge, with status icons in a column immediately
+to their left. Idle threads leave the icon column empty.
 Status groups keep their count chips. Project headers show just the name.
 Their **+** appears on hover or focus with a mouse or trackpad and stays
 visible on touch devices. Unknown repositories have no button.
@@ -212,8 +222,7 @@ API, so every client sees the change. **Remove…** says how many active
 threads the project has and requires typing its name; BB then deletes the
 project with all of its threads. Files on disk are untouched. The personal
 project offers only New thread.
-The status menu retains its colored icons. Archived has a neutral archive-box
-icon in the menu and the row's right-aligned status position. The layout uses BB's theme tokens.
+Archived rows show a neutral archive box beside the age. The layout uses BB's theme tokens.
 
 Active rows use BB's native open, split, rename, pin, read, and archive actions. The plugin also keeps
 the attributes needed for BB's thread navigation shortcuts. Right-click a row
@@ -268,10 +277,10 @@ menu entry become **Unsnooze**.
 
 - A sleeping thread leaves the main list and Pinned, together with its
   descendants, including children created later. The **Snoozed** group,
-  closed by default and placed before Archived, lists sleeping families
+  closed by default and placed below Archived, lists sleeping families
   soonest first, with the wake time in place of the age. Unchecking
-  **Snoozed** under **Show** hides the group, like Archived;
-  sleeping threads stay hidden until they wake.
+  **Snoozed** in Settings → Display hides the group. Sleeping threads
+  stay hidden until they wake.
 - A pinned thread can be snoozed: the snooze unpins it and remembers the
   pin, and the pin returns when the snooze ends by any route.
 - When the wake time comes, the plugin marks the thread unread through BB
@@ -352,12 +361,11 @@ release passes the menu tests.
 
 ## Archived threads
 
-Archived threads are hidden by default. Enable **Archived** under **Show** in
-the thread list options to show them. The list then has a single Archived
-section at the bottom of the list; its rows keep their project names. The
-section starts collapsed and remembers its state per client. Status filters do
-not hide archived
-threads. The selected date sort also applies to archives.
+Archived threads are hidden by default. Enable **Archived** in Settings →
+Display to show them below the active groups, above Snoozed. Archived rows
+keep their project names. The section starts collapsed and remembers its
+state per client. Status filters leave archives visible. The selected date
+sort also applies to archives.
 
 Expand a section to browse its threads. Rows use the same paging and child
 groups as active threads. Archived rows offer only two actions: open the row

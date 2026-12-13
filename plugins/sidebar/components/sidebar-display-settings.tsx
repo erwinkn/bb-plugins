@@ -143,6 +143,7 @@ export function SidebarDisplaySettings() {
     listing.sortBy === DEFAULT_LISTING.sortBy &&
     listing.sortDirection === DEFAULT_LISTING.sortDirection &&
     state.hidden.length === 0 &&
+    state.projectOrder.length === 0 &&
     state.showSnoozed === true &&
     state.showArchives === false;
 
@@ -151,6 +152,7 @@ export function SidebarDisplaySettings() {
       ...current,
       listing: { ...DEFAULT_LISTING },
       hidden: [],
+      projectOrder: [],
       showSnoozed: true,
       showArchives: false,
     }));
@@ -262,7 +264,7 @@ export function SidebarDisplaySettings() {
       </SettingsRow>
       <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/30 px-4 py-3">
         <span className="text-xs text-muted-foreground">
-          Saved on this device.
+          Project order syncs across devices. Other settings stay on this device.
         </span>
         <button
           type="button"

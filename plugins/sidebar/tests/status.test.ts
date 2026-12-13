@@ -88,6 +88,13 @@ describe("status policy", () => {
       expect(sorted.map((t) => t.id)).toEqual(["first-key", "last-key", "newer", "older"]);
     }
   });
+  it("breaks a manual key tie by binary ID even if the newer pin is more active", () => {
+    const rows = [
+      thread({ id: "a", isPinned: true, pinSortKey: "a0", pinnedAt: 50, updatedAt: 700 }),
+      thread({ id: "Z", isPinned: true, pinSortKey: "a0", pinnedAt: 10, updatedAt: 100 }),
+    ];
+    expect(rows.sort(compareThreads).map(row => row.id)).toEqual(["Z", "a"]);
+  });
   it("sorts pins then updated date with a stable tie break", () => {
     const rows = [
       thread({ id: "b" }),
@@ -147,6 +154,11 @@ describe("status policy", () => {
 });
 
 describe("client storage boundary", () => {
+  it("keeps unique project and repository keys in order across corrupt or legacy data", () => {
+    const projectOrder = ["repo:a", null, "project:a", "repo:a", "status:done", "project:", 42];
+    expect(parseState(JSON.stringify({ projectOrder })).projectOrder).toEqual(["repo:a", "project:a"]);
+    expect(parseState("{}").projectOrder).toEqual([]);
+  });
   it("loads old preferences without retaining the removed project filter", () => {
     const state = parseState(
       JSON.stringify({
@@ -252,6 +264,7 @@ describe("client storage boundary", () => {
         sortBy: "created",
         sortDirection: "descending",
       },
+      projectOrder: [],
       hidden: ["done"],
       showArchives: false,
       showSnoozed: true,

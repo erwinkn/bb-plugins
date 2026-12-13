@@ -1,7 +1,7 @@
 # Sidebar plugin
 
 - `app.tsx` registers the thread list and settings. It builds thread families
-  before rendering Project, Status or Recent groups, then Snoozed and Archived.
+  before rendering Project, Status or Recent groups, then Archived and Snoozed.
 - `lib/project-groups.ts` resolves Drive assignments and repository fallbacks,
   orders groups and keeps pins above the other roots in each group.
 - `components/project-glyph.tsx` resolves each pin’s icon and color from Drive and its title.
@@ -27,11 +27,10 @@
   status and age for hover actions on the right.
 - `components/thread-children.tsx` provides the chevron for all parent rows,
   keeps the count in its accessible label, and handles previews and nesting.
-- `components/menus.tsx`: grouping, date sorting, order, and status visibility
-  controls for the thread list.
-- `components/sidebar-display-settings.tsx`: the same choices in Settings →
-  Display.
-- `lib/ui-preferences-schema.ts`: the two shared Sidebar preferences (collapsed Pinned and repository groups), shared by server and frontend.
+- `components/sidebar-display-settings.tsx` controls grouping, date sorting
+  and section visibility in Settings → Display.
+- `lib/ui-preferences-schema.ts` defines shared project order and the Pinned
+  and repository collapse preferences.
 - `lib/ui-preferences-contract.ts`, `lib/ui-preferences-store.ts`: read and
   compare-and-swap write RPCs over plugin KV, with a
   realtime signal per write.
@@ -49,11 +48,11 @@
 - `lib/nesting-contract.ts`: `setParent` RPC; reparents and unpins a pinned
   source first, mirroring bb's own unpin-then-reparent.
 - `lib/thread-dnd.ts`: pure drag decision logic ported from bb's sidebar
-  (activation, center-band nesting, rejection states); group drops replace bb's
-  section moves.
+  with project insertion, pin reordering and center-band nesting.
+- `lib/use-pin-order.ts` applies pending pin moves immediately, sends BB the
+  global neighbor IDs and reconciles the returned keys with the live list.
 - `lib/use-reorder-dnd.ts`: bb's sensor setup, click suppression, vertical-axis
-  lock, and Escape cancel (mouse 4 px, touch 200 ms hold); the keyboard sensor
-  is replaced by menu actions.
+  lock, and Escape cancel (mouse 4 px, touch 200 ms hold).
 - `lib/use-thread-dnd.ts`, `lib/thread-dnd-context.ts`: drag session state
   (armed nest target, group hover, dwell expansion) shared with rows and group
   containers.

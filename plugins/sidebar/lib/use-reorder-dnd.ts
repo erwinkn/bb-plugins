@@ -5,8 +5,8 @@
 //   touchmove listener while its compact drawer is open; a plugin cannot
 //   observe that state, so plain TouchSensor (which installs the same iOS
 //   Safari fix unconditionally) is used.
-// - No KeyboardSensor: thread rows are links, and their menus offer every
-//   move a keyboard drag would.
+// - Keep keyboard activation for opening threads and folding projects.
+//   Only pointer gestures initiate a drag.
 import {
   MouseSensor,
   TouchSensor,

@@ -38,6 +38,7 @@ import type { ThreadNode } from "../lib/thread-tree";
 import { ProjectGlyph } from "./project-glyph";
 import { StatusIcon } from "./status-icon";
 import { ArchiveIcon } from "./archive-icon";
+import { DropLine } from "./thread-drag-overlay";
 import { ThreadInfo } from "./thread-info";
 import { HostIcon } from "../lib/host-icon";
 import { getThreadRowDroppableId } from "../lib/thread-dnd";
@@ -95,6 +96,7 @@ export function ThreadRow({
   singleLine = false,
   nesting,
   snooze,
+  markAllRead,
   onNavigate,
   onError,
 }: {
@@ -115,6 +117,7 @@ export function ThreadRow({
   nesting?: ThreadRowNesting;
   /** Snooze state and presets; omitted rows (archives) offer no snooze. */
   snooze?: ThreadRowSnooze;
+  markAllRead?: { count: number; pending: boolean; run: () => void };
   onNavigate: () => void;
   onError: (error: unknown) => void;
 }) {
@@ -192,7 +195,7 @@ export function ThreadRow({
   // The controls stay while the popover is open, since the pointer leaves
   // the row to reach it.
   const showHoverControls =
-    finePointer && (hovered || picker !== null) && !menuOpen;
+    finePointer && (hovered || picker !== null) && !menuOpen && !dnd?.dragMoved;
   const sleeping = snooze !== undefined && snooze.until !== null;
   const canSnooze = snooze !== undefined && !thread.isArchived;
   const snoozeUntil = (until: number) => {
@@ -213,7 +216,7 @@ export function ThreadRow({
     <time
       dateTime={new Date(timestamp).toISOString()}
       aria-label={`${sortBy === "created" ? "Created" : "Updated"} ${new Date(timestamp).toLocaleString()}`}
-      className={`w-7 ${singleLine ? "text-xs" : "text-[11px]"} shrink-0 text-right leading-4 tabular-nums text-[var(--subtle-foreground)]`}
+      className={`w-8 ${singleLine ? "text-xs" : "text-[11px]"} shrink-0 text-right leading-4 tabular-nums text-[var(--subtle-foreground)]`}
     >
       {relativeAge(timestamp, now)}
     </time>
@@ -248,7 +251,10 @@ export function ThreadRow({
       </time>
     ) : null;
   return (
-    <li data-thread-node={thread.id} className="min-w-0">
+    <li data-thread-node={thread.id} className="relative min-w-0">
+      {dnd?.insertion?.kind === "reorder-pin" && dnd.insertion.targetId === thread.id && (
+        <DropLine edge={dnd.insertion.edge} />
+      )}
       <Popover.Root
         open={picker !== null}
         onOpenChange={(open) => {
@@ -335,7 +341,7 @@ export function ThreadRow({
             project={project}
             provider={provider}
             parent={parent}
-            disabled={menuOpen}
+            disabled={menuOpen || !!dnd?.dragMoved}
           >
             <Menu.Trigger asChild>
               <a
@@ -421,18 +427,18 @@ export function ThreadRow({
                   }>
                     {title}
                   </span>
-                  {/* Both pairs span 52px (28 + 8 + 16 or 24 + 4 + 24).
-                      The chevron sits 4px before them, even on archived rows. */}
+                  {/* Status + age and the two hover actions both occupy 52px.
+                      Reserve the same space so the title never shifts. */}
                   {toggle && <span aria-hidden="true" className="w-5 shrink-0" />}
                   {showHoverControls ? (
                     <span aria-hidden="true" className="w-[3.25rem] shrink-0" />
                   ) : (
-                    <>
-                      {sleeping ? <span aria-hidden="true" className="w-7 shrink-0" /> : age}
+                    <span className="flex shrink-0 items-center gap-1">
                       {!thread.isArchived && status === "done"
                         ? <span aria-hidden="true" className="size-4 shrink-0" />
                         : marker}
-                    </>
+                      {sleeping ? <span aria-hidden="true" className="w-8 shrink-0" /> : age}
+                    </span>
                   )}
                 </span>
                 {!singleLine && (
@@ -513,6 +519,16 @@ export function ThreadRow({
                     Rename
                   </Menu.Item>
                   <CoreMenuItem thread={thread} actionKey="bb--core/read" />
+                  {markAllRead && (
+                    <Menu.Item
+                      className={menuItemClass}
+                      disabled={markAllRead.pending}
+                      onSelect={markAllRead.run}
+                      title={`Mark all as read (${markAllRead.count})`}
+                    >
+                      Mark all as read
+                    </Menu.Item>
+                  )}
                   {canSnooze && sleeping && (
                     <Menu.Item className={menuItemClass} onSelect={unsnooze}>
                       Unsnooze

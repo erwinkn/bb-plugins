@@ -18,11 +18,11 @@ import {
   type ClientState,
 } from "./client-state";
 
-// The plugin-side view of the BB preferences it mirrors. Grouping, order,
-// hidden statuses, and archive visibility stay local.
+// Grouping, date sort, hidden statuses and archive visibility stay local.
 interface Mirror {
   pinnedCollapsed: boolean;
   collapsedProjects: string[];
+  projectOrder: string[];
 }
 
 // Only standalone repositories have a matching BB project. Drive groups
@@ -31,6 +31,7 @@ const REPO_PREFIX = "repo:";
 
 function projectionOf(state: ClientState): Mirror {
   return {
+    projectOrder: state.projectOrder,
     pinnedCollapsed: state.collapsed.includes("pinned"),
     collapsedProjects: state.collapsed
       .filter((key) => key.startsWith(REPO_PREFIX))
@@ -41,6 +42,7 @@ function projectionOf(state: ClientState): Mirror {
 
 function mirrorOf(host: SyncedPreferences): Mirror {
   return {
+    projectOrder: host["sidebar.projectOrder"].value,
     pinnedCollapsed: host["sidebar.collapsedSections"].value.includes("pinned"),
     collapsedProjects: [...host["sidebar.collapsedProjects"].value].sort(),
   };
@@ -53,7 +55,7 @@ function applyMirror(current: ClientState, mirror: Mirror): ClientState {
   if (mirror.pinnedCollapsed) collapsed.push("pinned");
   for (const id of mirror.collapsedProjects)
     collapsed.push(`${REPO_PREFIX}${id}`);
-  return { ...current, collapsed };
+  return { ...current, collapsed, projectOrder: mirror.projectOrder };
 }
 
 // One local change becomes one BB write, computed against the latest known
@@ -67,6 +69,8 @@ function writeFor(
 ): SyncedPreferenceWrite {
   const expectedRevision = host[key].revision;
   switch (key) {
+    case "sidebar.projectOrder":
+      return { key, expectedRevision, value: next.projectOrder };
     case "sidebar.collapsedSections": {
       const rest = host[key].value.filter((id) => id !== "pinned");
       return {
@@ -96,6 +100,8 @@ function changedKeys(previous: Mirror, next: Mirror): SyncedKey[] {
     keys.push("sidebar.collapsedSections");
   if (previous.collapsedProjects.join() !== next.collapsedProjects.join())
     keys.push("sidebar.collapsedProjects");
+  if (JSON.stringify(previous.projectOrder) !== JSON.stringify(next.projectOrder))
+    keys.push("sidebar.projectOrder");
   return keys;
 }
 
@@ -110,6 +116,10 @@ function mergeSnapshot(
 ): SyncedPreferences {
   if (!current) return next;
   return {
+    "sidebar.projectOrder": newer(
+      current["sidebar.projectOrder"],
+      next["sidebar.projectOrder"],
+    ),
     "sidebar.collapsedSections": newer(
       current["sidebar.collapsedSections"],
       next["sidebar.collapsedSections"],
@@ -125,6 +135,8 @@ function mergeSnapshot(
 // keep their local value on top of any host snapshot until then.
 function advanceMirror(ack: Mirror, key: SyncedKey, next: Mirror): Mirror {
   switch (key) {
+    case "sidebar.projectOrder":
+      return { ...ack, projectOrder: next.projectOrder };
     case "sidebar.collapsedSections":
       return { ...ack, pinnedCollapsed: next.pinnedCollapsed };
     case "sidebar.collapsedProjects":
@@ -139,17 +151,16 @@ function pendingMirror(ack: Mirror, pending: Map<SyncedKey, Mirror>): Mirror {
 }
 
 /**
- * Keeps the collapsed Pinned and project groups in step with BB's synced
- * sidebar preferences. BB is the
+ * Mirrors project order and collapse state in the plugin KV. The server is the
  * source of truth once read; localStorage stays the cache and the fallback
- * while the server is unreachable. Reads happen on mount, on reconnect, and
- * when the window regains focus, since BB's own clients write these keys
- * without any signal the plugin frontend can subscribe to.
+ * while the server is unreachable. Read on mount, reconnect and focus
+ * to catch up on any missed realtime entries.
  */
 export function useUiPreferences(onError: (error: unknown) => void) {
   const rpc = useRpc<typeof uiPreferencesContract>();
   const connection = useRealtimeConnectionState();
   const state = useClientState();
+  const initialOrder = useRef(state.projectOrder);
   const host = useRef<SyncedPreferences | null>(null);
   // The plugin-side values the host last agreed with. A local change is a
   // difference from this; it only advances once a write is acknowledged.
@@ -164,13 +175,13 @@ export function useUiPreferences(onError: (error: unknown) => void) {
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const pending = useRef(new Map<SyncedKey, Mirror>());
 
-  // Keys whose local value differs from the acknowledged mirror become
-  // pending; an existing entry keeps the value first queued for it.
+  // Compare with the last queued value, including any in-flight write.
+  // Otherwise its realtime echo can undo a newer drag before the RPC returns.
   const syncPending = useCallback(() => {
     if (!mirror.current) return;
     const next = projectionOf(stateRef.current);
-    for (const key of changedKeys(mirror.current, next))
-      if (!pending.current.has(key)) pending.current.set(key, next);
+    const queued = pendingMirror(mirror.current, pending.current);
+    for (const key of changedKeys(queued, next)) pending.current.set(key, next);
   }, []);
 
   const flushPending = useCallback((): void => {
@@ -238,6 +249,9 @@ export function useUiPreferences(onError: (error: unknown) => void) {
       const merged = mergeSnapshot(host.current, next);
       host.current = merged;
       updateState((current) => {
+        // Preserve a drop made while the initial preference read was in flight.
+        if (!mirror.current && JSON.stringify(initialOrder.current) !== JSON.stringify(current.projectOrder))
+          pending.current.set("sidebar.projectOrder", projectionOf(current));
         const agreed = mirrorOf(merged);
         mirror.current = agreed;
         return applyMirror(current, pendingMirror(agreed, pending.current));

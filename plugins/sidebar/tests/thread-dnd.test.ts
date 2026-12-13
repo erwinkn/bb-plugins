@@ -34,6 +34,14 @@ const rect = (top: number, height: number) => ({
 });
 
 describe("thread dnd lookup", () => {
+  it("stops at a cycle in a partially updated parent snapshot", () => {
+    const lookup = buildThreadDndLookup([
+      info({ id: "a", parentThreadId: "b" }),
+      info({ id: "b", parentThreadId: "a" }),
+    ]);
+    expect(isThreadWithinSubtree(lookup, "a", "missing")).toBe(false);
+  });
+
   it("walks descendants through nested parents", () => {
     const lookup = buildThreadDndLookup([
       info({ id: "root" }),

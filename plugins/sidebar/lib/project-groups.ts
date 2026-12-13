@@ -31,6 +31,7 @@ export function groupByProject(
   rows: ThreadNode[],
   drafts: Repository[],
   { sortBy, sortDirection }: ThreadListing,
+  projectOrder: readonly string[] = [],
 ) {
   const byId = new Map(directory.projects.map((project) => [project.id, project]));
   const byRepo = new Map<string, ProjectsDirectory["projects"][number]>();
@@ -78,10 +79,21 @@ export function groupByProject(
     group.time = Math.max(group.time, latest(node));
   }
   for (const draft of drafts) resolve(draft.id).drafts.push(draft);
+  const rank = new Map(projectOrder.map((id, index) => [id, index]));
   return [...groups.values()].sort((a, b) =>
+    (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size) ||
     Number(!!a.repo?.isPersonal) - Number(!!b.repo?.isPersonal) ||
     Number(!!b.pins.length) - Number(!!a.pins.length) ||
     (sortDirection === "ascending" ? a.time - b.time : b.time - a.time) ||
     a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
   );
+}
+
+// Keep slots belonging to temporarily absent projects, e.g. while Drive is
+// reconnecting or every thread in a project is snoozed.
+export function mergeProjectOrder(saved: string[], visible: readonly string[]) {
+  const present = new Set(visible);
+  let index = 0;
+  const order = saved.map(id => present.has(id) ? visible[index++]! : id);
+  return [...order, ...visible.slice(index)];
 }

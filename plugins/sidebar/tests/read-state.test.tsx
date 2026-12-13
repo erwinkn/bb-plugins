@@ -109,7 +109,7 @@ describe("thread list and read state", () => {
     expect(shownTime(slot, "unread")).toBe("2h");
   });
 
-  it("marks every unread thread read, and clears a woke snooze, from the header", async () => {
+  it("marks every unread thread read, and clears a woke snooze, from the thread menu", async () => {
     const woke: SnoozeDoc = {
       revision: 1,
       entries: [
@@ -143,7 +143,8 @@ describe("thread list and read state", () => {
     await waitFor(() =>
       expect(listed(slot)).toEqual(["read", "woke", "unread"]),
     );
-    fireEvent.click(slot.getByRole("button", { name: "Mark all as read" }));
+    fireEvent.contextMenu(slot.getByText("Unread"));
+    fireEvent.click(await slot.findByRole("menuitem", { name: "Mark all as read" }));
     await waitFor(() => expect(markRead).toHaveBeenCalledTimes(1));
     expect(
       (markRead.mock.calls[0][0] as { threadIds: string[] }).threadIds.sort(),
@@ -152,19 +153,20 @@ describe("thread list and read state", () => {
     await act(async () =>
       host.set(host.get().map((row) => ({ ...row, isUnread: false }))),
     );
-    await waitFor(() =>
-      expect(slot.queryByRole("button", { name: "Mark all as read" })).toBeNull(),
-    );
+    fireEvent.contextMenu(slot.getByText("Read"));
+    await slot.findByRole("menu", { name: "Actions for Read" });
+    expect(slot.queryByRole("menuitem", { name: "Mark all as read" })).toBeNull();
   });
 
-  it("offers Mark all as read without waiting on the project directory", () => {
+  it("offers Mark all as read without waiting on the project directory", async () => {
     host.set([
       thread({ id: "plain", title: "Plain", isUnread: true }),
       thread({ id: "worker", title: "Worker", isUnread: true }),
     ]);
     const slot = mount({ getProjectsDirectory: () => new Promise(() => {}) });
     expect(listed(slot)).toEqual(["plain", "worker"]);
-    expect(slot.getByRole("button", { name: "Mark all as read" }).getAttribute("title")).toBe(
+    fireEvent.contextMenu(slot.getByText("Plain"));
+    expect((await slot.findByRole("menuitem", { name: "Mark all as read" })).getAttribute("title")).toBe(
       "Mark all as read (2)",
     );
   });
@@ -177,7 +179,8 @@ describe("thread list and read state", () => {
     const slot = mount({
       markRead: async () => ({ doc: noSnoozes, failed: ["b"] }),
     });
-    fireEvent.click(await slot.findByRole("button", { name: "Mark all as read" }));
+    fireEvent.contextMenu(slot.getByText("A"));
+    fireEvent.click(await slot.findByRole("menuitem", { name: "Mark all as read" }));
     expect(
       await slot.findByText("Could not mark 1 of 2 threads as read."),
     ).toBeTruthy();

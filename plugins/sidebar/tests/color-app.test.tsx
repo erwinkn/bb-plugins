@@ -200,9 +200,13 @@ describe("thread row glyphs", () => {
         expect(identity).toBeTruthy();
         expect(leading.querySelector("[data-status-icon]")).toBeNull();
         const checkStatus = () => {
-          const slot = line.querySelector("time")?.nextElementSibling;
-          expect(slot).toBe(line.lastElementChild);
-          const marker = slot?.querySelector("[data-status-icon]");
+          const time = line.querySelector("time")!;
+          expect(time).toBe(line.lastElementChild?.lastElementChild);
+          for (const token of ["w-8", "shrink-0", "text-right", "tabular-nums"])
+            expect(time.classList.contains(token)).toBe(true);
+          const slot = time.previousElementSibling!;
+          expect(slot.classList.contains("size-4")).toBe(true);
+          const marker = slot.querySelector("[data-status-icon]");
           if (status === "done") expect(marker).toBeNull();
           else expect(marker?.getAttribute("data-status-icon")).toBe(status);
         };

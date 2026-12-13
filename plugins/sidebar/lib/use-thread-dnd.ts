@@ -1,8 +1,6 @@
 // Port of bb apps/app/src/components/sidebar/useSectionThreadDnd.ts at
-// desktop-v0.43.0 (MIT), reduced to rows + flat groups. bb's section moves,
-// pinned sibling reordering, drop previews, and direct cache mutation are
-// dropped; this hook keeps the activation/collision/dwell behavior and reports
-// the resolved decision for the caller to apply.
+// desktop-v0.43.0 (MIT), with project and pin insertion previews.
+import { pointerWithin } from "@dnd-kit/core";
 import type {
   CollisionDetection,
   DragEndEvent,
@@ -25,12 +23,14 @@ import {
   PINNED_NEST_BAND_ARMED_FRACTION,
   PINNED_NEST_BAND_FRACTION,
   ThreadDndProjectionGate,
-  getEventIds,
+  decisionForEvent,
+  isProjectGroup,
+  projectCollisions,
   resolveRowDropState,
-  resolveThreadDropDecision,
   resolveThreadRowNestCollisions,
 } from "./thread-dnd";
 import type {
+  Insertion,
   ThreadDndLookup,
   ThreadDropDecision,
   ThreadNestTargetState,
@@ -50,7 +50,7 @@ function isCoarseActivatorEvent(event: Event | null | undefined): boolean {
 }
 
 export interface ThreadDndRenderState {
-  activeThreadId: string | null;
+  insertion: Insertion | null;
   dragMoved: boolean;
   nestTarget: { threadId: string; state: ThreadNestTargetState } | null;
   dragOverGroupKey: string | null;
@@ -84,6 +84,7 @@ export function useThreadDnd({
   enabledRef.current = enabled;
 
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [insertion, setInsertion] = useState<Insertion | null>(null);
   const [dragMoved, setDragMoved] = useState(false);
   const [dragOverGroupKey, setDragOverGroupKey] = useState<string | null>(null);
   const [nestTarget, setNestTarget] = useState<{
@@ -136,6 +137,7 @@ export function useThreadDnd({
     clearDropSettle();
     clearNestCandidate();
     clearDropDwell();
+    setInsertion(null);
     setActiveId(null);
     setDragMoved(false);
     activeIdRef.current = null;
@@ -152,9 +154,11 @@ export function useThreadDnd({
       if (!activeThreadId || threadId === activeThreadId) return null;
       const thread = lookupRef.current.threadById.get(threadId);
       if (!thread || thread.isArchived) return null;
-      if (coarsePointerRef.current) return 1;
+      if (coarsePointerRef.current &&
+          !(thread.isPinned && lookupRef.current.threadById.get(activeThreadId)?.isPinned))
+        return 1;
       const armed =
-        readyNestCandidate?.threadId === threadId ||
+        (readyNestCandidate?.threadId === threadId && nestCandidateRef.current?.ready) ||
         armedNestThreadIdRef.current === threadId;
       if (thread.isPinned)
         return armed
@@ -169,8 +173,7 @@ export function useThreadDnd({
     (threadId: string | null): boolean => {
       const candidate = nestCandidateRef.current;
       if (threadId === null) {
-        if (!candidate || candidate.timeoutId == null) return false;
-        window.clearTimeout(candidate.timeoutId);
+        if (candidate?.timeoutId != null) window.clearTimeout(candidate.timeoutId);
         nestCandidateRef.current = null;
         return false;
       }
@@ -197,14 +200,20 @@ export function useThreadDnd({
   );
 
   const collisionDetection = useCallback<CollisionDetection>(
-    (args) =>
-      resolveThreadRowNestCollisions({
-        collisions: reorderCollisionDetection(args),
+    (args) => {
+      const id = String(args.active.id);
+      if (isProjectGroup(id)) return projectCollisions(args);
+      const lookup = lookupRef.current;
+      const pin = lookup.threadById.get(id)?.isPinned;
+      return resolveThreadRowNestCollisions({
+        collisions: pin ? pointerWithin(args) : reorderCollisionDetection(args),
+        isPinnedTarget: target => !!pin && !!lookup.threadById.get(target)?.isPinned,
         droppableRects: args.droppableRects,
         pointerCoordinates: args.pointerCoordinates,
         getBandFraction: getNestBandFraction,
         holdNestCandidate,
-      }),
+      });
+    },
     [getNestBandFraction, holdNestCandidate],
   );
 
@@ -217,6 +226,7 @@ export function useThreadDnd({
       clearDropDwell();
       activeIdRef.current = id;
       dragMovedRef.current = false;
+      setInsertion(null);
       setActiveId(id);
       setDragMoved(false);
       setDragOverGroupKey(null);
@@ -229,45 +239,18 @@ export function useThreadDnd({
     [clearDropSettle, clearNestCandidate, clearDropDwell],
   );
 
-  const handleDragMove = useCallback((event: DragMoveEvent) => {
-    void event;
-    if (dragMovedRef.current) return;
-    dragMovedRef.current = true;
-    setDragMoved(true);
-    // A long-press context menu may already be open from the 450 ms row
-    // long-press while the 200 ms touch drag stays armed; dismiss it on the
-    // first move. The synthetic event lacks code === "Escape" so the dnd
-    // Escape-to-cancel binding ignores it.
-    if (typeof document !== "undefined")
-      document.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape" }),
-      );
-  }, []);
-
   const handleDragOver = useCallback(
     (event: DragOverEvent) => {
       if (!enabledRef.current) return;
-      const ids = getEventIds(event);
-      if (!ids) {
-        clearDropDwell();
-        dwellTargetKeyRef.current = null;
-        setDragOverGroupKey(null);
-        setNestTarget(null);
-        armedNestThreadIdRef.current = null;
-        return;
-      }
-      const { activeId: eventActiveId, overId } = ids;
-      const decision = resolveThreadDropDecision(
-        lookupRef.current,
-        eventActiveId,
-        overId,
-      );
+      const decision = decisionForEvent(lookupRef.current, event);
+      const nextInsertion = decision?.kind === "project" || decision?.kind === "reorder-pin"
+        ? decision : null;
       const nextRowDrop = resolveRowDropState(decision);
       const nextGroupKey =
-        decision && decision.kind !== "nest" && decision.kind !== "rejected"
-          ? decision.groupKey
-          : null;
-      const nextKey = nextRowDrop
+        decision && "groupKey" in decision ? decision.groupKey : null;
+      const nextKey = nextInsertion
+        ? `insert:${nextInsertion.targetId}:${nextInsertion.edge}`
+        : nextRowDrop
         ? `row:${nextRowDrop.threadId}:${nextRowDrop.state}`
         : nextGroupKey;
       if (nextKey === dwellTargetKeyRef.current) return;
@@ -282,6 +265,7 @@ export function useThreadDnd({
       dwellTargetKeyRef.current = nextKey;
       armedNestThreadIdRef.current = nextRowDrop?.threadId ?? null;
       setDragOverGroupKey(nextGroupKey);
+      setInsertion(nextInsertion);
       setNestTarget(nextRowDrop);
       const expand = (() => {
         if (decision?.kind === "nest" && nextRowDrop?.state === "valid")
@@ -300,21 +284,35 @@ export function useThreadDnd({
     [clearDropDwell],
   );
 
+  const handleDragMove = useCallback((event: DragMoveEvent) => {
+    handleDragOver(event);
+    if (dragMovedRef.current) return;
+    dragMovedRef.current = true;
+    setDragMoved(true);
+    // A long-press context menu may already be open from the 450 ms row
+    // long-press while the 200 ms touch drag stays armed; dismiss it on the
+    // first move. The synthetic event lacks code === "Escape" so the dnd
+    // Escape-to-cancel binding ignores it.
+    if (typeof document !== "undefined")
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape" }),
+      );
+  }, [handleDragOver]);
+
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
       if (!enabledRef.current) {
         clearDropState();
         return;
       }
-      const ids = getEventIds(event);
-      const decision =
-        ids && dragMovedRef.current
-          ? resolveThreadDropDecision(
-              lookupRef.current,
-              ids.activeId,
-              ids.overId,
-            )
-          : null;
+      const decision = dragMovedRef.current
+        ? decisionForEvent(lookupRef.current, event)
+        : null;
+      if (decision?.kind === "reorder-pin" || decision?.kind === "project") {
+        clearDropState();
+        onDropRef.current(decision);
+        return;
+      }
       clearDropSettle();
       dropSettleTimerRef.current = window.setTimeout(() => {
         dropSettleTimerRef.current = null;
@@ -353,12 +351,12 @@ export function useThreadDnd({
   );
 
   return {
-    activeThreadId: activeId,
+    activeId,
     dndContextProps,
     onClickCapture,
     onEscape,
     state: {
-      activeThreadId: activeId,
+      insertion,
       dragMoved,
       nestTarget,
       dragOverGroupKey,
