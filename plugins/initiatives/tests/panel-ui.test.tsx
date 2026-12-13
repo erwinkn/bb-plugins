@@ -28,8 +28,21 @@ afterEach(() => {
   localStorage.clear();
   vi.useRealTimers();
 });
-function mount(data = overview) {
+const node = (threadId: string, label: string, role: string, worker: string | null = null, state = "active") =>
+  ({ threadId, label, role, worker, parentWorker: null, state, bbProjectId: "repo" });
+const project = (id: string, name: string, extra = {}) => ({
+  id, name, objective: "Ship " + name, paused: false, coordinatorThreadId: "lead", memberProjectIds: ["repo"], inFlight: 0,
+  remaining: 0, opinions: 0, needsYou: 0, generation: 1, revisit: 0, appearance: { icon: null, color: null }, retired: 0,
+  nodes: [node("lead", "Adventure", "coordinator", null, "coordinating"), node("w1", "Old worker", "work", "W1"),
+    node("w2", "Panel polish", "work", "W2"), node("d1", "Kickoff chat", "adhoc", null, "member"),
+    node("r1", "Review W2", "adhoc", null, "member"), node("gone", "Archived helper", "adhoc", null, "member"),
+    node("h1", "Lead helper", "adhoc", null, "member"), node("x1", "Old review", "adhoc", null, "member")],
+  formerThreadIds: ["w0"], ...extra,
+});
+function mount(data = overview, subPath = "p") {
   const rpc = {
+    tree: vi.fn(async () => ({ version: 1, projects: [project("p", "Adventure"), project("q", "Quest", { paused: true, needsYou: 2, inFlight: 1 })] })),
+    childPage: vi.fn(async () => ({ rows: [{ id: "c1", title: "Helper", status: "idle" }], next: null, loading: false })),
     overview: vi.fn(async () => data),
     command: vi.fn(async () => ({})),
     prs: vi.fn(async () => ({ rows: [], errors: [], loading: false })),
@@ -38,13 +51,18 @@ function mount(data = overview) {
     defaults: vi.fn(async () => ({ coordinatorInstructions: "", workerInstructions: "", executionProfiles: "{}" })),
     draft: vi.fn(async () => ({ threadId: "draft" })),
   };
-  return { slot: renderSlot(app.navPanels[0], { subPath: "p" }, { rpc }), rpc };
+  const live = (id: string, parentThreadId: string | null, indicator = "none") =>
+    ({ id, parentThreadId, indicator, isUnread: false, hasPendingInteraction: false, displayTitle: id });
+  // d1 is a composed discussion (no parent). r1, h1 and x1 are children of W2, the coordinator and the retired W0:
+  // their owners' toggles list them. "gone" is archived, so BB does not list it.
+  const sidebarThreads = { threads: [live("w2", null, "runtime"), live("d1", null), live("r1", "w2"), live("h1", "lead"), live("x1", "w0")] as never };
+  return { slot: renderSlot(app.navPanels[0], { subPath }, { rpc, sidebarThreads }), rpc };
 }
-test("four tabs and a separate confirmation dialog", async () => {
+test("five tabs and a separate confirmation dialog", async () => {
   const { slot, rpc } = mount();
   try {
-    await slot.findByText("Adventure");
-    expect(slot.getAllByRole("tab").map((e) => e.textContent)).toEqual(["Overview", "PRs", "Drive", "Settings"]);
+    await slot.findByRole("heading", { name: "Adventure" });
+    expect(slot.getAllByRole("tab").map((e) => e.textContent)).toEqual(["Overview", "Threads", "PRs", "Drive", "Settings"]);
     fireEvent.click(slot.getByRole("tab", { name: "PRs" }));
     await slot.findByText("No open pull requests.");
     fireEvent.click(slot.getByRole("tab", { name: "Drive" }));
@@ -80,7 +98,7 @@ test("the dialog is a portaled overlay that leaves BB's popovers above it", asyn
     return screen.getByRole("dialog", { name: "Confirm Archive" });
   };
   try {
-    await slot.findByText("Adventure");
+    await slot.findByRole("heading", { name: "Adventure" });
     // Not a native <dialog>: showModal() would lift it into the Top Layer, above the picker's z-50 menu.
     const dialog = open();
     expect(dialog).not.toBeInstanceOf(HTMLDialogElement);
@@ -124,27 +142,45 @@ test("visible panel reads twice in 61 seconds and coalesces a burst of signals",
     slot.unmount();
   }
 });
-test("homepage filters initiatives and shows attention strip", async () => {
-  const rpc = {
-    tree: vi.fn(async () => ({
-      version: 1,
-      projects: [
-        { id: "a", name: "Alpha", objective: "Ship API", paused: false, coordinatorThreadId: "c1", memberProjectIds: ["r1"], inFlight: 2, remaining: 3, opinions: 1, needsYou: 1, generation: 2, revisit: 0, appearance: { icon: "Zap", color: "blue" }, nodes: [], retired: 0 },
-        { id: "b", name: "Beta", objective: "Retire batch", paused: true, coordinatorThreadId: "c2", memberProjectIds: ["r1"], inFlight: 0, remaining: 1, opinions: 0, needsYou: 0, generation: 1, revisit: 0, appearance: { icon: null, color: null }, nodes: [], retired: 0 },
-      ],
-    })),
-    inventory: vi.fn(async () => [{ id: "r1", name: "acme/api" }]),
-  };
-  const slot = renderSlot(app.navPanels[0], { subPath: "" }, { rpc });
+test("the rail lists Initiatives beside the first one's panel and navigates on pick", async () => {
+  const { slot, rpc } = mount(overview, "");
   try {
-    await slot.findByText("Needs your input:");
-    expect(slot.getByText("Beta")).toBeTruthy();
-    fireEvent.click(slot.getByRole("radio", { name: /Paused/ }));
-    expect(slot.queryByText("Ship API")).toBeNull();
-    expect(slot.getByText("Retire batch")).toBeTruthy();
-    fireEvent.click(slot.getByRole("radio", { name: /All/ }));
-    fireEvent.change(slot.getByLabelText("Search initiatives"), { target: { value: "Alpha" } });
-    expect(slot.queryByText("Retire batch")).toBeNull();
+    await slot.findByRole("heading", { name: "Adventure" });
+    const rail = slot.getByRole("navigation", { name: "Initiatives" });
+    expect(rail.closest("[data-picked]")).toBeNull();
+    // The first Initiative shows, but nothing is picked yet.
+    expect(rail.querySelectorAll("button[aria-current]")).toHaveLength(0);
+    expect(rail.textContent).toContain("Paused · 1 working");
+    expect(rpc.overview).toHaveBeenCalledWith({ projectId: "p", detail: "full" });
+    fireEvent.click(slot.getByText("Quest"));
+    expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toPluginPanel", options: { subPath: "q" } });
+  } finally {
+    slot.unmount();
+  }
+});
+test("the Threads tab lists the coordinator, workers newest first and discussions, with live status", async () => {
+  const { slot, rpc } = mount();
+  try {
+    fireEvent.click(await slot.findByRole("tab", { name: "Threads" }));
+    const workers = await slot.findByRole("region", { name: "Workers" });
+    expect(Array.from(workers.querySelectorAll("button[title], button:not([aria-label])")).map((b) => b.textContent))
+      .toEqual(["W2Panel polishWorking", "W1Old workerIdle"]);
+    const talk = slot.getByRole("region", { name: "Discussions" }).textContent;
+    expect(talk).toContain("Kickoff chat");
+    expect(talk).not.toContain("Review W2");
+    expect(talk).not.toContain("Archived helper");
+    expect(talk).not.toContain("Lead helper");
+    expect(talk).not.toContain("Old review");
+    expect(slot.getByText("4 threads")).toBeTruthy();
+    expect(slot.getByRole("region", { name: "Coordinator" }).textContent).toContain("G1");
+    fireEvent.click(slot.getByText("Panel polish"));
+    expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "w2" });
+    fireEvent.click(slot.getByLabelText("Child threads of Panel polish"));
+    fireEvent.click(await slot.findByText("Helper"));
+    expect(rpc.childPage).toHaveBeenCalledWith({ projectId: "p", threadId: "w2", offset: 0 });
+    expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "c1" });
+    fireEvent.click(slot.getByText("New thread"));
+    expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toPluginPanel", options: { subPath: "p/compose" } });
   } finally {
     slot.unmount();
   }

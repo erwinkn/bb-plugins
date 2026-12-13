@@ -232,12 +232,14 @@ test("model-aware review pairing and runtime fallback enforce Neon-only rule and
     const id = await h.create();
     await h.life.manage(id, { action: "edit", profiles: { reviewFallback: { providerId: "claude-code", model: "claude-opus-5-5", reasoningLevel: "high" } } });
     const wNeon = await h.life.spawn(id, { label: "Neon", purpose: "Core", text: "Work" }, "lead");
-    const wUi = await h.life.spawn(id, { label: "UI", purpose: "UI", text: "Style", kind: "ui" }, "lead");
+    const wUi = await h.life.spawn(id, { label: "Fast", purpose: "Copy", text: "Tweak", kind: "fast" }, "lead");
+    const wAstraUi = await h.life.spawn(id, { label: "UI", purpose: "UI", text: "Style", kind: "ui" }, "lead");
     const wSenior = await h.life.spawn(id, { label: "Senior", purpose: "Arch", text: "Arch", kind: "senior" }, "lead");
     const cfg = configure.mock.calls[0][0];
     expect(cfg({ thread: { id: wNeon.threadId } }).instructions).toContain("Review with Gemini 4 Neon only");
     expect(cfg({ thread: { id: wUi.threadId } }).instructions).toContain("claude-opus-5-5");
     expect(cfg({ thread: { id: wSenior.threadId } }).instructions).toContain("Self-review thoroughly before reporting");
+    expect(cfg({ thread: { id: wAstraUi.threadId } }).instructions).toContain("Self-review thoroughly before reporting");
     const before = h.threads.spawn.mock.calls.length;
     const neonRev = { id: "rev_neon", createdAt: Date.now(), parentThreadId: wNeon.threadId, projectId: "repo", title: "R1", providerId: "acp-antigravity", archivedAt: null };
     h.threads.get.mockResolvedValueOnce(neonRev as never);
@@ -280,5 +282,19 @@ test("model-aware review pairing and runtime fallback enforce Neon-only rule and
     expect(h.life.outages.has("acp-fx/gemini-4-neon")).toBe(true);
     await h.life.refreshFxAvailability();
     expect(h.life.outages.has("acp-fx/gemini-4-neon")).toBe(true);
+  } finally { rt.dispose(); h.db.close(); }
+});
+test("child pages open for every thread the Threads tab lists, and only those", async () => {
+  const h = harness();
+  const bb = { sdk: h.life.sdk, log: { warn: vi.fn() }, events: { on: vi.fn() }, experimental_hooks: { on: vi.fn() } } as unknown as BbPluginApi;
+  const rt = runtime(bb, h.life, h.github, () => {});
+  try {
+    const id = await h.create();
+    const w = await h.life.spawn(id, { label: "Worker", text: "Build", purpose: "Test" }, "lead");
+    const worker = String((w as { threadId?: string }).threadId ?? h.db.prepare("select thread_id from workers").pluck().get());
+    h.db.prepare("update workers set user_stopped=1").run();
+    h.db.prepare("insert into project_threads(project_id,op_id,thread_id,label,state,created_at) values(?,?,?,?,?,?)").run(id, "op", "talk", "Talk", "active", 1);
+    for (const t of ["lead", worker, "talk"]) expect(rt.childPage(id, t, 0)).toMatchObject({ rows: [] });
+    expect(() => rt.childPage(id, "stranger", 0)).toThrow("Thread outside Initiative");
   } finally { rt.dispose(); h.db.close(); }
 });

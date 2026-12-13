@@ -18,9 +18,11 @@ function parseDecision(raw: string): DecisionBody {
   try { return JSON.parse(raw) as DecisionBody; } catch { return {}; }
 }
 
-function ChildThreads({ id, thread }: { id: string; thread: string }) {
+/** A thread's child threads, paged; `empty` says so instead of rendering nothing. */
+export function ChildThreads({ id, thread, empty }: { id: string; thread: string; empty?: boolean }) {
   const [offset, setOffset] = useState(0), api = useApi(), page = useQuery(queries.child(api, id, thread, offset)), navigate = useBbNavigate();
-  if (!page.data?.rows.length && !page.data?.loading && !page.error && !page.data?.error) return null;
+  if (!page.data?.rows.length && !page.data?.loading && !page.error && !page.data?.error)
+    return empty && page.data ? <p className="text-xs text-muted-foreground">No child threads.</p> : null;
   return (
     <div className="grid gap-1.5 border-t border-border/70 pt-2.5">
       <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Child threads</span>

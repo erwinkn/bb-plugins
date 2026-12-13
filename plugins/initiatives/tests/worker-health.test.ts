@@ -54,33 +54,16 @@ test("agyBanner reads only agy's executor banners", () => {
     expect(agyBanner(prose)).toBeNull();
 });
 
-test("an HTTP 400 is retried twice, then escalated once; the cap holds until a clean turn", async () => {
+test("an HTTP 400 is never resent here; a worker it leaves idle gets the silent-idle alert", async () => {
   const s = await setup();
-  for (let i = 0; i < 3; i++) {
-    s.turn("Reporting", BAD);
-    await s.idle();
-  }
-  expect(s.sent(s.w)).toHaveLength(2);
-  expect(s.sent(s.w)[0]!.input[0]!.text).toMatch(/initiative_pr on its own.*initiative_report on its own/s);
-  expect(s.state()).toEqual({ state: "idle_no_report", stop_reason: BAD.trim() });
-  const [alert] = s.sent("lead");
-  expect(alert).toMatchObject({ senderThreadId: s.w });
-  expect(alert!.input[0]!.text).toBe(
-    `W1 (A1, @thread:${s.w}) hit Antigravity HTTP 400 again after 2 automatic retries and stopped without calling initiative_report:\n${BAD.trim()}`,
-  );
-  await s.idle(); // the same turn's banner, seen again
-  expect(s.sent("lead")).toHaveLength(1);
-  s.health.active(s.w);
-  expect(s.state()).toEqual({ state: "running", stop_reason: null });
-  s.turn(BAD); // a nudge that fails again alerts again, without new retries
-  await s.idle();
-  expect([s.sent(s.w).length, s.sent("lead").length]).toEqual([2, 2]);
-  s.health.active(s.w);
-  s.turn("Working on it");
+  s.turn("Reporting", BAD);
   await s.health.idle(s.w);
-  s.turn(BAD);
-  await s.idle();
-  expect(s.sent(s.w)).toHaveLength(3);
+  expect([s.sent(s.w).length, s.sent("lead").length, s.state().state]).toEqual([0, 0, "running"]);
+  await vi.advanceTimersByTimeAsync(1000);
+  await s.health.settle(s.w);
+  expect(s.sent(s.w)).toHaveLength(0);
+  expect(s.sent("lead").map((c) => c.input[0]!.text)).toEqual([`W1 (A1, @thread:${s.w}) went idle without calling initiative_report.`]);
+  expect(s.state().state).toBe("idle_no_report");
 });
 
 test("a quota or 503 banner alerts at once and is never retried; a stale banner is ignored", async () => {
@@ -99,7 +82,7 @@ test("a quota or 503 banner alerts at once and is never retried; a stale banner 
   expect(s.sent("lead")[1]!.input[0]!.text).toBe(`W1 (A1, @thread:${s.w}) went idle without calling initiative_report.`);
 });
 
-test("a newer event voids an in-flight check; a retry that cannot be sent escalates", async () => {
+test("a newer event voids an in-flight check", async () => {
   const s = await setup();
   s.turn(QUOTA);
   const idle = s.health.idle(s.w);
@@ -107,7 +90,7 @@ test("a newer event voids an in-flight check; a retry that cannot be sent escala
   await idle;
   await vi.advanceTimersByTimeAsync(1000);
   expect([s.sent("lead").length, s.state().state]).toEqual([0, "running"]);
-  s.turn(BAD); // paused while the banner is read: no retry wakes the worker
+  s.turn(QUOTA); // paused while the banner is read: no alert
   const list = (s.h.threads as unknown as { events: { list: ReturnType<typeof vi.fn> } }).events.list,
     read = list.getMockImplementation()!;
   list.mockImplementationOnce(async (args) => {
@@ -116,7 +99,7 @@ test("a newer event voids an in-flight check; a retry that cannot be sent escala
   });
   await s.health.idle(s.w);
   s.h.db.prepare("update projects set paused=0").run();
-  expect(s.sent(s.w)).toHaveLength(0);
+  expect(s.sent("lead")).toHaveLength(0);
   expect(list).toHaveBeenCalled();
   s.turn("Reporting", BAD);
   s.h.threads.get.mockResolvedValue({ id: s.w, status: "error" } as never);
@@ -126,11 +109,6 @@ test("a newer event voids an in-flight check; a retry that cannot be sent escala
   await vi.advanceTimersByTimeAsync(1000);
   await s.health.settle(s.w);
   expect(s.sent("lead").at(-1)!.input[0]!.text).toContain("failed without calling initiative_report: boom");
-  s.health.active(s.w);
-  s.turn("Reporting", BAD);
-  s.h.threads.send.mockRejectedValueOnce(Error("offline"));
-  await s.health.idle(s.w);
-  expect(s.sent("lead").at(-1)!.input[0]!.text).toContain("its automatic retry could not be sent (Error: offline):\n" + BAD.trim());
   s.health.forget(s.w);
 });
 

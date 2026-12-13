@@ -1,6 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { syncQuestionTools } from "./question-tools";
-import { workerQuestions } from "./worker-questions";
 import { Lifecycle, input } from "./lifecycle";
 import { GithubPrs } from "./prs";
 import { runningBgjobs } from "./bgjobs";
@@ -35,7 +34,6 @@ export function runtime(
     stopped = false,
     sweeping = false;
   const publishRoles = syncQuestionTools(life);
-  const retryQuestions = workerQuestions(bb, life);
   const attempts = new Set<string>(),
     outages = life.outages;
   const claimed = new Set<string>();
@@ -47,12 +45,14 @@ export function runtime(
   const warn = (e: unknown) => bb.log.warn(String(e));
   const health = workerHealth({ threads, life, jobs: activeJobs, warn, graceMs });
   const childPage = (id: string, parent: string, offset: number) => {
-    const project = life.reads.project(id);
-    const associated = life.store
-      .statement("select 1 from project_nested_threads where thread_id=? and project_id=?")
-      .get(parent, id);
-    if (life.member(parent)?.projectId !== id && project.coordinator_thread_id !== parent && !associated)
-      throw Error("Thread outside Initiative");
+    // Any thread the Threads tab lists: the coordinator, a worker in any state, a discussion, a nested child.
+    const owned = life.store
+      .statement(`select 1 from projects where id=$id and coordinator_thread_id=$t
+        union all select 1 from workers where project_id=$id and thread_id=$t
+        union all select 1 from project_threads where project_id=$id and thread_id=$t and state!='failed'
+        union all select 1 from project_nested_threads where project_id=$id and thread_id=$t limit 1`)
+      .get({ id, t: parent });
+    if (!owned) throw Error("Thread outside Initiative");
     const key = parent + "/" + offset;
     let page = childPages.get(key);
     if (!page) {
@@ -314,7 +314,6 @@ export function runtime(
             jobs = new Map();
           }),
         publishRoles().catch(warn),
-        retryQuestions().catch(warn),
         life.flushReports().catch(warn),
         life.reconcileDeliveries().catch(warn),
         life.refreshFxAvailability().catch(warn),

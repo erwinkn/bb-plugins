@@ -39,10 +39,9 @@ test.skipIf(!snapshot)("all active records decode on a read-only scratch snapsho
   }
 });
 
-test.skipIf(!snapshot)("the sidebar can open every live project within its summary budget", async () => {
+test.skipIf(!snapshot)("every live project opens within its summary budget", async () => {
   const { Reads } = await import("../server/read");
-  const { treeSchema } = await import("../shared/contract");
-  const { overviewSliceSchema } = await import("../../sidebar/lib/adventure-workers");
+  const { treeSchema, summarySchema } = await import("../shared/contract");
   const path = realpathSync(snapshot!);
   expect(path.startsWith(join(homedir(), "scratch", process.env.BB_THREAD_ID!) + sep)).toBe(true);
   const db = new Database(path, { readonly: true, fileMustExist: true });
@@ -56,12 +55,12 @@ test.skipIf(!snapshot)("the sidebar can open every live project within its summa
     let largest = 0;
     for (const project of tree.projects) {
       const summary = reads.overview(project.id, "summary");
-      overviewSliceSchema.parse(summary);
+      summarySchema.parse(summary);
       largest = Math.max(largest, Buffer.byteLength(JSON.stringify(summary)));
       expect(reads.overview(project.id, "full").workers.current.length).toBe(summary.workers.current.length);
     }
     expect(largest).toBeLessThan(10_000);
-    console.info(`Verified ${tree.projects.length} Initiatives. Largest sidebar summary: ${largest} bytes.`);
+    console.info(`Verified ${tree.projects.length} Initiatives. Largest summary: ${largest} bytes.`);
   } finally {
     db.close();
   }

@@ -75,7 +75,7 @@ export const PROFILE_ROLE_LABELS: Record<ProfileKey, string> = {
 export const DEFAULT_PROFILES: Record<ProfileKey, Profile> = {
   coordinator: { providerId: "acp-antigravity", model: "gemini-4-neon", reasoningLevel: "high" },
   implementation: { providerId: "acp-fx", model: "gemini-4-neon", reasoningLevel: "high" },
-  ui: { providerId: "claude-code", model: "claude-opus-5-5", reasoningLevel: "high" },
+  ui: { providerId: "codex", model: "gpt-6.3-astra", reasoningLevel: "high" },
   philosopher: { providerId: "codex", model: "gpt-6.3-astra", reasoningLevel: "high" },
   // Fast: Sonnet for small, well-specified changes; Very fast: Haiku for mechanical checks.
   straightforward: { providerId: "claude-code", model: "claude-sonnet-5-5", reasoningLevel: "high" },

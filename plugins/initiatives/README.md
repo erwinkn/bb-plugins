@@ -1,6 +1,6 @@
 # Initiatives
 
-An Initiative groups work across BB projects. Its coordinator assigns work to worker threads, tracks PRs and records questions for the user. Open **Initiative** in a thread header to see Overview, PRs, Drive and Settings. The navigation badge counts open questions.
+An Initiative groups work across BB projects. Its coordinator assigns work to worker threads, tracks PRs and records questions for the user. The **Initiatives** navigation panel lists every Initiative beside the selected one's dashboard (one at a time on narrow screens); **Initiative** in a thread header opens the same dashboard: Overview, Threads (the coordinator, workers with their child threads, and discussions), PRs, Drive and Settings. The navigation badge counts open questions.
 
 Requires BB 0.50.1. Install the plugin from this package's path. Run `npm ci --include=dev`, `npm run typecheck`, `npm test` and `bb plugin build .` inside the package.
 

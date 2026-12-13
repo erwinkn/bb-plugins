@@ -5,9 +5,9 @@ import { input, type Lifecycle } from "./lifecycle";
  * T182: a worker that stops without calling initiative_report. Workers run with parent
  * notifications off, so nobody hears of it unless this module says so. Three ways in:
  * - `agy` (Antigravity) catches executor errors, appends `\n⚠ <error>\n` as assistant text and
- *   ends the turn "completed": no `turn.failed`, just `thread.idle`. A mid-stream HTTP 400
- *   (gemini-4-neon on initiative_report) is retried with a prompt; any other banner (quota,
- *   503) goes straight to the coordinator, since a retry would only burn turns.
+ *   ends the turn "completed": no `turn.failed`, just `thread.idle`. A quota or 503 banner goes
+ *   straight to the coordinator. A mid-stream HTTP 400 is provider-antigravity's to retry; a
+ *   worker it leaves idle is reported like any silent idle, after the grace.
  * - `turn.failed` / `thread.failed`: after a short grace (BB's own retry may revive it), a
  *   thread still in error is reported once.
  * - A silent idle: after the grace, a worker still idle with nothing pending (no queued
@@ -16,7 +16,6 @@ import { input, type Lifecycle } from "./lifecycle";
  * back to `running`.
  */
 export const IDLE_GRACE_MS = 20_000;
-export const INVALID_RETRIES = 2;
 
 // agy's banner is the last line of the turn's last message: "⚠ INVALID_ARGUMENT (code 400): …",
 // "⚠ Individual quota reached. …". Anchoring to it keeps quoted banners and prose out.
@@ -28,11 +27,6 @@ export function agyBanner(text: string): Banner | null {
   const line = text.trimEnd().split("\n").at(-1)!.trim();
   return BANNER.test(line) ? { line, invalid: line.startsWith("⚠ INVALID_ARGUMENT (code 400)") } : null;
 }
-
-export const retryPrompt = (line: string) =>
-  `Your last turn stopped mid-tool-call: Antigravity returned HTTP 400 (${line}). Do not batch MCP tool calls. ` +
-  "If your PR record still needs it, call initiative_pr on its own first and wait for its result. Then call " +
-  "initiative_report on its own, with a concise summary and report.";
 
 // The thread's latest assignment, when it is in `state` and in scope.
 const OPEN = `select a.project_id as projectId,a.num,w.num as worker,p.coordinator_thread_id as lead from assignments a
@@ -56,12 +50,11 @@ export function workerHealth(o: {
     timers = new Map<string, ReturnType<typeof setTimeout>>(),
     epochs = new Map<string, number>(),
     failures = new Map<string, string>(),
-    seen = new Map<string, number>(),
-    retries = new Map<string, { key: string; n: number }>();
+    seen = new Map<string, number>();
   let stopped = false;
   const open = (id: string, state = "running") => q(OPEN).get({ id, state }) as Open | undefined;
 
-  /** Runs one thread's steps in order, so racing events never double-retry or double-alert. */
+  /** Runs one thread's steps in order, so racing events never double-alert. */
   function run(id: string, step: () => Promise<void> | void) {
     const next = (chains.get(id) ?? Promise.resolve()).then(() => (stopped ? undefined : step())).catch(warn);
     chains.set(id, next);
@@ -152,29 +145,12 @@ export function workerHealth(o: {
         if (!a) return;
         const banner = await turnBanner(id);
         if (!live(id, epoch) || open(id)?.num !== a.num) return;
-        if (!banner) {
-          retries.delete(id);
-          return later(id, epoch, () => stuck(id, epoch));
-        }
+        // A 400 is provider-antigravity's to retry: the worker counts as silent until the grace ends.
+        if (!banner || banner.invalid) return later(id, epoch, () => stuck(id, epoch));
         if (banner.seq <= (seen.get(id) ?? 0)) return;
         seen.set(id, banner.seq);
-        const stop = (text: string) => halt(id, epoch, a, banner.line, `${text}:\n${banner.line}`);
-        if (!banner.invalid)
-          return stop("stopped on an Antigravity error without calling initiative_report. Not retried automatically");
-        const key = a.projectId + "/" + a.num,
-          n = retries.get(id)?.key === key ? retries.get(id)!.n : 0;
-        if (n >= INVALID_RETRIES)
-          return stop(
-            `hit Antigravity HTTP 400 again after ${INVALID_RETRIES} automatic retries and stopped without calling initiative_report`,
-          );
-        retries.set(id, { key, n: n + 1 });
-        await threads.send({ threadId: id, mode: "queue-if-active", input: input(retryPrompt(banner.line)) }).then(
-          () => {},
-          (e) => {
-            warn(e);
-            return stop("hit Antigravity HTTP 400 and its automatic retry could not be sent (" + String(e) + ")");
-          },
-        );
+        await halt(id, epoch, a, banner.line,
+          `stopped on an Antigravity error without calling initiative_report. Not retried automatically:\n${banner.line}`);
       });
     },
     /** `turn.failed` and `thread.failed` of one failure share the grace timer: one alert. */
@@ -206,7 +182,7 @@ export function workerHealth(o: {
     /** An archived or deleted thread: drop its state. */
     forget(id: string) {
       bump(id);
-      for (const map of [epochs, failures, seen, retries]) map.delete(id);
+      for (const map of [epochs, failures, seen]) map.delete(id);
     },
     settle: (id: string) => chains.get(id) ?? Promise.resolve(),
     dispose() {

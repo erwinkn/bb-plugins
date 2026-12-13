@@ -14,7 +14,7 @@ test("spawn, steer, file a report, continue, retire and replace", async () => {
     expect(h.threads.spawn).toHaveBeenCalledWith(
       expect.objectContaining({
         parentNotifications: "off",
-        model: "claude-opus-5-5",
+        model: "gpt-6.3-astra",
         permissionMode: "full",
         prompt: expect.stringContaining("A brief"),
         environment: expect.objectContaining({ type: "host", hostId: "host_1" }),
