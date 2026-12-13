@@ -153,7 +153,7 @@ describe("synced sidebar preferences", () => {
     );
     expect(
       slot
-        .getByRole("button", { name: "Pinned" })
+        .getByRole("button", { name: "Projects" })
         .getAttribute("aria-expanded"),
     ).toBe("false");
     // Adopting the host is not a change; nothing is written back.
@@ -196,7 +196,7 @@ describe("synced sidebar preferences", () => {
       value: ["project-9", "project-2"],
       expectedRevision: 4,
     });
-    await toggleGroup(slot, "Pinned");
+    await toggleGroup(slot, "Projects");
     await waitFor(() => expect(writes(slot)).toHaveLength(2));
     expect(writes(slot)[1]).toEqual({
       key: "sidebar.collapsedSections",

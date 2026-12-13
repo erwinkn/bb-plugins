@@ -108,7 +108,7 @@ export function persistedQueries(): Record<string, unknown[]> {
 
 /** A known Initiative thread set (empty by default), so the list renders at first paint. */
 export function seedInitiativeCache(ids: string[] = []) {
-  seedQueryCache([[["initiative-threads"], ids]]);
+  seedQueryCache([[["initiative-threads"], { threadIds: ids, projects: [] }]]);
 }
 
 export type ThreadLink = { id: string; parent: string | null; archived?: boolean };

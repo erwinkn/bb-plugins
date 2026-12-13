@@ -1,5 +1,6 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { snapshotSchema } from "./project-tree-schema";
 
 const projectId = z.string().min(1).max(80);
 
@@ -9,7 +10,7 @@ const projectId = z.string().min(1).max(80);
  */
 export const projectModeContract = defineRpcContract({
   /**
-   * The ids of every thread the Threads view hides: the ones the Initiatives
+   * Active Initiative rows and the ids of every thread the list hides: the ones the Initiatives
    * tree names (coordinators, workers, reviewers, member threads) and all
    * their descendants, archived or not. Answers at once from the server's
    * last snapshot and refreshes it in the background (a change is announced
@@ -20,9 +21,8 @@ export const projectModeContract = defineRpcContract({
    */
   initiativeThreads: {
     input: z.null(),
-    output: z.object({
+    output: snapshotSchema.extend({
       available: z.boolean(),
-      threadIds: z.array(z.string().min(1).max(80)),
       status: z.enum(["loading", "failed", "ready"]),
     }),
   },

@@ -121,6 +121,7 @@ describe("status colors", () => {
     expect(dot.classList.contains("bg-[var(--bbp-file,var(--timeline-accent))]")).toBe(true);
     // Both child arrows, the inset arrow under a parent and the ↳ of a child
     // whose parent is missing, stay in the subtle text color: no agent purple.
+    fireEvent.click(slot.getByRole("button", { name: "Show 1 child of Running" }));
     const arrow = row(slot, "child").querySelector("[data-child-arrow]")!;
     expect(arrow.classList.contains("text-[var(--subtle-foreground)]")).toBe(true);
     expect(arrow.getAttribute("class")).not.toContain("bbp-agent");
@@ -184,7 +185,7 @@ describe("provider and branch glyphs", () => {
 });
 
 describe("project identity color", () => {
-  it("tints project headers with a deterministic hue and accents rows in status view", () => {
+  it("keeps repository folders neutral and accents rows in status view", () => {
     const slot = mount();
     // Status view lists every project, so rows carry their project's accent.
     const accent = wrapper(slot, "done").querySelector("[data-project-accent]")!;
@@ -194,14 +195,13 @@ describe("project identity color", () => {
     expect(slot.container.querySelector("style[data-project-hue-style]")?.textContent).toContain('[data-project-hue="0"]');
     group("project");
     const header = slot.getByRole("button", { name: "One" });
-    const glyph = header.querySelector("[data-project-glyph]")!;
-    expect(glyph.getAttribute("data-project-hue")).toBe(String(projectHueStep("One")));
+    const glyph = header.querySelector("[data-group-icon]")!;
+    expect(glyph.hasAttribute("data-project-hue")).toBe(false);
     expect(glyph.querySelector("[data-icon='Folder']")).not.toBeNull();
     // Under its own header the project is implied, so no accent.
     expect(wrapper(slot, "done").querySelector("[data-project-accent]")).toBeNull();
-    const personal = slot.getByRole("button", { name: "No project" }).querySelector("[data-project-glyph]")!;
+    const personal = slot.getByRole("button", { name: "No project" }).querySelector("[data-group-icon]")!;
     expect(personal.hasAttribute("data-project-hue")).toBe(false);
-    // Pinned rows show the project again, and so the accent.
     group("status");
   });
 });
@@ -221,20 +221,19 @@ describe("group headers", () => {
     // An empty group is not rendered, so an attention count is never a colored zero.
     expect(slot.container.querySelector("[data-group-count-tone='attention'][data-group-count='0']")).toBeNull();
   });
-  it("counts the pinned group and the threads in each project", () => {
+  it("keeps Projects and repository headers free of counts", () => {
     const slot = mount({
       sidebarThreads: {
         projects,
         threads: [...threads, thread({ id: "pin", title: "Pinned one", isPinned: true, projectId: "project-2" })],
       },
     });
-    const pinned = slot.getByRole("button", { name: "Pinned" });
-    expect(pinned.querySelector("[data-group-count]")?.textContent).toBe("1");
-    expect(pinned.querySelector("[data-group-icon] [data-icon='Pin']")).not.toBeNull();
+    expect(slot.getByRole("button", { name: "Projects" }).querySelector("[data-group-count]")).toBeNull();
+    expect(row(slot, "pin").querySelector("[data-icon='Pin']")).not.toBeNull();
     group("project");
     for (const name of ["One", "Two", "No project"]) {
       const header = slot.getByRole("button", { name });
-      expect(header.querySelector("[data-group-count]")?.textContent).toBe(name === "One" ? "4" : name === "Two" ? "2" : "1");
+      expect(header.querySelector("[data-group-count]")).toBeNull();
       expect(header.querySelector("[data-group-icon] [data-icon='Folder']")).not.toBeNull();
     }
     // Status groups keep their chips.
@@ -257,11 +256,11 @@ describe("project header new thread", () => {
     expect(button).not.toBeNull();
     expect(button.getAttribute("aria-label")).toBe("New thread in Two");
     expect(button.querySelector("[data-icon='Plus']")).not.toBeNull();
-    // The shortcut sits between the count and chevron, outside the group button.
+    // The shortcut sits outside the group button.
     const header = slot.getByRole("button", { name: "Two" });
     expect(header.contains(button)).toBe(false);
     expect(headerLine(slot, "project-2").contains(button)).toBe(true);
-    expect(header.querySelector("[data-group-count]")?.textContent).toBe("2");
+    expect(header.querySelector("[data-group-count]")).toBeNull();
     expect(header.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(button);
     expect(slot.inspection.navigateCalls).toEqual([

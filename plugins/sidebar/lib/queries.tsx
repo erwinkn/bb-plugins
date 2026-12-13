@@ -13,7 +13,7 @@ import {
   type PluginRpcClient,
   type PluginSidebarThread,
 } from "@get-bb/plugin-sdk/app";
-import { z } from "zod";
+import { snapshotSchema, type InitiativeSnapshot } from "./project-tree-schema";
 import type { projectModeContract } from "./project-mode-contract";
 import type { snoozeContract } from "./snooze-contract";
 import type { archiveContract, ArchivedThread } from "./archive-contract";
@@ -30,7 +30,7 @@ import { isLive, refresh, sidebarQueryClient } from "./query";
 /**
  * Every query the sidebar makes: its key, how it reads, and how a change
  * reaches it. Realtime signals refresh the keys they name (QuerySync below);
- * a slow safety poll covers a signal lost while the tab was away. Every read
+ * a slow safety poll retries a missing first snapshot. Every read
  * has a deadline: `refresh` waits for a read in flight, so one that never
  * settles would hold every refresh after it.
  */
@@ -41,7 +41,7 @@ const deadline = <T,>(read: Promise<T>) =>
   withReadTimeout(read, READ_TIMEOUT_MS, "The sidebar server did not answer in time.");
 
 export const queryKeys = {
-  threadIds: ["initiative-threads"] as const,
+  tree: ["initiative-threads"] as const,
   snoozes: ["snoozes"] as const,
   snoozePresets: ["snooze-presets"] as const,
   archives: ["archives"] as const,
@@ -49,7 +49,7 @@ export const queryKeys = {
 
 /** The queries saved for a cold open, by root key, with what their data must pass. */
 const PERSISTED = {
-  [queryKeys.threadIds[0]]: z.array(z.string()),
+  [queryKeys.tree[0]]: snapshotSchema,
   [queryKeys.snoozes[0]]: snoozeDocSchema,
   [queryKeys.snoozePresets[0]]: snoozePresetsDocSchema,
 };
@@ -59,23 +59,29 @@ export const queryClient = () => sidebarQueryClient(PERSISTED);
 type ModeApi = PluginRpcClient<typeof projectModeContract>;
 
 /**
- * The ids of the threads Initiatives own. Null is unknown: the server is still
+ * Active Initiatives and their membership. Null is unknown: the server is still
  * on its first read (its signal follows). Only a confirmed answer replaces a
  * known set; a non-answer keeps it, and without one, a failed first read is
  * an error, which ends the wait without caching anything.
  */
-export const threadIdsQuery = (api: ModeApi) =>
+export const treeQuery = (api: ModeApi) =>
   queryOptions({
-    queryKey: queryKeys.threadIds,
-    queryFn: async ({ client }): Promise<string[] | null> => {
+    queryKey: queryKeys.tree,
+    queryFn: async ({ client }): Promise<InitiativeSnapshot | null> => {
       const result = await deadline(api.call("initiativeThreads", null));
-      if (result.status === "ready") return result.available ? result.threadIds : [];
-      const known = client.getQueryData<string[] | null>(queryKeys.threadIds) ?? null;
-      if (result.status === "failed" && !known)
+      if (result.status === "failed")
         throw new Error("The server's first read of the Initiative threads failed.");
-      return known;
+      if (result.status === "loading")
+        return client.getQueryData<InitiativeSnapshot | null>(queryKeys.tree) ?? null;
+      return snapshotSchema.parse({
+        threadIds: result.available ? result.threadIds : [],
+        projects: result.available ? result.projects ?? [] : [],
+      });
     },
-    refetchInterval: SAFETY_POLL_MS,
+    // Healthy snapshots refresh on the server's change signal and reconnect.
+    // Retry a failed or missing first snapshot even if its signal was lost.
+    refetchInterval: ({ state }) =>
+      state.data && !state.error ? false : SAFETY_POLL_MS,
   });
 
 type Revisioned = { revision: number };
@@ -202,7 +208,7 @@ function QuerySync() {
     if (connection === "connected" && previous.current !== "connected") refresh(client, []);
     previous.current = connection;
   }, [client, connection]);
-  useRealtime(INITIATIVE_THREADS_CHANGED, () => refresh(client, queryKeys.threadIds));
+  useRealtime(INITIATIVE_THREADS_CHANGED, () => refresh(client, queryKeys.tree));
   useRealtime("archives-changed", () => refresh(client, queryKeys.archives));
   useRealtime(SNOOZE_CHANNEL, (payload) => {
     const parsed = snoozeDocSchema.safeParse(payload);

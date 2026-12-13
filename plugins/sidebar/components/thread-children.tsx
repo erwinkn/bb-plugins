@@ -14,8 +14,10 @@ export function ThreadChildren({
   depth,
   activeThreadId,
   renderRow,
+  compact,
   expandSignal = 0,
 }: {
+  compact: boolean;
   nodes: ThreadNode[];
   parentTitle: string;
   depth: number;
@@ -30,7 +32,7 @@ export function ThreadChildren({
 }) {
   const id = useId();
   const [limit, setLimit] = useState(CHILD_PAGE_SIZE);
-  const [closed, setClosed] = useState(false);
+  const [closed, setClosed] = useState(true);
   const lastExpandSignal = useRef(expandSignal);
   useEffect(() => {
     if (expandSignal === lastExpandSignal.current) return;
@@ -41,19 +43,21 @@ export function ThreadChildren({
   const flat = depth === MAX_NESTING_DEPTH;
   const relationship = flat ? "descendants" : "children";
   const items = flat ? flattenDescendants(nodes) : nodes;
-  const noun = items.length === 1 ? (flat ? "descendant" : "child") : relationship;
+  const noun =
+    items.length === 1 ? (flat ? "descendant" : "child") : relationship;
   // Opening a thread outside the sidebar must not leave its row hidden.
   // Include its path without also mounting every preceding sibling.
   const activeIndex = items.findIndex((node) =>
     containsThread(node, activeThreadId),
   );
-  const containsActive = activeIndex >= 0;
-  useEffect(() => {
-    if (containsActive) setClosed(false);
-  }, [containsActive, activeThreadId]);
-  const shown = closed ? [] : items.filter(
-    (_, index) => index < limit || index === activeIndex,
-  );
+  // An automatic reveal lasts only while this path is active. Keep explicit
+  // opens across navigation and allow the user to close the selected path.
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  useEffect(() => setDismissed(null), [activeThreadId]);
+  const folded = closed && (activeIndex < 0 || dismissed === activeThreadId);
+  const shown = folded
+    ? []
+    : items.filter((_, index) => index < limit || index === activeIndex);
   const remaining = items.length - shown.length;
   const expanded = limit > CHILD_PAGE_SIZE && items.length > CHILD_PAGE_SIZE;
   const buttonClass =
@@ -61,28 +65,33 @@ export function ThreadChildren({
   const collapse = () => setLimit(CHILD_PAGE_SIZE);
   return (
     <>
-      {/* Keep the disclosure outside the thread link. The end slots are
-          padding, status, gap, timestamp, gap (8 + 16 + 8 + 28 + 8). */}
+      {/* Reserve the timestamp and, on detailed rows, the status slot. */}
       <button
         type="button"
         aria-controls={id}
-        aria-expanded={!closed}
-        aria-label={`${closed ? "Show" : "Hide"} ${items.length} ${noun} of ${parentTitle}`}
-        className="absolute right-[4.25rem] top-1 flex h-6 w-8 items-center justify-center gap-0.5 rounded text-[11px] tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        onClick={() => setClosed((value) => !value)}
+        aria-expanded={!folded}
+        aria-label={`${folded ? "Show" : "Hide"} ${items.length} ${noun} of ${parentTitle}`}
+        className={`absolute ${compact ? "right-10" : "right-[4.25rem]"} top-1 flex h-6 w-8 items-center justify-center gap-0.5 rounded text-[11px] tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring`}
+        onClick={() => {
+          setClosed(!folded);
+          setDismissed(folded ? null : activeThreadId);
+        }}
       >
-        <HostIcon name="ChevronDown" className={`size-3 shrink-0 ${closed ? "-rotate-90" : ""}`} />
+        <HostIcon
+          name="ChevronDown"
+          className={`size-3 shrink-0 ${folded ? "-rotate-90" : ""}`}
+        />
         {items.length}
       </button>
       <ul
-        hidden={closed}
+        hidden={folded}
         id={id}
         data-thread-children-depth={depth}
         aria-label={`${flat ? "Descendants" : "Children"} of ${parentTitle}`}
         className="m-0 list-none p-0"
       >
         {shown.map((node) => renderRow(node, depth))}
-        {!closed && (remaining > 0 || expanded) && (
+        {!folded && (remaining > 0 || expanded) && (
           <li
             className="flex flex-wrap items-center gap-x-1"
             style={{ paddingLeft: `${1.25 + (depth - 1) * 1.5}rem` }}

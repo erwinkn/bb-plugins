@@ -47,7 +47,10 @@ export function StatusIcon({
         </>
       )}
       {status === "working" && (
-        <path d="M10 2v2m0 12v2M2 10h2m12 0h2M4.34 4.34l1.42 1.42m8.48 8.48 1.42 1.42M4.34 15.66l1.42-1.42m8.48-8.48 1.42-1.42" />
+        <>
+          <circle cx="10" cy="10" r="7.5" opacity=".25" />
+          <circle cx="10" cy="10" r="7.5" strokeDasharray="28 20" />
+        </>
       )}
       {status === "draft" && (
         <circle cx="10" cy="10" r="7.5" strokeDasharray="3 3" />

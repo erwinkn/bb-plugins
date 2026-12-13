@@ -143,7 +143,7 @@ export function SidebarDisplaySettings() {
     listing.sortBy === DEFAULT_LISTING.sortBy &&
     listing.sortDirection === DEFAULT_LISTING.sortDirection &&
     state.hidden.length === 0 &&
-    state.showInitiativeThreads &&
+    !state.showInitiativeThreads &&
     state.showSnoozed === true &&
     state.showArchives === false;
 
@@ -152,7 +152,7 @@ export function SidebarDisplaySettings() {
       ...current,
       listing: { ...DEFAULT_LISTING },
       hidden: [],
-      showInitiativeThreads: true,
+      showInitiativeThreads: false,
       showSnoozed: true,
       showArchives: false,
     }));
@@ -263,14 +263,14 @@ export function SidebarDisplaySettings() {
         </div>
       </SettingsRow>
       <SettingsRow
-        label="Show Initiative threads in sidebar"
+        label="Show Initiative threads in Repositories"
         description="Include coordinators, workers, and discussions."
       >
         <button
           type="button"
           role="switch"
           aria-checked={state.showInitiativeThreads}
-          aria-label="Show Initiative threads in sidebar"
+          aria-label="Show Initiative threads in Repositories"
           onClick={() =>
             updateState((current) => ({
               ...current,

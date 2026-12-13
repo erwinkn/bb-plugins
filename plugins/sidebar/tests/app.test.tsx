@@ -92,6 +92,9 @@ const mount = (sidebarDraftThreadIds: string[] = []) =>
   renderSlot(app.threadLists[0], props, {
     sidebarThreads: { threads, projects }, sidebarDraftThreadIds,
   });
+function expandChildren(slot: ReturnType<typeof renderSdkSlot>, kind = "child") {
+  fireEvent.click(slot.getByRole("button", { name: new RegExp("^Show [0-9]+ " + kind) }));
+}
 // jsdom has no PointerEvent constructor. Preserve the fields Radix uses.
 function touch(target: Element, type: string, pointerType = "touch") {
   const event = new MouseEvent(type, {
@@ -153,6 +156,7 @@ describe("activity sidebar", () => {
     const slot = renderSlot(app.threadLists[0], { ...props, isCompactViewport }, {
       sidebarThreads: { threads, projects },
     });
+    expandChildren(slot);
     fireEvent.contextMenu(slot.container.querySelector('[data-sidebar-thread-id="child"]')!);
     fireEvent.click(within(await slot.findByRole("menu")).getByRole("menuitem", { name: "Rename" }));
     const input = slot.getByRole("textbox", { name: "Thread name" }) as HTMLInputElement;
@@ -210,8 +214,9 @@ describe("activity sidebar", () => {
         },
       });
       expect(groupRegions(slot)[0].getAttribute("aria-label")).toBe(
-        "Pinned",
+        "Projects",
       );
+      expandChildren(slot);
       const pins = slot.getByRole("list", { name: "Pinned threads" });
       expect(
         Array.from(pins.querySelectorAll("[data-sidebar-thread-id]"), (row) =>
@@ -234,7 +239,7 @@ describe("activity sidebar", () => {
         })),
       );
       expect(groupRegions(slot)[0].getAttribute("aria-label")).toBe(
-        "Pinned",
+        "Projects",
       );
     },
   );
@@ -258,11 +263,13 @@ describe("activity sidebar", () => {
         element.querySelectorAll("[data-sidebar-thread-id]"),
         (row) => row.getAttribute("data-sidebar-thread-id"),
       );
-      expect(rowIds(pins)).toEqual(["pin", "child", "grandchild"]);
+      expect(rowIds(pins)).toEqual(["grandchild", "pin"]);
+      expandChildren(slot);
+      expect(rowIds(pins)).toEqual(["grandchild", "pin", "child"]);
       expect(within(pins).getByRole("img", { name: "Working" })).toBeTruthy();
       expect(rowIds(slot.container).sort()).toEqual(["child", "grandchild", "other", "pin"]);
       expect(within(pins).getByRole("list", { name: "Children of pin" })).toBeTruthy();
-      expect(within(pins).getByRole("list", { name: "Descendants of child" })).toBeTruthy();
+      expect(within(pins).queryByRole("list", { name: "Descendants of child" })).toBeNull();
 
       // Unpin the ancestor: the independently pinned grandchild stays visible.
       threads[2] = { ...threads[2], isPinned: false };
@@ -275,7 +282,7 @@ describe("activity sidebar", () => {
 
   it("hides the pinned section when there are no pins", () => {
     const slot = mount();
-    expect(slot.queryByRole("region", { name: "Pinned" })).toBeNull();
+    expect(slot.queryByRole("region", { name: "Projects" })).toBeNull();
   });
 
   it("lists No project last, above Archived, in Project view", async () => {
@@ -337,8 +344,8 @@ describe("activity sidebar", () => {
     expect(lines("loose")).toHaveLength(1);
     expect(row("loose").textContent).not.toContain("main");
     expect(lines("loose")[0]!.querySelector("time")).not.toBeNull();
-    expect(lines("grouped")).toHaveLength(2);
-    expect(row("grouped").textContent).toContain("main");
+    expect(lines("grouped")).toHaveLength(1);
+    expect(row("grouped").textContent).not.toContain("main");
   });
 
   const archiveRows = ["project-1", "project-2"].map((projectId, index) => ({
@@ -595,6 +602,8 @@ describe("activity sidebar", () => {
           ),
         },
       });
+      expandChildren(slot);
+      expandChildren(slot, "descendant");
       const rows = ids.map(
         (id) =>
           slot.container.querySelector(
@@ -795,7 +804,7 @@ describe("activity sidebar", () => {
         sidebarThreads: { projects: [], threads: [] },
       });
       const draft = slot.getByRole("button", {
-        name: "New thread draft Draft Unknown project",
+        name: groupBy === "project" ? "Draft New thread draft" : "Draft New thread draft Unknown project",
       });
       expect(slot.getAllByText("New thread draft")).toHaveLength(1);
       expect(slot.queryByText("No matching threads.")).toBeNull();
@@ -833,7 +842,7 @@ describe("activity sidebar", () => {
       expect(loaded.queryByText("Unknown project")).toBeNull();
       expect(
         loaded.getByRole("button", {
-          name: "New thread draft Draft Recovered",
+          name: groupBy === "project" ? "Draft New thread draft" : "Draft New thread draft Recovered",
         }),
       ).toBeTruthy();
     },
@@ -1060,6 +1069,7 @@ describe("activity sidebar", () => {
           ],
         },
       });
+      expandChildren(slot);
       const list = slot.getByRole("list", { name: "Children of Parent" });
       const rowCount = () =>
         list.querySelectorAll("[data-sidebar-thread-id]").length;
@@ -1110,6 +1120,7 @@ describe("activity sidebar", () => {
       const slot = renderSlot(app.threadLists[0], props, {
         sidebarThreads: { threads, projects },
       });
+      expandChildren(slot);
       const list = slot.getByRole("list", { name: "Children of Parent" });
       const more = within(list).getByRole("button", { name: /^Show more/ });
       expect(more.getAttribute("aria-expanded")).toBe("false");
@@ -1146,6 +1157,8 @@ describe("activity sidebar", () => {
         ),
       },
     });
+    expandChildren(slot);
+    expandChildren(slot, "descendant");
     expect(
       slot.container.querySelectorAll("[data-sidebar-thread-id]"),
     ).toHaveLength(5);
@@ -1174,6 +1187,33 @@ describe("activity sidebar", () => {
       { method: "toThread", threadId: "level-6", options: { split: false } },
     ]);
   });
+  it("reveals only the active child path, even inside a collapsed repository or pinned family", () => {
+    updateState(() => ({ ...parseState(null), collapsed: ["project:project-1"] }));
+    const slot = renderSlot(app.threadLists[0], { ...props, activeThreadId: "deep" }, {
+      sidebarThreads: { projects, threads: [
+        thread({ id: "pin", isPinned: true }),
+        thread({ id: "pin-child", parentThreadId: "pin" }),
+        thread({ id: "root" }),
+        thread({ id: "child", parentThreadId: "root" }),
+        thread({ id: "deep", parentThreadId: "child" }),
+        thread({ id: "other" }),
+        thread({ id: "other-child", parentThreadId: "other" }),
+      ] },
+    });
+    const row = (id: string) => slot.container.querySelector(`[data-sidebar-thread-id="${id}"]`);
+    expect(row("deep")?.getAttribute("aria-current")).toBe("page");
+    expect(row("other-child")).toBeNull();
+    expect(row("pin-child")).toBeNull();
+    const Component = app.threadLists[0].component;
+    slot.rerender(<Component {...props} activeThreadId="pin-child" />);
+    expect(row("pin-child")?.getAttribute("aria-current")).toBe("page");
+    expect(row("root")).toBeNull();
+    slot.rerender(<Component {...props} activeThreadId="other-child" />);
+    expect(row("other-child")?.getAttribute("aria-current")).toBe("page");
+    expect(row("child")).toBeNull();
+    expect(row("pin-child")).toBeNull();
+  });
+
   it("keeps the selected descendant visible without expanding every preceding sibling", () => {
     const slot = renderSlot(
       app.threadLists[0],
@@ -1279,6 +1319,7 @@ describe("activity sidebar", () => {
     "archives the selected %s thread through the recursive RPC",
     async (id) => {
       const slot = mount();
+      if (id === "child") expandChildren(slot);
       const row = slot.container.querySelector(
         `[data-sidebar-thread-id="${id}"]`,
       )!;
@@ -1344,7 +1385,7 @@ describe("activity sidebar", () => {
   );
   it("reparents a nested thread through the row menu and detaches to top level", async () => {
     const setParent = vi.fn().mockResolvedValue({ ok: true });
-    const slot = renderSlot(app.threadLists[0], props, {
+    const slot = renderSlot(app.threadLists[0], { ...props, activeThreadId: "child" }, {
       sidebarThreads: { threads, projects },
       rpc: { setParent },
     });
@@ -1401,7 +1442,7 @@ describe("activity sidebar", () => {
   });
   it("rolls back the local nesting when setParent fails", async () => {
     const setParent = vi.fn().mockRejectedValue(new Error("depth limit"));
-    const slot = renderSlot(app.threadLists[0], props, {
+    const slot = renderSlot(app.threadLists[0], { ...props, activeThreadId: "child" }, {
       sidebarThreads: { threads, projects },
       rpc: { setParent },
     });
@@ -1440,7 +1481,7 @@ describe("activity sidebar", () => {
           }),
       )
       .mockResolvedValue({ ok: true });
-    const slot = renderSlot(app.threadLists[0], props, {
+    const slot = renderSlot(app.threadLists[0], { ...props, activeThreadId: "child" }, {
       sidebarThreads: { threads, projects },
       rpc: { setParent },
     });
@@ -1528,6 +1569,7 @@ describe("activity sidebar", () => {
   });
   it("opens a child's menu after a long press and suppresses the release click", async () => {
     const slot = mount();
+    expandChildren(slot);
     const row = slot.container.querySelector(
       '[data-sidebar-thread-id="child"]',
     )!;
@@ -1573,6 +1615,7 @@ describe("activity sidebar", () => {
     "blocks background text selection only while a touch menu is open, then restores it on %s",
     async (finish) => {
       const slot = mount();
+      expandChildren(slot);
       const row = slot.container.querySelector(
         '[data-sidebar-thread-id="child"]',
       )!;
@@ -1749,6 +1792,7 @@ describe("activity sidebar", () => {
   );
   it("cancels the long press when its row unmounts", async () => {
     const slot = mount();
+    expandChildren(slot);
     vi.useFakeTimers();
     try {
       touch(
@@ -1774,6 +1818,7 @@ describe("activity sidebar", () => {
   });
   it("uses group labels with a glyph and count, and status icons for attention, draft, and working, plus unread dots", () => {
     const slot = mount(["done"]);
+    expandChildren(slot);
     act(() => {
       recordDraft("new:project-1", true);
     });
@@ -1824,7 +1869,7 @@ describe("activity sidebar", () => {
     expect(slot.getByText("New thread draft")).toBeTruthy();
     expect(
       within(
-        slot.getByRole("button", { name: "New thread draft Draft One" }),
+        slot.getByRole("button", { name: "Draft New thread draft One" }),
       ).getByRole("img", { name: "Draft" }),
     ).toBeTruthy();
   });
@@ -1849,6 +1894,8 @@ describe("activity sidebar", () => {
       },
     });
     
+    expandChildren(slot);
+    expandChildren(slot, "descendant");
     const parent = slot.container.querySelector(
       '[data-sidebar-thread-id="parent"]',
     )!;
@@ -1889,6 +1936,7 @@ describe("activity sidebar", () => {
     expect(
       groupRegions(slot).map((region) => region.getAttribute("aria-label")),
     ).toEqual(["Needs Attention", "Unread", "Done"]);
+    expandChildren(slot);
     const children = slot.getByRole("list", {
       name: "Children of Running parent",
     });
@@ -1934,6 +1982,7 @@ describe("activity sidebar", () => {
         ],
       },
     });
+    expandChildren(slot);
     const children = slot.getByRole("list", { name: "Children of Parent" });
     expect(within(children).queryByText("Needs Attention")).toBeNull();
     expect(
@@ -1985,7 +2034,7 @@ describe("activity sidebar", () => {
   it("shows the thread list without filters and ignores the old saved project selector and Adventure pick", () => {
     updateState(() => parseState(JSON.stringify({ projectId: "project-1", selected: "p1" })));
     const slot = mount();
-    expect(slot.getByRole("region", { name: "Threads" })).toBeTruthy();
+    expect(slot.getByRole("heading", { name: "Repositories" })).toBeTruthy();
     expect(slot.queryByRole("textbox")).toBeNull();
     expect(slot.queryByRole("combobox")).toBeNull();
     expect(slot.getByText("New reply")).toBeTruthy();
@@ -2094,11 +2143,8 @@ describe("activity sidebar", () => {
       slot.container.querySelector(
         `[data-sidebar-thread-id="${id}"] > span:nth-child(2) > span`,
       )!;
-    expect(meta("branch").querySelector('[data-thread-row-metadata="branch"]')).toBeTruthy();
-    expect(meta("branch").textContent).toBe("feature/activity");
-    expect(meta("plain").textContent).toBe("");
-    // The Pinned section has no project header, so its rows keep the name.
-    expect(meta("pinned").textContent).toBe("One");
+    for (const id of ["branch", "plain", "pinned"]) expect(meta(id)).toBeNull();
+    expect(slot.container.querySelector('[data-sidebar-thread-id="pinned"] [data-icon="Pin"]')).toBeTruthy();
     expect(slot.getByRole("region", { name: "One" })).toBeTruthy();
   });
   it.each([false, true])("fetches a missing parent title on focus with compact=%s, without loading archives", async (isCompactViewport) => {
@@ -2134,6 +2180,7 @@ describe("activity sidebar", () => {
   });
   it("shows child details on keyboard focus and closes them with Escape", () => {
     const slot = mount();
+    expandChildren(slot);
     const row = slot.container.querySelector(
       '[data-sidebar-thread-id="child"]',
     )!;
@@ -2220,6 +2267,7 @@ describe("activity sidebar", () => {
   });
   it("replaces the hover card with the row actions menu", async () => {
     const slot = mount();
+    expandChildren(slot);
     const row = slot.container.querySelector(
       '[data-sidebar-thread-id="child"]',
     )!;

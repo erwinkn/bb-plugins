@@ -2,7 +2,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { INITIATIVE_THREADS_CHANGED } from "./project-mode-names";
 import { createThreadForest, initiativeThreadIds } from "./initiative-threads";
 import { READ_TIMEOUT_MS, withReadTimeout } from "./read-timeout";
-import { treeSchema } from "./project-tree-schema";
+import { treeSchema, type InitiativeSnapshot } from "./project-tree-schema";
 import { projectModeContract } from "./project-mode-contract";
 
 /** The Initiatives plugin, which serves the tree. */
@@ -28,9 +28,9 @@ const readTree = async (bb: BbPluginApi) => {
   }
 };
 
-type ThreadIdsSnapshot = { available: boolean; threadIds: string[] };
-const snapshotKey = (s: ThreadIdsSnapshot) =>
-  JSON.stringify([s.available, [...s.threadIds].sort()]);
+type Snapshot = InitiativeSnapshot & { available: boolean };
+const snapshotKey = (s: Snapshot) =>
+  JSON.stringify([s.available, [...s.threadIds].sort(), s.projects]);
 
 // A walk reads the tree and the thread list, so walks start at least this far
 // apart however often the snapshot is read.
@@ -43,7 +43,7 @@ export function registerProjectMode(bb: BbPluginApi) {
   // answers from it, so no caller waits on Initiatives. A walk that fails or
   // stalls leaves the snapshot as it was; without one yet the answer is
   // "failed", never an empty confirmed snapshot.
-  let snapshot: ThreadIdsSnapshot | null = null;
+  let snapshot: Snapshot | null = null;
   let firstReadFailed = false;
   // At most one walk runs; a ledger change announced meanwhile (or within the
   // interval) marks the snapshot dirty and earns one more walk, once allowed.
@@ -53,9 +53,9 @@ export function registerProjectMode(bb: BbPluginApi) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const readSnapshot = async (
     controller: AbortController,
-  ): Promise<ThreadIdsSnapshot> => {
+  ): Promise<Snapshot> => {
     const tree = await withReadTimeout(readTree(bb));
-    if (!tree) return { available: false, threadIds: [] };
+    if (!tree) return { available: false, threadIds: [], projects: [] };
     const walk = forest.withDescendants(initiativeThreadIds(tree), controller.signal);
     try {
       const threadIds = await withReadTimeout(
@@ -63,7 +63,10 @@ export function registerProjectMode(bb: BbPluginApi) {
         READ_TIMEOUT_MS,
         "Reading the Initiative thread descendants took too long.",
       );
-      return { available: true, threadIds };
+      // Include row changes in the signal even when membership is unchanged.
+      const projects = tree.projects.filter((project) => !project.paused)
+        .map(({ formerThreadIds, ...project }) => project);
+      return { available: true, threadIds, projects };
     } finally {
       // A timed-out walk stops its read before the next one may start.
       controller.abort();
@@ -124,6 +127,7 @@ export function registerProjectMode(bb: BbPluginApi) {
         : {
             available: false,
             threadIds: [],
+            projects: [],
             status: firstReadFailed ? ("failed" as const) : ("loading" as const),
           };
     },

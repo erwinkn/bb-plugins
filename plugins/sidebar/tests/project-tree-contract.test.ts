@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { initiativeThreadIds } from "../lib/initiative-threads";
 import { treeSchema } from "../lib/project-tree-schema";
 import { treeSchema as initiativesTreeSchema } from "../../initiatives/shared/contract";
 
@@ -22,5 +23,7 @@ const tree = {
 
 it("reads the tree Initiatives serves, by both plugins' schemas", () => {
   expect(initiativesTreeSchema.parse(tree)).toEqual(tree);
-  expect(treeSchema.parse(tree).projects[0]!.nodes.map((n) => n.threadId)).toEqual(["c", "w", null]);
+  const parsed = treeSchema.parse(tree);
+  expect(initiativeThreadIds(parsed).sort()).toEqual(["c", "old", "w"]);
+  expect(parsed.projects[0]!.nodes.map((n) => n.threadId)).toEqual(["c", "w", null]);
 });

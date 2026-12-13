@@ -143,7 +143,7 @@ describe("thread list and read state", () => {
     const slot = mount({ getSnoozes: async () => woke, markRead });
     // The woke thread resurfaces at its wake time, above the older unread one.
     await waitFor(() =>
-      expect(listed(slot)).toEqual(["read", "child", "woke", "unread"]),
+      expect(listed(slot)).toEqual(["read", "woke", "unread"]),
     );
     fireEvent.click(slot.getByRole("button", { name: "Mark all as read" }));
     await waitFor(() => expect(markRead).toHaveBeenCalledTimes(1));

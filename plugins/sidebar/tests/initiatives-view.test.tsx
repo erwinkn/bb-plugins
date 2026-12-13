@@ -96,9 +96,20 @@ afterEach(async () => {
 });
 
 describe("sidebar layout", () => {
-  it("shows pinned coordinators and collapsible workers by default, with a shortcut even for an overflow panel", async () => {
+  it("keeps pins, hides workers and links to each Initiative and the overflow panel", async () => {
     updateState(() => parseState(null));
-    const initiativeThreads = vi.fn(baseRpc.initiativeThreads);
+    const initiative = {
+      id: "p1", name: "Billing revamp", appearance: { color: "violet" },
+      coordinatorThreadId: "c", paused: false, inFlight: 1, opinions: 0,
+      nodes: [{ threadId: "c" }, { threadId: "w" }],
+    };
+    const initiativeThreads = vi.fn(async () => ({
+      ...await baseRpc.initiativeThreads(),
+      projects: [initiative, {
+        ...initiative, id: "p2", name: "Docs search", coordinatorThreadId: null,
+        nodes: [], inFlight: 0, needsYou: 1,
+      }],
+    }));
     const slot = renderSlot(app.threadLists[0], {
       activeThreadId: null, activeProjectId: "project-1", isCompactViewport: false, searchQuery: "", onNavigate: vi.fn(),
     }, {
@@ -110,21 +121,37 @@ describe("sidebar layout", () => {
         shortcut: null, badge: null, isLoading: false, isDisabled: false,
       }] },
       sidebarThreads: { projects, threads: [
-        thread({ id: "c", title: "Coordinator", isPinned: true }),
-        thread({ id: "w", title: "Worker", parentThreadId: "c" }),
+        thread({ id: "c", title: "Coordinator", isPinned: true, updatedAt: minutes(70) }),
+        thread({ id: "w", title: "Worker", parentThreadId: "c", updatedAt: minutes(17) }),
         thread({ id: "plain", title: "Plain" }),
       ] },
     });
     slots.push(slot);
-    expect(listed(slot)).toEqual(["c", "w", "plain"]);
+    await waitFor(() => expect(listed(slot)).toEqual(["c", "plain"]));
+    expect(sectionTitles(slot)).toEqual(["Projects", "Repositories"]);
+    const top = within(slot.getByRole("region", { name: "Projects" }));
+    expect(top.getByText("Coordinator")).toBeTruthy();
+    expect(top.queryByRole("button", { name: /child of Coordinator/ })).toBeNull();
     expect(slot.getByRole("region", { name: "Alpha" }).textContent).toContain("Plain");
-    fireEvent.click(slot.getByRole("button", { name: "Hide 1 child of Coordinator" }));
-    expect(listed(slot)).toEqual(["c", "plain"]);
-    fireEvent.click(slot.getByRole("button", { name: "Show 1 child of Coordinator" }));
-    expect(listed(slot)).toEqual(["c", "w", "plain"]);
+    const billing = top.getByRole("link", { name: /^Billing revamp/ });
+    expect(billing.querySelector("time")?.textContent).toBe("17m");
+    expect(billing.querySelector("[data-project-hue]")?.getAttribute("data-project-hue")).toBe("1");
+    expect(within(billing).getByRole("img", { name: "Working" })).toBeTruthy();
+    fireEvent.click(billing);
+    expect(slot.inspection.navigateCalls).toMatchObject([{ method: "toThread", threadId: "c" }]);
+    expect(top.getByRole("link", { name: "Open Initiative panel for Billing revamp" }).getAttribute("href"))
+      .toBe("/plugins/initiatives/initiatives/p1");
+    const docs = top.getByRole("link", { name: /Docs search/ });
+    expect(docs.getAttribute("href")).toBe("/plugins/initiatives/initiatives/p2");
+    expect(within(docs).getByRole("img", { name: "Needs Attention" })).toBeTruthy();
     fireEvent.click(slot.getByRole("button", { name: "Open Initiatives" }));
     expect(slot.inspection.sidebarNavigationCalls).toEqual([{ method: "activate", itemId: "initiatives/initiatives", target: "current" }]);
-    expect(initiativeThreads).not.toHaveBeenCalled();
+    expect(initiativeThreads).toHaveBeenCalledTimes(1);
+    act(() => updateState((state) => ({ ...state, showInitiativeThreads: true })));
+    expect(listed(slot)).toEqual(["c", "w", "plain"]);
+    expect(top.queryByText("Worker")).toBeNull();
+    expect(within(slot.getByRole("region", { name: "Alpha" })).getByText("Worker")).toBeTruthy();
+    expect(initiativeThreads).toHaveBeenCalledTimes(1);
     await choose(slot, /Grouping/, "Recent");
     expect(stored().listing.groupBy).toBe("none");
   });
@@ -154,7 +181,7 @@ describe("sidebar layout", () => {
     const slot = mount();
     await waitFor(() => expect(listed(slot)).toHaveLength(3));
     await choose(slot, /Grouping/, "Project");
-    expect(sectionTitles(slot)).toEqual(["Threads"]);
+    expect(sectionTitles(slot)).toEqual(["Repositories"]);
     const groups = Array.from(slot.container.querySelectorAll("[data-group-header]"), (el) =>
       el.getAttribute("data-group-header"),
     );
@@ -180,13 +207,14 @@ describe("sidebar layout", () => {
     expect(listed(slot)).toEqual(["b-new", "a-old", "a-mid"]);
   });
 
-  it("titles the ungrouped list Recent under Pinned, so it does not read as pinned", async () => {
+  it("separates Projects from Threads in Recent mode", async () => {
     const slot = mount({}, {}, [...threads, thread({ id: "pin", title: "Pinned", isPinned: true })]);
     await waitFor(() => expect(listed(slot)).toContain("pin"));
     const groups = Array.from(slot.container.querySelectorAll("[data-group-header]"), (el) =>
       el.getAttribute("data-group-header"),
     );
-    expect(groups).toEqual(["pinned", "recent"]);
+    expect(groups).toEqual(["pinned"]);
+    expect(sectionTitles(slot)).toEqual(["Projects", "Threads"]);
   });
 });
 
@@ -244,14 +272,17 @@ describe("Initiative threads", () => {
       expect(slot.container.querySelector(`[data-sidebar-thread-id="${id}"]`)).toBeNull();
   });
 
-  it("lists them too, without reading the ids, once the setting is on", async () => {
+  it("lists members and folds their children when the setting is on", async () => {
     updateState((current) => ({ ...current, showInitiativeThreads: true }));
     const initiativeThreads = vi.fn(baseRpc.initiativeThreads);
     // Mark all as read waits on known membership; listing everything needs none.
     const unread = workerThreads.map((t) => (t.id === "c" ? { ...t, isUnread: true } : t));
     const slot = mount({ initiativeThreads }, {}, unread);
-    await waitFor(() => expect(listed(slot)).toEqual(["c", "b-new", "w", "rev", "rev-helper", "a-mid", "a-old"]));
-    expect(initiativeThreads).not.toHaveBeenCalled();
+    await waitFor(() => expect(listed(slot)).toEqual(["c", "b-new", "w", "a-mid", "a-old"]));
+    fireEvent.click(slot.getByRole("button", { name: "Show 1 child of W1 Build the index" }));
+    fireEvent.click(slot.getByRole("button", { name: "Show 1 descendant of Review W1" }));
+    expect(listed(slot)).toEqual(["c", "b-new", "w", "rev", "rev-helper", "a-mid", "a-old"]);
+    expect(initiativeThreads).toHaveBeenCalledTimes(1);
     expect(slot.getByRole("button", { name: "Mark all as read" })).toBeTruthy();
   });
 

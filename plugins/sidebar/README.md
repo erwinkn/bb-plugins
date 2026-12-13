@@ -6,24 +6,34 @@ window, automatically archive threads, or run cleanup jobs.
 
 ## Layout
 
-One thread-first list, in the spirit of Cursor's and Grok Build's sidebars:
-a compact header, Pinned threads (your long-lived coordinators and projects),
-then every other thread, then Snoozed and Archived.
+**Projects** collects pinned threads and active Initiatives. **Repositories**
+groups the remaining threads by BB project. Status and Recent grouping use
+the heading **Threads**. Snoozed and Archived start collapsed when shown.
 
 ```
-Threads                                 ◎ ✓ ≡ +
-📌 Pinned                                    2
-  ⚙ bb-plugins coordinator           › 2  1m ◌
-    bb-plugins · main
-  ⚙ Equisafe infra                       10m ⓘ
-📁 bb-plugins                               14
-  Fix flaky snooze test                   2m ◌
-    fix-snooze
-  …
-🗄 Archived                                  ›
+Projects                                 ◫
+  ⚑ Release coordination             › 1 43m
+  ◈ Billing revamp                        3d
+  ◈ Onboarding                            6d
+
+Repositories                         ✓ ≡ +
+  ▱ bb-plugins
+  • Usage dashboard                  › 4  8m
+  • Invite by email                       1h
+  ▱ coffre
+  ◌ Webhook retries                       2h
 ```
 
-**Header.** Open Initiatives (◎), Mark all as read (✓, only while a listed thread is unread or
+**Projects.** Click a pin to open its thread. Right-click for BB's actions.
+Click an Initiative to open its coordinator, or its dashboard if it has no
+coordinator. Hover or focus the row to reveal the dashboard arrow. On touch
+the arrow stays visible. The Layers button opens all Initiatives, even when
+the navigation item is in the overflow menu. The cube uses the Initiative's
+chosen color or a hue derived from its name. A dot marks work or attention.
+The age is the latest activity among its current threads visible to the host.
+If none have an activity time, the row omits the age.
+
+**Repository controls.** Mark all as read (✓, only while a listed thread is unread or
 back from snooze), the list options (≡), and New thread (+, BB's composer in
 the open thread's project). Mark all as read does what opening each thread
 would: BB marks it read, four calls at a time since BB has no bulk call, and
@@ -36,25 +46,16 @@ or created, newest or oldest first) submenus that name the current choice,
 then Show options for each status, Snoozed and Archived. The choices are this
 client's own (by project, most recent first by default) and are also in
 Settings → Display. Ungrouped, new-thread drafts lead the list and 25 threads
-show before Show more; under Pinned the list gets a "Recent" title so it does
-not read as pinned.
+show before Show more.
 
-**Pinned.** BB's pins, with their child threads nested under them, drag
-reordering and nesting, snooze and the usual row actions.
-
-**Initiatives.** Coordinators, workers and discussions appear by default.
-The target button opens the Initiatives panel even when its navigation item
-is in the overflow menu. Turn off **Settings → Display → Show Initiative
-threads in sidebar** to hide these threads here.
-
-Older clients saved the default visibility and grouping even on a draft edit.
-Those clients start with Initiative threads visible again. An old hidden and
-ungrouped combination starts grouped by project. Choose Recent or turn off
-Initiative threads again to keep those choices on this device.
+**Initiative threads.** Use **Settings → Display → Show Initiative threads in
+Repositories** to include coordinators, workers and discussions in the main
+list. The switch starts off, including on upgrade from the previous release
+which saved it as on by default. Existing grouping and sort choices carry over.
 
 **How the sidebar reads.** Every server read goes through TanStack Query
 (`lib/query.ts`, `lib/queries.tsx`): one client shared by every mounted slot,
-so two views of a query read it once. The Initiative thread ids and both
+so two views of a query read it once. The Initiative rows, thread ids and both
 snooze documents are saved to `localStorage` and restored before the first
 render, so a cold open draws at once and reads each again in the background;
 the archive list stays in memory. Realtime signals drive the reads: a signal
@@ -63,12 +64,11 @@ burst, and a read in flight finishes and is followed by exactly one more (its
 answer may predate the change). A signal carrying a document applies it
 without a read, as does a snooze write's answer. A reconnect reads everything
 on screen again, since signals are not replayed; a tab coming back reads what
-is older than 30 s. A slow poll (`SAFETY_POLL_MS`, 60 s, visible tabs only)
-covers a lost signal. A failed read retries once at once; errors show from
-the second miss. Measured in `tests/request-rate.test.tsx`, an open sidebar
-sends no steady-state reads by default. When hiding Initiative threads it
-sends one read a minute idle, at most two while membership changes as fast
-as the server walks, and none in a hidden tab.
+is older than 30 s. A failed read retries once immediately. A missing or
+failed first snapshot retries every 60 s in visible tabs. In
+`tests/request-rate.test.tsx` a healthy sidebar sends zero steady-state
+reads per minute idle, two with a membership signal every 30 s, and zero
+while idle in a hidden tab. Both visibility settings share one snapshot.
 
 The sidebar builds independently of the Initiatives plugin; the tree schema
 it reads is checked against Initiatives' own in
@@ -77,17 +77,14 @@ installed, every thread is listed, with no error.
 
 ## Hiding Initiative threads
 
-With the Display switch off, the thread list hides every thread the Initiatives tree names (coordinators,
-workers, reviewers and the Initiative's other member threads, which include
-discussions) and every descendant of one, archived or not. Reviewer and fixer
-children that Initiatives never records are therefore hidden too, even under an
-archived or unlisted intermediate thread. A thread with the same shape (a child of a plain thread) is
-untouched. Pinned Initiative threads are hidden as well, so one rule holds
-everywhere: the Pinned section, the Recent list, the Status and Project
-groups, Archived, and the **Make child of…** targets all skip them. They are
-listed in the Initiatives panel instead, under each Initiative's Threads tab.
+By default the main list omits the tree's current members, retired workers,
+earlier coordinator and worker generations, and their descendants. This
+includes children of archived or unlisted intermediate threads. Pins always
+keep their own rows in Projects. Each Initiative's Threads tab holds its
+workers. Turning on the Display switch also lists those threads under their
+repositories, even when their coordinator is pinned.
 
-The ids come from the `initiativeThreads` RPC. The server keeps one snapshot
+The rows and ids come from the `initiativeThreads` RPC. The server keeps one snapshot
 for all clients and answers at once from it, announcing a change on its own
 realtime channel. A walk reads the Initiatives tree, then the host's parent
 links by the page (`threads.list`, hidden threads included, 200 rows a page,
@@ -124,14 +121,14 @@ is not running hides nothing. Each read has a 30 s deadline and late answers
 are ignored, so a stalled request cannot stop later refreshes. The set is read
 again on reconnection, on the snapshot change signal (a ledger change starts a
 walk on the server, which announces its result there), when the host thread
-list gains or loses a thread, and once a minute while the tab is visible.
+list gains or loses a thread, and on return to a stale tab.
 For a thread newer than the snapshot, the client also follows the live parent
 links, using loaded archived rows too; a named parent hides its children even
 when its own row is missing from the list.
 
-Limits: the tree names only current threads, so the thread of a retired worker
-or a former generation shows again in the thread lists. The tree does not mark
-discussions apart from other member threads, so all member threads are hidden.
+Older trees may omit `formerThreadIds`. The sidebar can only hide earlier
+generations when Initiatives identifies them or a parent link connects them
+to a known member.
 
 ## Status rules
 
@@ -160,12 +157,9 @@ Attention takes precedence over work. Work takes precedence over an old unread
 flag. Unread takes precedence over a draft. Display order does not determine
 this precedence.
 
-Pinned threads appear once in a Pinned section above the Status or Project
-groups. The section is hidden when empty and shows all pins without a row limit.
-Pinned threads keep all available descendants beneath them, regardless of status,
-project, or a descendant's own pin. Status filters do not hide these families.
-A pinned child appears as a root here only when it has no available pinned ancestor.
-Each thread appears once. Child previews and Show more work as in other families.
+Each pin gets its own top-level row in Projects, even under another pin.
+Unpinned regular descendants stay with the pin regardless of status or
+repository. Status filters leave pinned families visible.
 Archived threads stay hidden until you enable Archived in the list options.
 The list options' **Ordering** offers **Date updated**
 (the default) and **Date created**, and **Newest first** (the
@@ -179,8 +173,8 @@ so opening an unread thread made it jump to the top. A snooze that ended
 counts as activity at its wake time until the thread is opened. Pinned
 threads lead their group in both orders.
 Children appear below their parent, with an inset arrow inside each child row
-instead of a connecting line outside the rows. Each parent initially shows three
-children. The count beside a parent folds or unfolds its children. Show more
+instead of a connecting line outside the rows. Children start collapsed. The count beside a parent
+reveals up to three children or folds them again. Show more
 reveals three more at a time. Show less restores the preview.
 The selected thread and its ancestor path remain visible even outside that preview.
 Expansion stays only while the family is mounted, not across reloads or group collapse.
@@ -189,14 +183,9 @@ Deeper descendants appear at the second level in family order, with their actual
 parent still shown in the info card. Hidden descendants still contribute to the
 family's status. Grouped by status, a family appears in its highest-priority
 category using the group order above. Each row keeps its own status.
-All status markers sit at the right end of the title line, in one column for
-root, child, and grandchild rows.
-Every row has the same full-width hover, selection, and click area. Nesting
-indents only the arrow and thread information, not the row background or status icon.
-Rows never show status text below the title. Child rows
-use the same status markers as parent rows, with no extra status text: a green
-spinner for Working, a blue dot for Unread, an amber alert for Needs Attention,
-a violet dashed circle for Draft, and no marker for Done.
+Rows in Repositories show a status dot or icon on the left. Pins have a
+pin icon and show status beside the age. Every row has a full-width hover,
+selection and click area. Nesting indents only the contents.
 Project grouping nests children within the same project.
 If a parent is missing, archived, or hidden by a status filter, its visible
 children appear as separate roots. Cross-project children appear under their
@@ -206,7 +195,7 @@ Rows can be nested by dragging, mirroring BB's own sidebar: after a short
 movement (4 px with a mouse, a 200 ms hold with touch), holding a row over the
 center of another row for a moment arms a nest drop — the target highlights and
 collapsed children expand. Dropping on a status or project group detaches the
-thread to top level; dropping on the Pinned group pins it, and dropping a
+thread to top level; dropping on Projects pins it, and dropping a
 pinned thread elsewhere unpins it. Nesting a pinned thread unpins it first.
 Self, descendant, and archived targets are refused, and Escape cancels. A row
 menu offers the same moves without dragging: **Make child of…** lists valid
@@ -230,14 +219,14 @@ threads in their group. Groups can collapse. There is no thread search field.
 Old saved project filters and space selections are ignored.
 Sorting and grouping do not change thread state.
 
-The Sidebar plugin stores collapsed Pinned and project groups in its own KV,
+The Sidebar plugin stores collapsed Projects and repository groups in its own KV,
 shared across clients. On first use it imports the two preferences and their
 revisions from older BB hosts. Missing keys start empty at revision zero.
 
 | Plugin setting | Preference |
 | --- | --- |
-| Pinned group collapsed | `pinned` in `sidebar.collapsedSections` |
-| Project group collapsed | the project id in `sidebar.collapsedProjects` |
+| Projects collapsed | `pinned` in `sidebar.collapsedSections` |
+| Repository collapsed | the project id in `sidebar.collapsedProjects` |
 
 Clients receive each saved entry over realtime and reread preferences on
 mount, focus, and reconnect. A write that races another client retries once
@@ -260,19 +249,12 @@ whole-sidebar scroll option, so compact mode applies a small CSS adapter to
 BB's `data-sidebar` regions. It applies only while this list is mounted and
 does not change host inline styles. Check this host layout after BB upgrades.
 
-The title line shows the provider's glyph (BB's
-`experimental_ProviderIcon` for the thread's `providerId`, so plugin-registered
-artwork and tints apply), the title, child count, age and status marker.
-A second line appears for metadata when present, including the pull request indicator when the
-thread has one, then the project name, then a git-branch glyph in the same
-muted color as the text and the same size as the pull request glyph, and the
-branch. Under a project header the project name is omitted, because it would
-repeat the header. Pinned rows keep it. Rows under **No project** have no
-project metadata. The age for the selected date refreshes each minute.
-Snoozed rows show the wake time on the second line in place of the age.
-BB renders its registered metadata here, including the GitHub PR status badge
-when that plugin supplies one. Clicking metadata opens the thread. The row’s
-info card shows the full branch, project and provider on hover or focus.
+Pinned and repository rows keep the title, optional child count and age
+on one line. The info card shows branch, project and provider on hover or
+focus. In Status and Recent views the rows also show the provider glyph
+and a second line with project, branch and registered metadata such as
+the GitHub PR badge. The age refreshes each minute. Sleeping threads show
+their wake time.
 
 The card uses a 14 px title and 12 px details, with visible labels and values
 aligned in two columns. The branch and parent stay fully readable. Labels,
@@ -285,17 +267,9 @@ viewport edges. Escape, scrolling, or opening thread actions dismisses it.
 Touch keeps tap-to-open and long-press actions, without a hover card.
 Working rows have a green spinner; unread rows have a
 blue dot. Needs Attention rows have an amber alert icon. Draft rows, including
-new-thread drafts, have a violet dashed-circle icon. Done rows have no status
-icon. Child arrows stay separate from status icons and keep BB's subtle text
-color, so they never compete with the markers. Needs
-Attention rows also get BB's attention surface wash behind the whole row.
-Group headers show a glyph, the label, a count chip, and the collapse chevron,
-with no hover descriptions. The glyph is the group's status icon, a pin for
-Pinned, the archive box for Archived, or a folder in the project's identity
-color for a project. The chip counts the rows in the group; it is muted except
-on Needs Attention, where it turns amber while non-zero. Glyph and chip are
-decorative, so the header's accessible name stays the plain label.
-Project counts include nested threads and drafts. Before the chevron, a `+`
+new-thread drafts, have a violet dashed-circle icon. Idle repository threads
+have a muted dot. Status groups keep their count chips. Repository headers
+show a neutral folder and the project name. The `+`
 button opens BB's new-thread composer in that project, the same path as the
 header menu's **New thread**, without collapsing the group. On a mouse or
 trackpad (`pointer: fine`) the button appears only while the header line is
@@ -315,8 +289,8 @@ the attributes needed for BB's thread navigation shortcuts. Right-click a row
 on desktop or hold it for 450 ms on mobile to open its actions. Scrolling,
 releasing early, or cancelling the touch cancels the hold. With keyboard focus
 on a row, press Shift+F10 or the Menu key. On a mouse or trackpad
-(`pointer: fine`), hovering a row swaps its status marker, or the empty slot of
-a Done row, for an Archive control; on archived rows it is Unarchive. Clicking
+(`pointer: fine`), hovering a compact row swaps its age for Snooze and Archive
+controls. On detailed rows Archive takes the status slot and on archived rows it is Unarchive. Clicking
 it archives or restores through the same RPC as the menu action and does not
 open the thread. Touch viewports keep the marker and the long press. While a touch menu is open, a temporary
 selection guard prevents the native hold from selecting background text. It is
@@ -361,7 +335,7 @@ or trackpad a clock control appears on hover, left of the archive control,
 and opens the same presets in a small popover. A snoozed row's control and
 menu entry become **Unsnooze**.
 
-- A sleeping thread leaves the status groups and Pinned, together with its
+- A sleeping thread leaves the main list and Projects, together with its
   descendants, including children created later. The **Snoozed** group,
   closed by default and placed before Archived, lists sleeping families
   soonest first, with the wake time in place of the age. Unchecking
@@ -481,9 +455,8 @@ keeps its own shape, so color never carries it alone; colored text only uses
 BB's `-text` tokens.
 
 Each project has an identity color: a deterministic hue from its name on an
-eight-step wheel (`lib/project-hue.tsx`). It tints the folder glyph on project
-headers, and draws a 2px accent at the left of a row wherever the row also
-shows the project name (the Recent list, status groups, Pinned). The color is BB's file blue with only the hue replaced through CSS
+eight-step wheel (`lib/project-hue.tsx`). This palette colors Initiative
+cubes and the 2px project accent in Recent and Status views. The color is BB's file blue with only the hue replaced through CSS
 relative color syntax, so lightness and chroma follow BB's light and dark
 palettes; browsers without relative colors keep the plain blue. Tailwind never
 sees these values, so no custom theme colors or literal oklch appear in

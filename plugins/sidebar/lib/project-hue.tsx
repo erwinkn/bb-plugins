@@ -1,8 +1,8 @@
 
 /**
  * Project identity color: a deterministic hue per project name on an
- * eight-step wheel. The dot on a project header and the 2px accent on a
- * project's rows in "All projects" views share it.
+ * eight-step wheel. Initiative cubes and the accents on
+ * rows grouped by status or recency use this palette.
  *
  * The hue is written as a `data-project-hue` step; PROJECT_HUE_CSS maps each
  * step to a color derived from BB's file blue (`--bbp-file`, falling back to

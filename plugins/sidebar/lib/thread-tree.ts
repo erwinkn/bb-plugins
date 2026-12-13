@@ -71,6 +71,7 @@ export function buildThreadTree(
   rows: { thread: PluginSidebarThread; status: Status }[],
   sortBy: SortBy,
   direction: SortDirection = "descending",
+  { pinsAsRoots = false }: { pinsAsRoots?: boolean } = {},
 ): ThreadNode[] {
   const nodes = new Map<string, ThreadNode>(
     rows.map((row) => [row.thread.id, { ...row, children: [] }]),
@@ -78,7 +79,7 @@ export function buildThreadTree(
   const roots: ThreadNode[] = [];
   const attachedParents = new Map<string, string>();
   for (const node of nodes.values()) {
-    const parent = nodes.get(node.thread.parentThreadId ?? "");
+    const parent = pinsAsRoots && node.thread.isPinned ? undefined : nodes.get(node.thread.parentThreadId ?? "");
     let ancestor = parent?.thread.id;
     while (ancestor && ancestor !== node.thread.id) {
       ancestor = attachedParents.get(ancestor);

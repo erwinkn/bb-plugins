@@ -83,7 +83,6 @@ export function ThreadRow({
   thread,
   status,
   project,
-  showProject,
   provider,
   providerRecord,
   parent,
@@ -101,12 +100,7 @@ export function ThreadRow({
   thread: PluginSidebarThread;
   status: Status;
   project: string;
-  /** False under a project header, where the name would repeat. */
-  showProject: boolean;
-  /**
-   * True renders only the title line with the timestamp: No project rows have
-   * no project, branch, or pull request metadata worth a second line.
-   */
+  /** Compact rows put status beside the title and leave details to ThreadInfo. */
   singleLine?: boolean;
   provider: string;
   /**
@@ -161,8 +155,8 @@ export function ThreadRow({
     }
   }, [editing]);
   const longPress = useLongPressMenu(menuOpen);
-  // Desktop hover swaps the status marker for an archive control. Touch
-  // viewports keep the marker and reach actions through the long press.
+  // Desktop hover reveals actions in the trailing slots. Touch users
+  // reach the same actions through the long press.
   const finePointer = useFinePointer();
   const [hovered, setHovered] = useState(false);
   const dnd = useThreadDndState();
@@ -190,7 +184,7 @@ export function ThreadRow({
   const branch = thread.environment?.branchName;
   // The project accent only appears where the project name does, so a row
   // under its own project header stays plain.
-  const accentStep = showProject && !singleLine ? projectHueStep(project) : null;
+  const accentStep = !singleLine ? projectHueStep(project) : null;
   // The controls stay while the popover is open, since the pointer leaves
   // the row to reach it.
   const showHoverControls =
@@ -215,10 +209,27 @@ export function ThreadRow({
     <time
       dateTime={new Date(timestamp).toISOString()}
       aria-label={`${sortBy === "created" ? "Created" : "Updated"} ${new Date(timestamp).toLocaleString()}`}
-      className="min-w-7 shrink-0 text-right text-[11px] leading-4 tabular-nums text-[var(--subtle-foreground)]"
+      className={`${singleLine ? "w-8 text-xs" : "min-w-7 text-[11px]"} shrink-0 text-right leading-4 tabular-nums text-[var(--subtle-foreground)]`}
     >
       {relativeAge(timestamp, now)}
     </time>
+  );
+  const marker = (
+    <span
+      role="img"
+      aria-label={thread.isArchived ? "Archived" : STATUS_LABEL[status]}
+      className="flex size-4 shrink-0 items-center justify-center"
+    >
+      {thread.isArchived ? <ArchiveIcon /> : status === "unread" ? (
+        <span
+          aria-hidden="true"
+          data-status-dot="unread"
+          className="size-1.5 rounded-full bg-[var(--bbp-file,var(--timeline-accent))]"
+        />
+      ) : (
+        <StatusIcon status={status} />
+      )}
+    </span>
   );
   const open = (split = false) => {
     if (thread.isArchived) navigate.toThread(thread.id);
@@ -256,7 +267,7 @@ export function ThreadRow({
         data-thread-snoozed={sleeping ? "" : undefined}
         onPointerEnter={() => setHovered(true)}
         onPointerLeave={() => setHovered(false)}
-        className={`group relative flex min-w-0 items-center rounded-md ${active ? "bg-accent text-accent-foreground" : `${status === "attention" && !thread.isArchived ? "bg-[var(--surface-attention)]" : ""} hover:bg-accent/60`} ${nestTargetState ? NEST_TARGET_STATE_CLASS[nestTargetState] : ""} ${draggable.isDragging ? "opacity-50" : ""}`}
+        className={`group relative flex min-w-0 items-center rounded-lg ${active ? "bg-accent text-accent-foreground" : `${!singleLine && status === "attention" && !thread.isArchived ? "bg-[var(--surface-attention)]" : ""} hover:bg-accent/60`} ${nestTargetState ? NEST_TARGET_STATE_CLASS[nestTargetState] : ""} ${draggable.isDragging ? "opacity-50" : ""}`}
       >
         {accentStep !== null && (
           <span
@@ -403,96 +414,98 @@ export function ThreadRow({
                   </svg>
                 )}
                 <span className="flex min-w-0 items-center gap-2">
-                  <span
-                    data-thread-provider={thread.providerId}
-                    className="flex size-3.5 shrink-0 items-center justify-center text-[var(--subtle-foreground)]"
-                  >
-                    <ProviderIcon
-                      providerKind="agent"
-                      provider={providerRecord ?? { id: thread.providerId }}
-                      fallback="Code"
-                      aria-hidden
-                      className="size-3.5"
-                    />
-                  </span>
-                  <span
-                    className={`min-w-0 flex-1 text-[13px] leading-5 ${fadeClass} ${thread.isUnread || active || thread.isPinned ? "font-semibold" : nested ? "font-normal" : "font-medium"}`}
-                  >
-                    {title}
-                  </span>
-                  {/* The sibling disclosure button in ThreadChildren occupies this slot. */}
-                  {children && <span aria-hidden="true" className="w-8 shrink-0" />}
-                  {sleeping && children && !showHoverControls && <span aria-hidden="true" className="w-7 shrink-0" />}
-                  {!sleeping && !(showHoverControls && canSnooze) && stamp}
-                  {showHoverControls && canSnooze && (
-                    <span
-                      role="button"
-                      tabIndex={-1}
-                      data-thread-snooze-action={sleeping ? "unsnooze" : "snooze"}
-                      aria-label={sleeping ? "Unsnooze thread" : "Snooze thread"}
-                      aria-haspopup={sleeping ? undefined : "dialog"}
-                      aria-expanded={sleeping ? undefined : picker !== null}
-                      title={sleeping ? "Unsnooze" : "Snooze"}
-                      // Keep the press away from drag, split, and long press.
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        if (sleeping) unsnooze();
-                        else setPicker(picker ? null : "presets");
-                      }}
-                      className={`flex size-4 shrink-0 items-center justify-center rounded hover:bg-accent hover:text-foreground ${sleeping && !children ? "" : "ml-3"} ${picker ? "bg-accent text-foreground" : "text-[var(--subtle-foreground)]"}`}
-                    >
-                      <HostIcon
-                        name={sleeping ? "BellDot" : "Clock"}
-                        fallback="Circle"
-                        className="size-3.5"
-                      />
+                  {singleLine ? (
+                    <span className="flex size-4 shrink-0 items-center justify-center">
+                      {thread.isPinned ? (
+                        <HostIcon name="Pin" className="size-3.5 text-[var(--bbp-file,var(--timeline-accent))]" />
+                      ) : status === "done" ? (
+                        <span aria-hidden="true" data-status-dot="done" className="size-1.5 rounded-full bg-[var(--subtle-foreground)] opacity-60" />
+                      ) : marker}
                     </span>
-                  )}
-                  {showHoverControls ? (
-                    <span
-                      role="button"
-                      tabIndex={-1}
-                      data-thread-archive-action={thread.isArchived ? "unarchive" : "archive"}
-                      aria-label={thread.isArchived ? "Unarchive thread" : "Archive thread"}
-                      title={thread.isArchived ? "Unarchive" : "Archive"}
-                      // Keep the press away from drag, split, and long press.
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        toggleArchived();
-                      }}
-                      className="flex size-4 shrink-0 items-center justify-center rounded text-[var(--subtle-foreground)] hover:bg-accent hover:text-foreground"
-                    >
-                      <HostIcon
-                        name={thread.isArchived ? "ArchiveRestore" : "Archive"}
-                        fallback="PackageReceive"
-                        className="size-3.5"
-                      />
-                    </span>
-                  ) : !thread.isArchived && status === "done" ? (
-                    <span aria-hidden="true" className="size-4 shrink-0" />
                   ) : (
                     <span
-                      role="img"
-                      aria-label={thread.isArchived ? "Archived" : STATUS_LABEL[status]}
-                      className="flex size-4 shrink-0 items-center justify-center"
+                      data-thread-provider={thread.providerId}
+                      className="flex size-3.5 shrink-0 items-center justify-center text-[var(--subtle-foreground)]"
                     >
-                      {thread.isArchived ? <ArchiveIcon /> : status === "unread" ? (
-                        <span
-                          aria-hidden="true"
-                          data-status-dot="unread"
-                          className="size-1.5 rounded-full bg-[var(--bbp-file,var(--timeline-accent))]"
-                        />
-                      ) : (
-                        <StatusIcon status={status} />
-                      )}
+                      <ProviderIcon
+                        providerKind="agent"
+                        provider={providerRecord ?? { id: thread.providerId }}
+                        fallback="Code"
+                        aria-hidden
+                        className="size-3.5"
+                      />
                     </span>
                   )}
+                  <span className={singleLine
+                    ? `min-w-0 flex-1 truncate text-sm leading-5 ${thread.isUnread ? "font-semibold" : active || thread.isPinned ? "" : "text-foreground/80"}`
+                    : `min-w-0 flex-1 text-[13px] leading-5 ${fadeClass} ${thread.isUnread || active ? "font-semibold" : nested ? "font-normal" : "font-medium"}`
+                  }>
+                    {title}
+                  </span>
+                  {singleLine && thread.isPinned && status !== "done" && marker}
+                  {/* The sibling disclosure button in ThreadChildren occupies this slot. */}
+                  {children && <span aria-hidden="true" className={singleLine ? "w-5 shrink-0" : "w-8 shrink-0"} />}
+                  {sleeping && children && !showHoverControls && <span aria-hidden="true" className="w-7 shrink-0" />}
+                  {!sleeping && !(showHoverControls && canSnooze) && stamp}
+                  {showHoverControls && (
+                    <span className={singleLine ? "flex w-8 shrink-0 items-center justify-between" : "contents"}>
+                      {canSnooze && (
+                        <span
+                          role="button"
+                          tabIndex={-1}
+                          data-thread-snooze-action={sleeping ? "unsnooze" : "snooze"}
+                          aria-label={sleeping ? "Unsnooze thread" : "Snooze thread"}
+                          aria-haspopup={sleeping ? undefined : "dialog"}
+                          aria-expanded={sleeping ? undefined : picker !== null}
+                          title={sleeping ? "Unsnooze" : "Snooze"}
+                          // Keep the press away from drag, split, and long press.
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            if (sleeping) unsnooze();
+                            else setPicker(picker ? null : "presets");
+                          }}
+                          className={`flex size-4 shrink-0 items-center justify-center rounded hover:bg-accent hover:text-foreground ${singleLine || (sleeping && !children) ? "" : "ml-3"} ${picker ? "bg-accent text-foreground" : "text-[var(--subtle-foreground)]"}`}
+                        >
+                          <HostIcon
+                            name={sleeping ? "BellDot" : "Clock"}
+                            fallback="Circle"
+                            className="size-3.5"
+                          />
+                        </span>
+                      )}
+
+                      <span
+                        role="button"
+                        tabIndex={-1}
+                        data-thread-archive-action={thread.isArchived ? "unarchive" : "archive"}
+                        aria-label={thread.isArchived ? "Unarchive thread" : "Archive thread"}
+                        title={thread.isArchived ? "Unarchive" : "Archive"}
+                        // Keep the press away from drag, split, and long press.
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          toggleArchived();
+                        }}
+                        className="flex size-4 shrink-0 items-center justify-center rounded text-[var(--subtle-foreground)] hover:bg-accent hover:text-foreground"
+                      >
+                        <HostIcon
+                          name={thread.isArchived ? "ArchiveRestore" : "Archive"}
+                          fallback="PackageReceive"
+                          className="size-3.5"
+                        />
+                      </span>
+                    </span>
+                  )}
+                  {!singleLine && !showHoverControls && (
+                    !thread.isArchived && status === "done"
+                      ? <span aria-hidden="true" className="size-4 shrink-0" />
+                      : marker
+                  )}
                 </span>
-                {(!singleLine || sleeping) && (
+                {!singleLine && (
                   <span className="flex min-w-0 items-center gap-2 pl-[22px] text-[11px] leading-4 text-[var(--subtle-foreground)]">
                     <span
                       className={`flex min-w-0 flex-1 items-center gap-1 ${fadeClass}`}
@@ -502,15 +515,11 @@ export function ThreadRow({
                           ↳
                         </span>
                       )}
-                      {!singleLine && <ThreadRowMetadata thread={thread} />}
-                      {showProject && (
-                        <span className="shrink-0">{project}</span>
-                      )}
-                      {!singleLine && branch && (
+                      <ThreadRowMetadata thread={thread} />
+                      <span className="shrink-0">{project}</span>
+                      {branch && (
                         <>
-                          {showProject && (
-                            <span aria-hidden="true">·</span>
-                          )}
+                          <span aria-hidden="true">·</span>
                           <span
                             data-thread-branch=""
                             className="flex shrink-0 items-center gap-1"

@@ -15,9 +15,9 @@ export function SectionHeader({
   return (
     <div
       data-section-header={title}
-      className="flex h-7 items-center gap-3 px-2 text-xs text-[var(--subtle-foreground)]"
+      className="flex h-8 items-center gap-3 px-2 text-xs text-[var(--subtle-foreground)]"
     >
-      <h2 className="m-0 min-w-0 flex-1 truncate text-[13px] font-semibold text-foreground">
+      <h2 className="m-0 min-w-0 flex-1 truncate text-xs font-normal">
         {title}
       </h2>
       {trailing}

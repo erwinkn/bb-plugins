@@ -155,6 +155,8 @@ describe("snoozed group", () => {
     expect(slot.container.querySelector('[data-sidebar-thread-id="asleep-child"]')).toBeNull();
     fireEvent.click(within(snoozed).getByRole("button", { name: /Snoozed/ }));
     await tick();
+    expect(rowsIn(snoozed)).toEqual(["asleep"]);
+    fireEvent.click(within(snoozed).getByRole("button", { name: /^Show 1 child/ }));
     expect(rowsIn(snoozed)).toEqual(["asleep", "asleep-child"]);
     const stamp = within(wrapper(slot, "asleep")).getByText(/^\d{1,2}:\d{2}|Tomorrow|^[A-Z][a-z]{2} /);
     expect(stamp.closest("time")?.getAttribute("data-thread-wake")).toBe("");
@@ -175,7 +177,7 @@ describe("snoozed group", () => {
     await tick();
     fireEvent.click(within(section(slot, "Snoozed")).getByRole("button", { name: /Snoozed/ }));
     await tick();
-    expect(rowsIn(section(slot, "Snoozed"))).toEqual(["asleep", "asleep-child", "plain"]);
+    expect(rowsIn(section(slot, "Snoozed"))).toEqual(["asleep", "plain"]);
     await slot.behavior.emitRealtime("snoozes-changed", {
       revision: 2,
       entries: [
@@ -184,7 +186,8 @@ describe("snoozed group", () => {
       ],
     });
     expect(rowsIn(section(slot, "Snoozed"))).toEqual(["plain"]);
-    // The woke thread returns with its family nested under it.
+    // The woke thread returns with its family folded.
+    fireEvent.click(within(section(slot, "Needs Attention")).getByRole("button", { name: /^Show 1 child/ }));
     expect(rowsIn(section(slot, "Needs Attention"))).toEqual(["asleep", "asleep-child"]);
   });
 

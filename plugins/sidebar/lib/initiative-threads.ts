@@ -10,6 +10,8 @@ export function initiativeThreadIds(tree: ProjectTree): string[] {
   const ids = new Set<string>();
   for (const project of tree.projects) {
     if (project.coordinatorThreadId) ids.add(project.coordinatorThreadId);
+    // Retired workers and replaced generations no longer have a node.
+    for (const id of project.formerThreadIds ?? []) ids.add(id);
     for (const node of project.nodes) if (node.threadId) ids.add(node.threadId);
   }
   return [...ids];

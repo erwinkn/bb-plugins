@@ -1,17 +1,18 @@
 # Threads plugin
 
-- `app.tsx`: sidebar registration and the one view: the header (Initiatives, Mark all as
-  read, list options, New thread), Pinned, the grouped list, Snoozed and
-  Archived.
+- `app.tsx` registers Projects, the main Repositories or Threads list,
+  Snoozed and Archived.
+- `components/initiative-row.tsx` renders an Initiative, links its coordinator
+  and dashboard, and derives activity from BB's live thread list.
 - `lib/query.ts`: the plugin's one QueryClient (defaults, the synchronous
   `localStorage` restore and throttled save, `refresh` for change signals).
 - `lib/queries.tsx`: every query's key and read, which ones persist, the
   realtime routing (`QuerySync`) and `withQueries`, which wraps each slot.
 - `lib/project-mode-server.ts`, `lib/project-mode-contract.ts`,
-  `lib/initiative-threads.ts`: the server's shared snapshot of the threads
-  Initiatives owns (the tree's threads and all their descendants).
-- `lib/use-initiative-threads.ts`: the client's read of that snapshot, off
-  by default while Initiative threads are shown.
+  `lib/initiative-threads.ts`: the server's shared snapshot of active Initiatives,
+  current and former thread ids, and their descendants.
+- `lib/use-initiative-threads.ts`: the client's single read for both Initiative
+  rows and membership filtering.
 - `lib/status.ts`: pure status rules and within-group order.
 - `lib/thread-tree.ts`: parent/child nesting, sibling order, and family status.
 - `lib/client-state.ts`: versioned per-client preferences (the thread list's
@@ -24,12 +25,11 @@
   with a fallback.
 - `components/draft-observer.tsx`: public composer-state observation.
 - `components/thread-row.tsx`: native thread navigation and actions.
-- `components/pull-request.tsx`: pull request icon and summary text.
 - `components/thread-children.tsx`: child previews, expansion, and two-level nesting.
 - `components/menus.tsx`: grouping, date sorting, order, and status visibility
   controls for the thread list.
 - `components/sidebar-display-settings.tsx`: the same choices in Settings →
-  Display, plus Show Initiative threads in sidebar.
+  Display, plus Show Initiative threads in Repositories.
 - `lib/ui-preferences-schema.ts`: the two shared Sidebar preferences (collapsed Pinned and project groups), shared by server and frontend.
 - `lib/ui-preferences-contract.ts`, `lib/ui-preferences-store.ts`: read and
   compare-and-swap write RPCs over plugin KV, with a

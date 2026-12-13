@@ -1,28 +1,34 @@
-import { HostIcon } from "../lib/host-icon";
 import { projectHueStep } from "../lib/project-hue";
 
-/**
- * A folder glyph in the project's identity color (lib/project-hue.tsx).
- * Decorative: the project name always sits next to it. The personal
- * "No project" keeps a neutral glyph because it is not a real project.
- */
+// Initiatives' PROJECT_COLORS are in the same order as the sidebar hue wheel.
+const colors = [
+  "blue",
+  "violet",
+  "pink",
+  "red",
+  "orange",
+  "yellow",
+  "green",
+  "teal",
+];
+
 export function ProjectGlyph({
   name,
-  neutral = false,
-  className = "",
+  color,
 }: {
   name: string;
-  neutral?: boolean;
-  className?: string;
+  color?: string | null;
 }) {
+  const step = colors.indexOf(color ?? "");
   return (
-    <span
+    <svg
       aria-hidden="true"
-      data-project-glyph=""
-      data-project-hue={neutral ? undefined : projectHueStep(name)}
-      className={`flex shrink-0 items-center ${neutral ? "text-[var(--subtle-foreground)]" : ""} ${className}`}
+      viewBox="0 0 16 16"
+      className="size-4 shrink-0"
+      fill="currentColor"
+      data-project-hue={step < 0 ? projectHueStep(name) : step}
     >
-      <HostIcon name="Folder" fallback="Folder02" className="size-3.5" />
-    </span>
+      <path d="M8 1 14.4 4.4 8 7.7 1.6 4.4Z M1.5 5.6 7.45 8.8V15L1.5 11.6Z M14.5 5.6 8.55 8.8V15L14.5 11.6Z" />
+    </svg>
   );
 }

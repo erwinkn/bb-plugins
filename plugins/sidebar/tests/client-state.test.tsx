@@ -94,6 +94,7 @@ describe("client state persistence", () => {
       KEY,
       JSON.stringify({
         ...parseState(null),
+        displayVersion: 3,
         listing: { ...parseState(null).listing, groupBy: "none" },
       }),
     );

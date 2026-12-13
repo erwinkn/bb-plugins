@@ -17,7 +17,7 @@ import { persistQueryClientSubscribe } from "@tanstack/react-query-persist-clien
  */
 
 /** Bump when a persisted query's data changes shape: an older cache is dropped whole. */
-export const CACHE_VERSION = "1";
+export const CACHE_VERSION = "2";
 export const STORAGE_KEY = "bb-plugin-sidebar:query-cache";
 /** A cache older than this is dropped instead of drawn. */
 const MAX_AGE_MS = 7 * 24 * 60 * 60_000;

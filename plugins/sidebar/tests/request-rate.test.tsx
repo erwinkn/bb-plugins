@@ -15,7 +15,10 @@ import { thread } from "./fixtures";
 const app = await loadPluginApp(() => import("../app"));
 const MINUTES = 10;
 const rpc = {
-  initiativeThreads: async () => ({ available: true, threadIds: ["c", "w1", "w2"], status: "ready" }),
+  initiativeThreads: async () => ({ available: true, threadIds: ["c", "w1", "w2"], projects: [{
+    id: "p1", name: "Build", coordinatorThreadId: "c", paused: false, inFlight: 1, opinions: 0,
+    nodes: ["c", "w1", "w2"].map((threadId) => ({ threadId })),
+  }], status: "ready" }),
   getSnoozes: async () => ({ revision: 1, entries: [] }),
   getSnoozePresets: async () => ({ revision: 1, presets: [] }),
   listArchived: async () => [],
@@ -73,11 +76,11 @@ async function measure(during: (slot: ReturnType<typeof renderSlot>, minute: num
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
 describe("request rate of an open sidebar", () => {
-  it("idle, visible", async () => {
+  it("idle, visible with Initiative threads opted in", async () => {
+    updateState((current) => ({ ...current, showInitiativeThreads: true }));
     const rate = await measure(() => advance(60_000));
     console.log("idle", JSON.stringify(rate));
-    // The safety poll: one thread-id read a minute, and nothing else.
-    expect(rate.byMethod).toEqual({ initiativeThreads: 1 });
+    expect(rate.perMinute).toBe(0);
   });
 
   it("Initiative thread ids changing as often as the server walks (every 30 s)", async () => {
@@ -88,7 +91,7 @@ describe("request rate of an open sidebar", () => {
       }
     });
     console.log("busy", JSON.stringify(rate));
-    // One read per signal; each read pushes the safety poll back.
+    // At most one read per signal, no worker queries.
     expect(rate.perMinute).toBeLessThanOrEqual(2);
     expect(Object.keys(rate.byMethod)).toEqual(["initiativeThreads"]);
   });
@@ -100,23 +103,23 @@ describe("request rate of an open sidebar", () => {
         await advance(5_000);
       }
     });
-    expect(rate.byMethod).toEqual({ initiativeThreads: 1 });
+    expect(rate.perMinute).toBe(0);
   });
 
-  it("the default list reads no ids at all", async () => {
+  it("the default filtered list has no steady-state polls", async () => {
     updateState(() => parseState(null));
     const rate = await measure(() => advance(60_000));
     console.log("default", JSON.stringify(rate));
     expect(rate.perMinute).toBe(0);
   });
 
-  it("hiding Initiative threads reads the ids once", async () => {
+  it("toggling visibility reuses the Projects snapshot", async () => {
     updateState((current) => ({ ...current, showInitiativeThreads: true }));
     const rate = await measure(async (_slot, minute) => {
       if (minute === 0) await act(async () => updateState((current) => ({ ...current, showInitiativeThreads: false })));
       await advance(minute === 0 ? 1_000 : 0);
     });
-    expect(rate.byMethod).toEqual({ initiativeThreads: 0.1 });
+    expect(rate.perMinute).toBe(0);
   });
 
   it("hidden tab", async () => {

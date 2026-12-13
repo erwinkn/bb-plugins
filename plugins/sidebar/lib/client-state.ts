@@ -17,10 +17,7 @@ export interface ThreadListing {
 export interface ClientState {
   listing: ThreadListing;
   hidden: Status[];
-  /**
-   * List the threads Initiatives own (coordinators, workers and their
-   * children) in the sidebar. Users can opt out in Display settings.
-   */
+  /** Opt in to listing Initiative members alongside regular threads. */
   showInitiativeThreads: boolean;
   showArchives: boolean;
   showSnoozed: boolean;
@@ -35,7 +32,7 @@ export interface ClientState {
  * drops them.
  */
 const KEY = "bb-plugin-sidebar:v1";
-const DISPLAY_VERSION = 2;
+const DISPLAY_VERSION = 3;
 export const DEFAULT_LISTING: ThreadListing = {
   groupBy: "project",
   sortBy: "updated",
@@ -44,7 +41,7 @@ export const DEFAULT_LISTING: ThreadListing = {
 const DEFAULT: ClientState = {
   listing: DEFAULT_LISTING,
   hidden: [],
-  showInitiativeThreads: true,
+  showInitiativeThreads: false,
   showArchives: false,
   showSnoozed: true,
   collapsed: [],
@@ -76,7 +73,7 @@ export function parseState(raw: string | null): ClientState {
     if (!value || typeof value !== "object") return DEFAULT;
     // Older clients saved both defaults on every write, including draft edits.
     // Migrate the old pair together. Preserve other grouping and sort choices.
-    const legacy = value.displayVersion !== DISPLAY_VERSION;
+    const legacy = !value.displayVersion || value.displayVersion < 2;
     const listing = parseListing(value.listing ?? value.initiativesListing);
     if (legacy && value.showInitiativeThreads === false && listing.groupBy === "none")
       listing.groupBy = DEFAULT_LISTING.groupBy;
@@ -85,7 +82,8 @@ export function parseState(raw: string | null): ClientState {
       hidden: strings(value.hidden).filter((s): s is Status =>
         STATUSES.includes(s as Status),
       ),
-      showInitiativeThreads: legacy || value.showInitiativeThreads !== false,
+      // v2 wrote true by default, even on unrelated draft edits.
+      showInitiativeThreads: value.displayVersion === DISPLAY_VERSION && value.showInitiativeThreads === true,
       showArchives: value.showArchives === true,
       showSnoozed: value.showSnoozed !== false,
       collapsed: strings(value.collapsed).filter((key) => key !== "other-threads"),

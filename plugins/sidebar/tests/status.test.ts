@@ -189,17 +189,19 @@ describe("client storage boundary", () => {
     expect(state).not.toHaveProperty("workerListing");
     expect(state.collapsed).toEqual(["status:done"]);
   });
-  it("migrates the old implicit opt-out and respects subsequent choices", () => {
-    expect(parseState(null).showInitiativeThreads).toBe(true);
-    expect(parseState(JSON.stringify({ showInitiativeThreads: false, drafts: ["new:one"] })).showInitiativeThreads).toBe(true);
+  it("migrates the old implicit opt-in and respects subsequent choices", () => {
+    expect(parseState(JSON.stringify({ displayVersion: 2, showInitiativeThreads: true })).showInitiativeThreads).toBe(false);
+    expect(parseState(JSON.stringify({ displayVersion: 3, showInitiativeThreads: true })).showInitiativeThreads).toBe(true);
+    expect(parseState(null).showInitiativeThreads).toBe(false);
+    expect(parseState(JSON.stringify({ showInitiativeThreads: false, drafts: ["new:one"] })).showInitiativeThreads).toBe(false);
     expect(parseState(JSON.stringify({ displayVersion: 2, showInitiativeThreads: false })).showInitiativeThreads).toBe(false);
-    expect(parseState(JSON.stringify({ displayVersion: 2, showInitiativeThreads: "false" })).showInitiativeThreads).toBe(true);
+    expect(parseState(JSON.stringify({ displayVersion: 2, showInitiativeThreads: "false" })).showInitiativeThreads).toBe(false);
     expect(parseState(JSON.stringify({ listing: { groupBy: "none" } })).listing.groupBy).toBe("none");
   });
   it("restores projects for the old default pair without losing archives, ordering or a custom grouping", () => {
     const old = { showInitiativeThreads: false, showArchives: true, listing: { groupBy: "none", sortBy: "created" } };
     expect(parseState(JSON.stringify(old))).toMatchObject({
-      showInitiativeThreads: true, showArchives: true, listing: { groupBy: "project", sortBy: "created" },
+      showInitiativeThreads: false, showArchives: true, listing: { groupBy: "project", sortBy: "created" },
     });
     expect(parseState(JSON.stringify({ ...old, listing: { groupBy: "status" } })).listing.groupBy).toBe("status");
     expect(parseState(JSON.stringify({ ...old, displayVersion: 2 }))).toMatchObject(old);
@@ -278,7 +280,7 @@ describe("client storage boundary", () => {
         sortDirection: "descending",
       },
       hidden: ["done"],
-      showInitiativeThreads: true,
+      showInitiativeThreads: false,
       showArchives: false,
       showSnoozed: true,
       drafts: ["thread:1"],

@@ -94,6 +94,40 @@ it("hides nothing while no Initiative thread is known", () => {
 
 const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
+it("tracks former generations and publishes changed rows even when membership stays the same", async () => {
+  vi.useFakeTimers();
+  let current = { ...tree.projects[0], formerThreadIds: ["old-coordinator"] };
+  const host = createFakePluginHost({
+    sdk: {
+      threads: { list: threadsList([{ id: "legacy-review", parent: "old-coordinator" }]), get: threadsGet([]) },
+      plugins: { callRpc: async () => ({ version: 1, projects: [current] }) },
+    },
+  });
+  registerProjectMode(host.bb);
+  const read = () => host.harness.callRpc("initiativeThreads", null);
+  try {
+    await read();
+    await advance(1);
+    expect(await read()).toMatchObject({
+      status: "ready",
+      projects: [{ id: current.id, name: "Initiative" }],
+      threadIds: expect.arrayContaining(["coordinator", "worker", "discussion", "old-coordinator", "legacy-review"]),
+    });
+    current = { ...current, name: "Renamed", opinions: 2 };
+    await host.harness.callRpc("initiativesChanged", {});
+    await advance(MIN_WALK_INTERVAL_MS);
+    expect(host.harness.inspection.realtimeSignals).toHaveLength(2);
+    expect(await read()).toMatchObject({ projects: [{ name: "Renamed", opinions: 2 }] });
+    current = { ...current, paused: true };
+    await host.harness.callRpc("initiativesChanged", {});
+    await advance(MIN_WALK_INTERVAL_MS);
+    expect(await read()).toMatchObject({ projects: [], threadIds: expect.arrayContaining(["old-coordinator"]) });
+  } finally {
+    await host.harness.dispose();
+    vi.useRealTimers();
+  }
+});
+
 it("answers at once from a warmed snapshot while Initiatives reads slowly, and announces the change", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   let release: (value: ProjectTree) => void = () => {};
@@ -119,6 +153,7 @@ it("answers at once from a warmed snapshot while Initiatives reads slowly, and a
     // Cold: answers immediately as loading, and starts the first read.
     expect(await h.harness.callRpc("initiativeThreads", null)).toEqual({
       available: false,
+      projects: [],
       threadIds: [],
       status: "loading",
     });
@@ -198,6 +233,7 @@ it("serves the thread ids from the Initiatives tree, and none while it is not ru
     await vi.waitFor(async () =>
       expect(await h.harness.callRpc("initiativeThreads", null)).toEqual({
         available: false,
+        projects: [],
         threadIds: [],
         status: "ready",
       }),
@@ -278,6 +314,7 @@ it("reports a failed first read as failed, not as a confirmed empty snapshot, an
     await vi.waitFor(async () =>
       expect(await h.harness.callRpc("initiativeThreads", null)).toEqual({
         available: false,
+        projects: [],
         threadIds: [],
         status: "failed",
       }),

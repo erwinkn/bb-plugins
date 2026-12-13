@@ -21,7 +21,7 @@ const projects = [{ id: "project-1", name: "One", isPersonal: false, href: "/com
 const threads = [
   thread({ id: "plain", title: "Plain thread" }),
   thread({ id: "coordinator", title: "Coordinator" }),
-  thread({ id: "worker", title: "Worker", isPinned: true }),
+  thread({ id: "worker", title: "Worker" }),
   thread({ id: "reviewer", title: "Reviewer", parentThreadId: "worker" }),
   thread({ id: "plain-child", title: "Plain child", parentThreadId: "plain" }),
 ];
@@ -67,7 +67,7 @@ afterEach(async () => {
   await tick();
 });
 
-it("hides Initiative threads, a pinned worker and their descendants from the Threads view", async () => {
+it("hides Initiative members and their descendants while leaving ordinary families folded", async () => {
   const slot = mount({
     ...base,
     initiativeThreads: async () => ({
@@ -78,7 +78,8 @@ it("hides Initiative threads, a pinned worker and their descendants from the Thr
   });
   await tick();
   expect(rows(slot)).toContain("plain");
-  expect(rows(slot)).toContain("plain-child");
+  expect(rows(slot)).not.toContain("plain-child");
+  expect(slot.getByRole("button", { name: "Show 1 child of Plain thread" })).toBeTruthy();
   for (const id of ["coordinator", "worker", "reviewer"])
     expect(rows(slot)).not.toContain(id);
 });
@@ -90,7 +91,7 @@ it("shows every thread while Initiatives is not available", async () => {
   });
   await tick();
   expect(rows(slot).sort()).toEqual(
-    ["coordinator", "plain", "plain-child", "reviewer", "worker"].sort(),
+    ["coordinator", "plain", "worker"].sort(),
   );
 });
 
@@ -259,7 +260,7 @@ it("stays settled after a failed first read while a later read is in flight", as
 
 const cached = () => {
   const stored = persistedQueries()["initiative-threads"]?.[0];
-  return stored ? JSON.stringify(stored) : null;
+  return stored ? JSON.stringify((stored as { threadIds: string[] }).threadIds) : null;
 };
 /** Delivers the server's realtime signals to the sidebar, as BB does. */
 const relay = (
