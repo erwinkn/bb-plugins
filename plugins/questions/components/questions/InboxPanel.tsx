@@ -1,14 +1,14 @@
 // Global cross-thread Inbox panel: lists every active BB thread with unanswered
 // Questions rounds, sorted pinned-first then newest-first, and lets the user
 // answer directly inline without leaving the Inbox or jump straight to the thread.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBbNavigate, type PluginNavPanelProps } from "@get-bb/plugin-sdk/app";
 import { cn } from "@/lib/utils";
 import type { InboxItem } from "@/lib/model";
 import { inboxQuery, queryKeys, useQuestionsApi } from "@/lib/queries";
 import { Icon } from "@/components/ui/icon";
-import { ATTENTION_TINT, Chip, Hint, IconButton, PanelButton } from "./primitives";
+import { Chip, IconButton, PanelButton } from "./primitives";
 import { QuestionsPanel } from "./QuestionsPanel";
 
 function formatRelativeTime(timestamp: number): string {
@@ -48,80 +48,47 @@ function InboxRow({
 }: {
   item: InboxItem;
   selected: boolean;
-  onSelect: () => void;
+  onSelect: (keyboard: boolean) => void;
   onOpenThread: () => void;
 }) {
   return (
-    <div
-      role="option"
-      aria-selected={selected}
-      data-inbox-thread={item.threadId}
-      className={cn(
-        "group relative flex cursor-pointer flex-col gap-1.5 border-b border-[var(--border-seam)] px-3 py-2.5 text-left transition-colors hover:bg-[var(--state-hover)]",
-        selected && "bg-[var(--state-active)]",
-      )}
-      onClick={onSelect}
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget) return;
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          onSelect();
-        }
-      }}
-      tabIndex={0}
-    >
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            {item.isPinned ? (
-              <span
-                className="inline-flex shrink-0 items-center gap-0.5 rounded bg-[var(--surface-raised)] px-1 py-0.5 text-[10px] font-medium text-muted-foreground"
-                title="Pinned thread"
-              >
-                <Icon name="Pin" className="size-2.5" aria-hidden />
-                Pinned
-              </span>
-            ) : null}
-            <span className="truncate text-[13px] font-medium text-foreground">{item.title}</span>
-          </div>
-          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--subtle-foreground)]">
-            <span className="truncate">{item.projectName}</span>
-            <span aria-hidden>·</span>
-            <span className="shrink-0 tabular-nums">{formatRelativeTime(item.latestAt)}</span>
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <Chip tone="pending" aria-label={`${item.unansweredCount} unanswered`}>
-            {item.unansweredCount}
-          </Chip>
-          <IconButton
-            icon="ArrowUpRight"
-            label={`Open thread ${item.title}`}
-            size={22}
-            onClick={(event) => {
-              event.stopPropagation();
-              onOpenThread();
-            }}
-          />
-        </div>
-      </div>
-      {item.previewQuestions.length > 0 ? (
-        <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-          {item.previewQuestions.slice(0, 2).map((title, idx) => (
-            <li
-              key={idx}
-              className="truncate text-[12px] text-muted-foreground"
-            >
-              · {title}
-            </li>
-          ))}
-          {item.unansweredCount > 2 ? (
-            <li className="text-[11px] text-[var(--subtle-foreground)]">
-              +{item.unansweredCount - 2} more
-            </li>
-          ) : null}
-        </ul>
-      ) : null}
+    <div className="relative border-b border-[var(--border-seam)]">
+      <button
+        type="button"
+        aria-current={selected ? "page" : undefined}
+        data-inbox-thread={item.threadId}
+        onClick={(event) => onSelect(event.detail === 0)}
+        className={cn(
+          "flex w-full cursor-pointer flex-col gap-1 px-3 py-2.5 text-left transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          selected && "@min-[700px]:bg-[var(--state-active)] @min-[700px]:shadow-[inset_2px_0_var(--warning-text)]",
+        )}
+      >
+        <span className="flex w-full items-center gap-1.5 pr-7">
+          {item.isPinned && (
+            <span className="shrink-0 text-muted-foreground" title="Pinned thread">
+              <Icon name="Pin" className="size-3" aria-hidden />
+              <span className="sr-only">Pinned</span>
+            </span>
+          )}
+          <span className="min-w-0 flex-1 truncate font-medium" title={item.title}>{item.title}</span>
+          <Chip tone="pending" aria-label={`${item.unansweredCount} unanswered`}>{item.unansweredCount}</Chip>
+        </span>
+        {item.previewQuestions.slice(0, 2).map((title, idx) => (
+          <span key={idx} className="w-full truncate text-xs text-muted-foreground" title={title}>
+            <span className="sr-only">Question {idx + 1}</span>{title}
+          </span>
+        ))}
+        <span className="flex w-full items-center gap-2 text-[11px] text-[var(--subtle-foreground)]">
+          <span className="min-w-0 flex-1 truncate">{item.projectName}</span>
+          <span className="shrink-0 tabular-nums">{formatRelativeTime(item.latestAt)}</span>
+        </span>
+      </button>
+      <IconButton
+        icon="ArrowUpRight"
+        label={`Open thread ${item.title}`}
+        className="absolute right-2 top-1.5"
+        onClick={onOpenThread}
+      />
     </div>
   );
 }
@@ -141,139 +108,138 @@ export function InboxPanel({ subPath }: PluginNavPanelProps) {
   const inbox = useQuery(inboxQuery(api));
 
   const routeThreadId = subPath ? safeDecodeSegment(subPath.split("/")[0] ?? "") : "";
-  const [localSelectedId, setLocalSelectedId] = useState<string>(routeThreadId);
-  const [mobileDetailOpen, setMobileDetailOpen] = useState<boolean>(Boolean(routeThreadId));
+  const [picked, setPicked] = useState(routeThreadId);
+  const [current, setCurrent] = useState(routeThreadId);
+  const list = useRef<HTMLElement>(null);
+  const detail = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    if (routeThreadId) {
-      setLocalSelectedId(routeThreadId);
-      setMobileDetailOpen(true);
-    } else {
-      setMobileDetailOpen(false);
-    }
+    setPicked(routeThreadId);
+    if (routeThreadId) setCurrent(routeThreadId);
   }, [routeThreadId]);
 
   const items = inbox.data?.items ?? [];
   const totalUnanswered = inbox.data?.totalUnanswered ?? 0;
+  const selectedItem = items.find((item) => item.threadId === current) ?? items[0];
+  const mobileDetailOpen = !!picked && picked === selectedItem?.threadId;
 
-  const selectedItem =
-    items.find((item) => item.threadId === localSelectedId) ?? items[0] ?? null;
+  // Keep the draft in view when realtime reorders the list. If the picked
+  // thread is resolved, go back to the list on narrow panels.
+  useEffect(() => {
+    if (!inbox.data || inbox.isFetching) return;
+    setCurrent(selectedItem?.threadId ?? "");
+    if (picked && picked !== selectedItem?.threadId) setPicked("");
+  }, [inbox.data, inbox.isFetching, picked, selectedItem?.threadId]);
 
-  const selectThread = (threadId: string) => {
-    setLocalSelectedId(threadId);
-    setMobileDetailOpen(true);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (mobileDetailOpen) detail.current?.querySelector("button")?.focus();
+    else if (wasOpen.current) list.current?.querySelector<HTMLButtonElement>("[aria-current]")?.focus();
+    wasOpen.current = mobileDetailOpen;
+  }, [mobileDetailOpen]);
+
+  const selectThread = (threadId: string, keyboard: boolean) => {
+    // Desktop shows both panes. Skip the remaining rows on keyboard activation.
+    if (keyboard) detail.current?.querySelector<HTMLButtonElement>('[aria-label="Open thread"]')?.focus();
+    setCurrent(threadId);
+    setPicked(threadId);
     nav.toPluginPanel("inbox", { subPath: threadId });
   };
 
   const backToList = () => {
-    setMobileDetailOpen(false);
+    setPicked("");
     nav.toPluginPanel("inbox", { subPath: "" });
   };
 
-  return (
-    <div className="flex h-full min-h-0 flex-col bg-background text-[13px] leading-[1.45] text-foreground">
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <Icon name="Mail" className="size-4 shrink-0" style={{ color: totalUnanswered > 0 ? ATTENTION_TINT : undefined }} aria-hidden />
-          <span className="truncate font-medium">Questions Inbox</span>
-          {totalUnanswered > 0 ? (
-            <Chip tone="pending">{totalUnanswered} open</Chip>
-          ) : inbox.data ? (
-            <Chip tone="done">All caught up</Chip>
-          ) : null}
-        </div>
-        <IconButton
-          icon="ArrowReloadHorizontal"
-          label="Refresh inbox"
-          size={26}
-          disabled={inbox.isFetching}
-          onClick={() => void client.invalidateQueries({ queryKey: queryKeys.inbox }, { cancelRefetch: false })}
-        />
-      </div>
+  const header = (
+    <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+      <h1 className="text-sm font-semibold">Inbox</h1>
+      {totalUnanswered > 0 && <Chip tone="pending">{totalUnanswered} open</Chip>}
+      <IconButton
+        icon="ArrowReloadHorizontal"
+        label="Refresh inbox"
+        className="ml-auto"
+        disabled={inbox.isFetching}
+        onClick={() => void client.invalidateQueries({ queryKey: queryKeys.inbox }, { cancelRefetch: false })}
+      />
+    </div>
+  );
 
+  return (
+    <div className="@container flex h-full min-h-0 flex-col overflow-hidden bg-background text-[13px] leading-[1.45] text-foreground">
+      {!selectedItem && header}
       {inbox.isLoading && !inbox.data ? (
         <InboxSkeleton />
       ) : inbox.isError && !inbox.data ? (
         <div role="alert" className="flex flex-col items-start gap-2 p-4 text-[13px]">
           <div className="text-[var(--destructive-text)]">
-            {inbox.error instanceof Error ? inbox.error.message : "Could not load the Questions inbox."}
+            {inbox.error instanceof Error ? inbox.error.message : "Could not load inbox."}
           </div>
-          <PanelButton small onClick={() => void inbox.refetch()}>
-            Retry
-          </PanelButton>
+          <PanelButton small onClick={() => void inbox.refetch()}>Retry</PanelButton>
         </div>
-      ) : items.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-1.5 p-6 text-center">
+      ) : !selectedItem ? (
+        <div role="status" className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
           <Icon name="CircleCheck" className="size-6 text-[var(--subtle-foreground)]" aria-hidden />
-          <div className="text-[14px] font-medium text-foreground">All caught up</div>
-          <Hint>No active threads have unanswered questions right now.</Hint>
+          <span className="text-sm font-medium">All caught up</span>
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <div
-            role="listbox"
+        <div className="flex min-h-0 flex-1">
+          <nav
+            ref={list}
             aria-label="Threads with open questions"
             className={cn(
-              "flex min-h-0 w-full shrink-0 flex-col overflow-y-auto border-r border-border md:w-[320px] lg:w-[360px]",
-              mobileDetailOpen && "hidden md:flex",
+              "min-h-0 w-full shrink-0 flex-col @min-[700px]:flex @min-[700px]:w-[clamp(17rem,30%,23rem)] @min-[700px]:border-r @min-[700px]:border-border",
+              mobileDetailOpen ? "hidden" : "flex",
             )}
           >
-            {items.map((item) => (
-              <InboxRow
-                key={item.threadId}
-                item={item}
-                selected={selectedItem?.threadId === item.threadId}
-                onSelect={() => selectThread(item.threadId)}
-                onOpenThread={() => nav.toThread(item.threadId)}
+            {header}
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-inbox-thread]"));
+                const index = rows.indexOf(event.target as HTMLButtonElement);
+                if (index < 0) return;
+                event.preventDefault();
+                rows[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+              }}
+            >
+              {items.map((item) => (
+                <InboxRow
+                  key={item.threadId}
+                  item={item}
+                  selected={selectedItem.threadId === item.threadId}
+                  onSelect={(keyboard) => selectThread(item.threadId, keyboard)}
+                  onOpenThread={() => nav.toThread(item.threadId)}
+                />
+              ))}
+            </div>
+          </nav>
+          <section ref={detail} aria-label="Answer questions"
+            className={cn("min-h-0 min-w-0 flex-1 flex-col @min-[700px]:flex", mobileDetailOpen ? "flex" : "hidden")}>
+            <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+              <IconButton
+                icon="ChevronLeft"
+                label="Back to inbox list"
+                size={28}
+                className="@min-[700px]:hidden"
+                onClick={backToList}
               />
-            ))}
-          </div>
-
-          <div
-            className={cn(
-              "flex min-h-0 min-w-0 flex-1 flex-col bg-background",
-              !mobileDetailOpen && "hidden md:flex",
-            )}
-          >
-            {selectedItem ? (
-              <>
-                <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <IconButton
-                      icon="ChevronLeft"
-                      label="Back to inbox list"
-                      size={22}
-                      className="md:hidden"
-                      onClick={backToList}
-                    />
-                    {selectedItem.isPinned ? (
-                      <Icon name="Pin" className="size-3 shrink-0 text-[var(--subtle-foreground)]" aria-hidden />
-                    ) : null}
-                    <div className="min-w-0">
-                      <div className="truncate text-[13px] font-medium text-foreground">
-                        {selectedItem.title}
-                      </div>
-                      <div className="truncate text-[11px] text-[var(--subtle-foreground)]">
-                        {selectedItem.projectName} · {selectedItem.unansweredCount} unanswered
-                      </div>
-                    </div>
-                  </div>
-                  <PanelButton small onClick={() => nav.toThread(selectedItem.threadId)}>
-                    <Icon name="ArrowUpRight" className="size-3.5" aria-hidden />
-                    Open thread
-                  </PanelButton>
+              <div className="min-w-0 flex-1">
+                <h2 className="truncate font-semibold" title={selectedItem.title}>{selectedItem.title}</h2>
+                <div className="flex items-center gap-1.5 text-[11px] text-[var(--subtle-foreground)]">
+                  <span className="truncate">{selectedItem.projectName}</span>
+                  <span className="shrink-0">· {selectedItem.unansweredCount} unanswered</span>
                 </div>
-                <div className="min-h-0 flex-1">
-                  <QuestionsPanel
-                    key={selectedItem.threadId}
-                    threadId={selectedItem.threadId}
-                    environment={null}
-                    params={null}
-                  />
-                </div>
-              </>
-            ) : null}
-          </div>
+              </div>
+              <PanelButton small aria-label="Open thread" onClick={() => nav.toThread(selectedItem.threadId)}>
+                <Icon name="ArrowUpRight" className="size-3.5" aria-hidden />
+                <span className="hidden @min-[440px]:inline">Open thread</span>
+              </PanelButton>
+            </div>
+            <div className="min-h-0 flex-1">
+              <QuestionsPanel key={selectedItem.threadId} inbox threadId={selectedItem.threadId} environment={null} params={null} />
+            </div>
+          </section>
         </div>
       )}
     </div>

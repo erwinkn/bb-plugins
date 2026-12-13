@@ -177,7 +177,7 @@ export function reportOutcome(outcome: SubmitOutcome) {
   }
 }
 
-export function QuestionsPanel({ threadId, params }: ExperimentalThreadActionTabProps) {
+export function QuestionsPanel({ threadId, params, inbox = false }: ExperimentalThreadActionTabProps & { inbox?: boolean }) {
   const controller = useQuestions(threadId);
   // `params.roundId` only comes from tabs persisted by an earlier version;
   // new opens carry the round through panel-navigation instead.
@@ -187,26 +187,30 @@ export function QuestionsPanel({ threadId, params }: ExperimentalThreadActionTab
   const knownRounds = useRef<Set<string> | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
 
-  // Default to the newest round; switch to a round that arrives while open.
+  // The inbox previews the newest unanswered round. A thread tab opens the latest round.
   useEffect(() => {
     if (controller.status !== "ready") return;
     const ids = new Set(controller.rounds.map((round) => round.id));
     const latest = controller.rounds[controller.rounds.length - 1];
     if (knownRounds.current === null) {
       knownRounds.current = ids;
-      if (tab === null && latest) setTab({ kind: "round", roundId: latest.id });
+      const open = inbox && [...controller.rounds].reverse().find((round) =>
+        round.questions.some((q) => controller.statusOf(q.id) !== "done"),
+      );
+      if (tab === null && latest) setTab({ kind: "round", roundId: open ? open.id : latest.id });
       return;
     }
     const fresh = controller.rounds.filter((round) => !knownRounds.current?.has(round.id));
     knownRounds.current = ids;
     const newest = fresh[fresh.length - 1];
     if (newest) setTab({ kind: "round", roundId: newest.id });
-  }, [controller.rounds, controller.status, tab]);
+  }, [controller.rounds, controller.status, tab, inbox]);
 
   // A round requested by the header or a message card, whether the request
   // arrived before this tab mounted or while it was already open. Declared
   // after the default-tab effect so its setTab is applied last and wins.
   useEffect(() => {
+    if (inbox) return;
     const take = () => {
       const roundId = takeRequestedRound(threadId);
       if (roundId !== null) setWanted(roundId);
@@ -214,7 +218,7 @@ export function QuestionsPanel({ threadId, params }: ExperimentalThreadActionTab
     const unsubscribe = subscribeRequestedRound(threadId, take);
     take();
     return unsubscribe;
-  }, [threadId]);
+  }, [threadId, inbox]);
   useEffect(() => {
     if (wanted === null || controller.status !== "ready") return;
     // A round the panel does not know yet may arrive with the next refresh
@@ -249,6 +253,9 @@ export function QuestionsPanel({ threadId, params }: ExperimentalThreadActionTab
 
   const activeRound = tab?.kind === "round" ? controller.rounds.find((round) => round.id === tab.roundId) ?? null : null;
   const openCount = controller.rounds.reduce((count, round) => count + round.questions.filter((question) => controller.statusOf(question.id) !== "done").length, 0);
+  const showDraft = !inbox || controller.draftStatus !== "saved" || controller.rounds.some(
+    (round) => round.questions.some((q) => controller.statusOf(q.id) === "draft"),
+  );
   const ready = activeRound !== null && canSubmitRound(activeRound, controller.answers);
 
   const onSubmit = async () => {
@@ -297,7 +304,7 @@ export function QuestionsPanel({ threadId, params }: ExperimentalThreadActionTab
           </button>
         </div>
       </div>
-      <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col overflow-auto">
+      <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain">
         {actionableFailures(controller.submissions).map((submission) => (
           <SubmissionNotice key={submission.id} controller={controller} submission={submission} />
         ))}
@@ -316,7 +323,7 @@ export function QuestionsPanel({ threadId, params }: ExperimentalThreadActionTab
         ) : null}
       </div>
       <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-t border-border py-1.5 pl-3 pr-2">
-        {controller.draftStatus !== "loading" && <Hint role="status">
+        {showDraft && controller.draftStatus !== "loading" && <Hint role="status">
           {controller.draftStatus === "saving" ? "Saving draft…"
             : controller.draftStatus === "conflict" ? "Draft conflict"
             : controller.draftStatus === "unsaved" ? "Draft not saved"

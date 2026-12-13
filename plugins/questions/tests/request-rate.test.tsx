@@ -69,7 +69,7 @@ describe("Questions Inbox request rate bounds", () => {
       { rpc },
     );
 
-    await waitFor(() => expect(rendered.getByText("No active threads have unanswered questions right now.")).toBeTruthy());
+    await waitFor(() => expect(rendered.getByText("All caught up")).toBeTruthy());
     // Mounting both InboxPanel and experimental_useBadge triggers exactly 1 RPC call.
     expect(inboxCalls).toBe(1);
 
