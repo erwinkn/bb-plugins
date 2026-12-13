@@ -25,10 +25,6 @@ const directory = () =>
       thr_w1: { title: "W219 Usage stats", projectId: "proj_bb" },
       thr_other: { title: "Side quest", projectId: "proj_side" },
     },
-    {
-      thr_coord: { initiativeId: "prj_1", initiativeName: "bb-plugins", member: "Coordinator" },
-      thr_w1: { initiativeId: "prj_1", initiativeName: "bb-plugins", member: "W219" },
-    },
     { proj_bb: "bb-plugins", proj_side: "side" },
   );
 
@@ -51,26 +47,22 @@ describe("buildPage", () => {
     ]);
     expect(page.breakdowns.model.map((row) => row.label)).toEqual(["Opus 5.5", "Sonnet 5.5", "Haiku 5.5", "GPT-6 Luna"]);
     expect(page.breakdowns.role.find((row) => row.id === "")?.label).toBe("Not linked");
-    // Projects and Initiatives are sums of their threads; requests outside any thread have neither.
+    // Projects are sums of their threads; requests outside any thread have none.
     expect(page.breakdowns.project.map((row) => [row.label, row.metrics.requests])).toEqual([
       ["bb-plugins", 19],
       ["side", 1],
       ["Unattributed", 7],
     ]);
-    expect(page.breakdowns.initiative.map((row) => [row.label, row.metrics.requests])).toEqual([
-      ["bb-plugins", 19],
-      ["No Initiative", 8],
-    ]);
-    expect(page.breakdowns.thread[0]).toMatchObject({ label: "W219 Usage stats", detail: "bb-plugins · W219" });
+    expect(page.breakdowns.thread[0]).toMatchObject({ label: "W219 Usage stats", detail: "bb-plugins" });
     expect(page.breakdowns.threadCount).toBe(4);
     expect(page.options.project.map((option) => option.label)).toEqual(["bb-plugins", "side", "Unattributed"]);
     expect(page.series.buckets).toHaveLength(24);
     expect(page.series.buckets[1]?.metrics.requests).toBe(15);
   });
 
-  it("turns a project or Initiative filter into the threads in it, and keeps the options unfiltered", async () => {
+  it("turns a project filter into the threads in it, and keeps the options unfiltered", async () => {
     const pooler = fakePooler(slices);
-    const page = await ok(buildPage(input({ filter: { project: "proj_bb", provider: "claude" } }), { pooler, directory: directory(), now: () => T0 + DAY }));
+    const page = await ok(buildPage(input({ filter: { project: "repo:proj_bb", provider: "claude" } }), { pooler, directory: directory(), now: () => T0 + DAY }));
     expect(pooler.calls).toHaveLength(2);
     expect(pooler.calls[1]?.filter).toEqual({ provider: ["claude"], thread: ["thr_coord", "thr_w1"] });
     expect(page.totals.requests).toBe(15);
@@ -79,8 +71,173 @@ describe("buildPage", () => {
     // "" is the requests outside any thread, and threads without a project.
     const unattributed = await ok(buildPage(input({ filter: { project: "" } }), { pooler, directory: directory(), now: () => T0 + DAY }));
     expect(unattributed.totals.requests).toBe(7);
-    const noInitiative = await ok(buildPage(input({ filter: { initiative: "" }, bucket: "day" }), { pooler, directory: directory(), now: () => T0 + DAY }));
-    expect(noInitiative.totals.requests).toBe(8);
+  });
+
+  it("rolls up cross-repo Drive Projects in By project, respecting threadProjects overrides and repo fallback", async () => {
+    const crossRepoSlices: Slice[] = [
+      { at: T0 + HOUR, thread: "thr_market", metrics: { requests: 10, inputEquivalent: 2_000 } },
+      { at: T0 + HOUR, thread: "thr_infra", metrics: { requests: 4, inputEquivalent: 1_000 } },
+      { at: T0 + HOUR, thread: "thr_coffre", metrics: { requests: 3, inputEquivalent: 500 } },
+      // Lives in an unassigned repo, but overridden into Equisafe via threadProjects.
+      { at: T0 + HOUR, thread: "thr_override", metrics: { requests: 2, inputEquivalent: 400 } },
+      // Lives in an unassigned repo with no override: falls back to its BB repo name.
+      { at: T0 + HOUR, thread: "thr_side", metrics: { requests: 5, inputEquivalent: 300 } },
+      // Unlinked request: Unattributed.
+      { at: T0 + HOUR, thread: null, metrics: { requests: 1, inputEquivalent: 100 } },
+    ];
+    const crossRepoDir = fakeDirectory(
+      {
+        thr_market: { title: "Market fix", projectId: "proj_market" },
+        thr_infra: { title: "Infra deploy", projectId: "proj_infra" },
+        thr_coffre: { title: "Coffre sync", projectId: "proj_coffre" },
+        thr_override: { title: "Moved thread", projectId: "proj_side" },
+        thr_side: { title: "Side task", projectId: "proj_side" },
+      },
+      {
+        proj_market: "equisafe-market",
+        proj_infra: "infra",
+        proj_coffre: "coffre",
+        proj_side: "side",
+      },
+      {
+        projects: [{ id: "equisafe", name: "Equisafe", repoIds: ["proj_market", "proj_infra", "proj_coffre"] }],
+        threadProjects: { thr_override: "equisafe" },
+      },
+    );
+    const pooler = fakePooler(crossRepoSlices);
+    const page = await ok(buildPage(input(), { pooler, directory: crossRepoDir, now: () => T0 + DAY }));
+    expect(page.breakdowns.project.map((row) => [row.id, row.label, row.metrics.requests])).toEqual([
+      ["drive:equisafe", "Equisafe", 19],
+      ["repo:proj_side", "side", 5],
+      ["", "Unattributed", 1],
+    ]);
+    expect(page.options.project.map((option) => [option.id, option.label])).toEqual([
+      ["drive:equisafe", "Equisafe"],
+      ["repo:proj_side", "side"],
+      ["", "Unattributed"],
+    ]);
+    expect(page.breakdowns.thread.find((row) => row.id === "thr_market")).toMatchObject({
+      label: "Market fix",
+      detail: "Equisafe · equisafe-market",
+    });
+    expect(page.breakdowns.thread.find((row) => row.id === "thr_side")).toMatchObject({
+      label: "Side task",
+      detail: "side",
+    });
+
+    // Filtering by the cross-repo Project includes its repos and overridden threads.
+    const filteredEquisafe = await ok(
+      buildPage(input({ filter: { project: "drive:equisafe" } }), { pooler, directory: crossRepoDir, now: () => T0 + DAY }),
+    );
+    expect(filteredEquisafe.totals.requests).toBe(19);
+    // Filtering by the unassigned repo excludes the thread overridden into Equisafe.
+    const filteredSide = await ok(
+      buildPage(input({ filter: { project: "repo:proj_side" } }), { pooler, directory: crossRepoDir, now: () => T0 + DAY }),
+    );
+    expect(filteredSide.totals.requests).toBe(5);
+  });
+
+  it("namespaces Drive Project IDs separately from unassigned BB repo IDs when they share the same raw id", async () => {
+    const collisionSlices: Slice[] = [
+      { at: T0 + HOUR, thread: "thr_in_drive", metrics: { requests: 6, inputEquivalent: 1_000 } },
+      { at: T0 + HOUR, thread: "thr_in_repo", metrics: { requests: 4, inputEquivalent: 500 } },
+    ];
+    const collisionDir = fakeDirectory(
+      {
+        thr_in_drive: { title: "Drive thread", projectId: "proj_member" },
+        thr_in_repo: { title: "Repo thread", projectId: "shared_id" },
+      },
+      {
+        proj_member: "member-repo",
+        shared_id: "BB Shared Repo",
+      },
+      {
+        // Same raw id ("shared_id") as the unassigned BB repo above.
+        projects: [{ id: "shared_id", name: "Drive Shared Project", repoIds: ["proj_member"] }],
+        threadProjects: {},
+      },
+    );
+    const pooler = fakePooler(collisionSlices);
+    const page = await ok(buildPage(input(), { pooler, directory: collisionDir, now: () => T0 + DAY }));
+    expect(page.breakdowns.project.map((row) => [row.id, row.label, row.metrics.requests])).toEqual([
+      ["drive:shared_id", "Drive Shared Project", 6],
+      ["repo:shared_id", "BB Shared Repo", 4],
+    ]);
+    expect(page.options.project.map((option) => [option.id, option.label])).toEqual([
+      ["repo:shared_id", "BB Shared Repo"],
+      ["drive:shared_id", "Drive Shared Project"],
+    ]);
+    expect(page.breakdowns.thread.find((row) => row.id === "thr_in_drive")?.detail).toBe("Drive Shared Project · member-repo");
+    expect(page.breakdowns.thread.find((row) => row.id === "thr_in_repo")?.detail).toBe("BB Shared Repo");
+
+    const onlyDrive = await ok(
+      buildPage(input({ filter: { project: "drive:shared_id" } }), { pooler, directory: collisionDir, now: () => T0 + DAY }),
+    );
+    expect(onlyDrive.totals.requests).toBe(6);
+    const onlyRepo = await ok(
+      buildPage(input({ filter: { project: "repo:shared_id" } }), { pooler, directory: collisionDir, now: () => T0 + DAY }),
+    );
+    expect(onlyRepo.totals.requests).toBe(4);
+  });
+
+  it("handles threadProjects edge cases: cross-project move, deleted project fallback, and null repo thread", async () => {
+    const edgeSlices: Slice[] = [
+      // Repo belongs to Alpha, overridden into Beta.
+      { at: T0 + HOUR, thread: "thr_moved", metrics: { requests: 5, inputEquivalent: 1_000 } },
+      // Repo belongs to Alpha, no override.
+      { at: T0 + HOUR, thread: "thr_alpha", metrics: { requests: 3, inputEquivalent: 800 } },
+      // Repo belongs to Alpha, override points to deleted/unknown Drive Project -> falls back to Alpha.
+      { at: T0 + HOUR, thread: "thr_stale_drive", metrics: { requests: 2, inputEquivalent: 600 } },
+      // Unassigned repo, override points to deleted/unknown Drive Project -> falls back to BB repo.
+      { at: T0 + HOUR, thread: "thr_stale_repo", metrics: { requests: 4, inputEquivalent: 400 } },
+      // Deleted thread (projectId: null) overridden into Beta -> attributed to Beta.
+      { at: T0 + HOUR, thread: "thr_deleted_override", metrics: { requests: 7, inputEquivalent: 200 } },
+    ];
+    const edgeDir = fakeDirectory(
+      {
+        thr_moved: { title: "Moved to Beta", projectId: "proj_a" },
+        thr_alpha: { title: "Stays in Alpha", projectId: "proj_a" },
+        thr_stale_drive: { title: "Stale override in Alpha repo", projectId: "proj_a" },
+        thr_stale_repo: { title: "Stale override in unassigned repo", projectId: "proj_solo" },
+        thr_deleted_override: { title: "Deleted thread", projectId: null, deleted: true },
+      },
+      {
+        proj_a: "alpha-repo",
+        proj_solo: "solo-repo",
+      },
+      {
+        projects: [
+          { id: "alpha", name: "Alpha", repoIds: ["proj_a"] },
+          { id: "beta", name: "Beta", repoIds: [] },
+        ],
+        threadProjects: {
+          thr_moved: "beta",
+          thr_stale_drive: "deleted_project",
+          thr_stale_repo: "deleted_project",
+          thr_deleted_override: "beta",
+        },
+      },
+    );
+    const pooler = fakePooler(edgeSlices);
+    const page = await ok(buildPage(input(), { pooler, directory: edgeDir, now: () => T0 + DAY }));
+    expect(page.breakdowns.project.map((row) => [row.id, row.label, row.metrics.requests])).toEqual([
+      ["drive:alpha", "Alpha", 5],
+      ["drive:beta", "Beta", 12],
+      ["repo:proj_solo", "solo-repo", 4],
+    ]);
+    expect(page.breakdowns.thread.find((row) => row.id === "thr_moved")?.detail).toBe("Beta · alpha-repo");
+    expect(page.breakdowns.thread.find((row) => row.id === "thr_stale_drive")?.detail).toBe("Alpha · alpha-repo");
+    expect(page.breakdowns.thread.find((row) => row.id === "thr_stale_repo")?.detail).toBe("solo-repo");
+    expect(page.breakdowns.thread.find((row) => row.id === "thr_deleted_override")?.detail).toBe("Beta");
+
+    const alphaOnly = await ok(
+      buildPage(input({ filter: { project: "drive:alpha" } }), { pooler, directory: edgeDir, now: () => T0 + DAY }),
+    );
+    expect(alphaOnly.totals.requests).toBe(5);
+    const betaOnly = await ok(
+      buildPage(input({ filter: { project: "drive:beta" } }), { pooler, directory: edgeDir, now: () => T0 + DAY }),
+    );
+    expect(betaOnly.totals.requests).toBe(12);
   });
 
   it("splits the series by a dimension's top values and folds the rest into Other", async () => {

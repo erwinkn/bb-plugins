@@ -16,7 +16,7 @@ One row of controls scopes everything below it:
   headline figure, the chart, the breakdowns' main column and share, what the
   breakdowns and the chart's top series rank by, and (for API price) the
   warming figures.
-- **Filters:** provider, model, account, role, project, Initiative. Clicking a
+- **Filters:** provider, model, account, role, project. Clicking a
   row in a breakdown table applies it as a filter; clicking a thread opens it.
 
 Every control is remembered in the browser (localStorage), so returning to the
@@ -33,8 +33,8 @@ Then:
 - **Usage over time (tokens, input-equivalents or API dollars):** stacked
   columns per hour or day, by token type, model, account, role or provider
   (top five, the rest as Other), switchable to requests. A cache hit-rate line sits under it on the same columns.
-- **Breakdowns:** by model, account, role, project, Initiative, provider, and
-  the top 30 threads with their project and Initiative member (W#). Each row
+- **Breakdowns:** by model, account, role, project, provider, and
+  the top 30 threads with their project and repo. Each row
   has requests, tokens, input-equivalents or API dollars and share, hit rate and cold rewrites.
 - **Cache and warming:** resumes after a cache entry expired, split into cold
   rewrites, rewrites a refresh avoided and entries warm without one; refresh
@@ -115,23 +115,25 @@ names. This plugin never opens the Pooler's database. The Pooler answers from
 an hourly rollup of its ledger (see the Pooler README, "Usage statistics"),
 so a 30-day page costs one index range scan.
 
-Names come from BB: thread titles and projects (`threads.get`,
-`projects.list`), and Initiatives and their members from the Initiatives
-plugin's read-only context routes. Both take seconds (BB answers thread reads
-one at a time, about 4,000 of them for 30 days; Initiative membership is about
-10,000 members), so they are cached in memory and a page only waits for names
-it has never had. Thread names are read again after ten minutes, Initiative
-membership after one, in the background: the page that finds them stale still
-gets the cached ones. A thread BB reports missing (404) is "Deleted thread";
-one BB could not answer for shows its id for that page and is asked again on
-the next. A failed membership read keeps the last one.
+Names come from BB and Drive: thread titles and repos (`threads.get`,
+`projects.list`), and cross-repo Projects from the Drive plugin's
+`listProjects` RPC. Thread reads take seconds (BB answers one at a time, about
+4,000 of them for 30 days), so both are cached in memory and a page only waits
+for names it has never had. Thread names are read again after ten minutes,
+cross-repo Projects after one, in the background: the page that finds them
+stale still gets the cached ones. A thread BB reports missing (404) is "Deleted
+thread"; one BB could not answer for shows its id for that page and is asked
+again on the next. A failed Drive read keeps the last one.
 
 The Pooler's three reads (`status.get`, `usage.stats`, `usage.quota`) start
 together.
 
 A page makes one `usage.stats` call when no filter is set, and two otherwise:
-the second, unfiltered, lists what each filter can choose. A project or
-Initiative filter becomes a thread filter, since the ledger has no projects.
+the second, unfiltered, lists what each filter can choose. A project filter
+becomes a thread filter, since the ledger has no projects; repos belonging to a
+Drive cross-repo Project roll up together under that Project (respecting
+per-thread overrides, and falling back to the BB repo name for unassigned
+repos).
 Every group is also read by model, so each row can be priced at its model's
 prices, and the total by kind too, so a refresh's cost can be told apart (the
 Pooler allows 3 dimensions per group). The server folds the rows back to the
@@ -184,7 +186,7 @@ bb plugin install path:/home/erwin/Code/bb-plugins/plugins/usage-stats --yes
 ```
 
 It needs the Account Pooler with the `usage.stats` and `usage.quota` RPCs;
-without it, the page says so. Initiatives is optional.
+without it, the page says so. Drive (`drive`) is optional.
 
 ## Charts
 

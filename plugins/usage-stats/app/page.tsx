@@ -40,7 +40,6 @@ const DIMENSION_LABELS: Record<FilterDimension, string> = {
   account: "Account",
   role: "Role",
   project: "Project",
-  initiative: "Initiative",
 };
 const MEASURE_LABELS: Record<Measure, string> = { tokens: "Tokens", cost: "Input-equivalent", dollars: "API price" };
 // How the page's measure reads: dollars as money, the others as counts.
@@ -643,7 +642,7 @@ function Body({
 }: {
   page: OkPage;
   loading: boolean;
-  // A filter that quota cannot follow (model, role, project, Initiative) is set.
+  // A filter that quota cannot follow (model, role, project) is set.
   accountWideQuota: boolean;
   metric: ChartMetric;
   setMetric: (metric: ChartMetric) => void;
@@ -694,7 +693,6 @@ function Body({
   const codex = page.breakdowns.provider.find((row) => row.id === "codex");
   const codexWithoutUsage = codex !== undefined && codex.metrics.withUsage < codex.metrics.requests / 2;
   const unlinked = page.breakdowns.thread.find((row) => row.id === "");
-  const initiatives = page.breakdowns.initiative.filter((row) => row.id !== "");
 
   // The Account Pooler is still building its rollup (a first start): what it has not counted yet
   // may fall in this range. The page asks again until it is done.
@@ -782,7 +780,6 @@ function Body({
         <BreakdownTable title="By account" rows={page.breakdowns.account} measure={measure} total={total} onSelect={select("account")} />
         <BreakdownTable title="By role" rows={page.breakdowns.role} measure={measure} total={total} onSelect={select("role")} />
         <BreakdownTable title="By project" rows={page.breakdowns.project} measure={measure} total={total} onSelect={select("project")} />
-        {initiatives.length === 0 ? null : <BreakdownTable title="By Initiative" rows={page.breakdowns.initiative} measure={measure} total={total} onSelect={select("initiative")} />}
         {page.breakdowns.provider.length < 2 ? null : <BreakdownTable title="By provider" rows={page.breakdowns.provider} measure={measure} total={total} onSelect={select("provider")} />}
         <BreakdownTable
           title="Top threads"

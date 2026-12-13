@@ -1,6 +1,6 @@
 // A fake Account Pooler that sums hand-written ledger slices the way usage.stats does, and a fake
 // directory, for building pages without BB.
-import type { Directory, Membership, ThreadInfo } from "../src/directory";
+import { EMPTY_DRIVE_PROJECTS, type Directory, type DriveProjects, type ThreadInfo } from "../src/directory";
 import type { PoolerMetrics } from "../src/model";
 import type { Pooler, PoolerQuota, PoolerStatsInput, PoolerStatsRow, PoolerStatus } from "../src/pooler";
 import { addMetrics, emptyMetrics } from "../src/shared";
@@ -99,8 +99,8 @@ export function fakePooler(
 
 export function fakeDirectory(
   threads: Record<string, Partial<ThreadInfo>>,
-  memberships: Record<string, Membership> = {},
   projects: Record<string, string> = {},
+  driveProjects: DriveProjects = EMPTY_DRIVE_PROJECTS,
 ): Directory & { asked: string[][] } {
   const asked: string[][] = [];
   return {
@@ -112,8 +112,8 @@ export function fakeDirectory(
     async projects() {
       return new Map(Object.entries(projects));
     },
-    async memberships() {
-      return new Map(Object.entries(memberships));
+    async driveProjects() {
+      return driveProjects;
     },
   };
 }

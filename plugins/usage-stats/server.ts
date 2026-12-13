@@ -1,5 +1,5 @@
-// Usage stats: the server reads the Account Pooler's ledger sums over RPC, names threads,
-// projects and Initiatives from BB, and hands the page one model per request.
+// Usage stats: the server reads the Account Pooler's ledger sums over RPC, names threads and
+// projects from BB and Drive, and hands the page one model per request.
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { bbDirectory } from "./src/directory";
 import { pageInputSchema, pageSchema } from "./src/model";

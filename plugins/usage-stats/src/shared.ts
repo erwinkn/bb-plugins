@@ -10,7 +10,6 @@ export const filterDimensions = [
   "account",
   "role",
   "project",
-  "initiative",
 ] as const;
 export type FilterDimension = (typeof filterDimensions)[number];
 

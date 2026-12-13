@@ -17,7 +17,7 @@ export const pageInputSchema = z
     split: z.enum(splits),
     // What breakdowns rank by, and the series' unit.
     measure: z.enum(measures),
-    // One value per dimension; "" is the unknown value (no model, no thread, no Initiative).
+    // One value per dimension; "" is the unknown value (no model, no thread, no project).
     filter: z.partialRecord(z.enum(filterDimensions), z.string().max(200)),
   })
   .strict()
@@ -83,7 +83,7 @@ const labelSchema = z.object({
   // The filter value: "" for the unknown value.
   id: z.string(),
   label: z.string(),
-  // A second line: the raw model id, a thread's project and role.
+  // A second line: the raw model id, a thread's project and repo.
   detail: z.string().nullable(),
 });
 export type Label = z.infer<typeof labelSchema>;
@@ -134,7 +134,6 @@ export const pageSchema = z.discriminatedUnion("status", [
       account: z.array(rowSchema),
       role: z.array(rowSchema),
       project: z.array(rowSchema),
-      initiative: z.array(rowSchema),
       // The top threads in the measure, and how many there are.
       thread: z.array(rowSchema),
       threadCount: z.number(),

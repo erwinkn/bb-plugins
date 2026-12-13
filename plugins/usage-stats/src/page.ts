@@ -1,5 +1,5 @@
 import { bucketEnd, bucketStarts } from "./calendar";
-import type { Directory, Membership, ThreadInfo } from "./directory";
+import { EMPTY_DRIVE_PROJECTS, type Directory, type DriveProjects, type ThreadInfo } from "./directory";
 import type { Label, Metrics, OkPage, Page, PageInput, Row } from "./model";
 import { addMetrics, amount, emptyMetrics, OTHER_ID, type FilterDimension, type Measure } from "./shared";
 import type { Pooler, PoolerDimension, PoolerQuota, PoolerStatsInput, PoolerStatsRow } from "./pooler";
@@ -7,8 +7,9 @@ import { priced } from "./prices";
 
 // Builds the Usage page from the Account Pooler's sums and BB's names. Every number comes from
 // one usage.stats call over the filtered slice; a second, unfiltered call lists what the filters
-// can choose from. Projects and Initiatives are not in the ledger: they come from each thread, so
-// their breakdowns are sums of thread rows, and their filters become thread filters.
+// can choose from. Projects are not in the ledger: they come from each thread and Drive's
+// cross-repo Projects, so the project breakdown is a sum of thread rows, and a project filter
+// becomes a thread filter.
 
 const TOP_THREADS = 30;
 const TOP_SERIES = 6;
@@ -67,12 +68,12 @@ export async function buildPage(input: PageInput, deps: PageDeps): Promise<Page>
     ? unfiltered.results
     : unfiltered.results.slice(2);
   const threadIds = (optionThreads ?? []).flatMap((row) => (row.key.thread ? [row.key.thread] : []));
-  const [threads, projects, memberships] = await Promise.all([
+  const [threads, projects, driveProjects] = await Promise.all([
     deps.directory.threads(threadIds),
     deps.directory.projects().catch(() => new Map<string, string>()),
-    deps.directory.memberships().catch(() => new Map<string, Membership>()),
+    deps.directory.driveProjects().catch(() => EMPTY_DRIVE_PROJECTS),
   ]);
-  const names = namer(status.accounts, threads, projects, memberships);
+  const names = namer(status.accounts, threads, projects, driveProjects);
 
   const filter: PoolerStatsInput["filter"] = {};
   for (const dimension of LEDGER_DIMENSIONS) {
@@ -80,15 +81,9 @@ export async function buildPage(input: PageInput, deps: PageDeps): Promise<Page>
     if (value !== undefined) filter[dimension] = [value === "" ? null : value];
   }
   const project = input.filter.project;
-  const initiative = input.filter.initiative;
-  if (project !== undefined || initiative !== undefined) {
+  if (project !== undefined) {
     // "" keeps the requests outside any thread with the threads outside any project.
-    const keep = [null, ...threadIds].filter(
-      (thread) =>
-        (project === undefined || names.projectOf(thread) === project) &&
-        (initiative === undefined || names.initiativeOf(thread) === initiative),
-    );
-    filter.thread = keep;
+    filter.thread = [null, ...threadIds].filter((thread) => names.projectOf(thread) === project);
   }
 
   const stats = filtered ? await pricedStats(deps.pooler, { ...range, bucket, filter, groups }) : unfiltered;
@@ -146,7 +141,6 @@ export async function buildPage(input: PageInput, deps: PageDeps): Promise<Page>
       account: ledgerRows("account", accounts),
       role: ledgerRows("role", roles),
       project: rows("project", sumBy(names.projectOf)),
-      initiative: rows("initiative", sumBy(names.initiativeOf)),
       thread: threadBreakdown.slice(0, TOP_THREADS),
       threadCount: threadBreakdown.length,
     },
@@ -156,7 +150,6 @@ export async function buildPage(input: PageInput, deps: PageDeps): Promise<Page>
       account: options("account", optionAccounts),
       role: options("role", optionRoles),
       project: derivedOptions(names.projectOf, "project"),
-      initiative: derivedOptions(names.initiativeOf, "initiative"),
     },
     quota: quota(input, await history, deps.now(), status.accounts, names),
   };
@@ -345,16 +338,43 @@ export function modelName(model: string): string {
   return model;
 }
 
+const DRIVE_PROJECT_PREFIX = "drive:";
+const REPO_PROJECT_PREFIX = "repo:";
+
 function namer(
   accounts: Awaited<ReturnType<Pooler["status"]>>["accounts"],
   threads: Map<string, ThreadInfo>,
   projects: Map<string, string>,
-  memberships: Map<string, Membership>,
+  driveProjects: DriveProjects,
 ) {
   const accountNames = new Map(accounts.map((account) => [account.id, account.email ?? account.label]));
-  const projectOf = (thread: string | null) => (thread === null ? "" : (threads.get(thread)?.projectId ?? ""));
-  const initiativeOf = (thread: string | null) => (thread === null ? "" : (memberships.get(thread)?.initiativeId ?? ""));
-  const initiativeNames = new Map([...memberships.values()].map((member) => [member.initiativeId, member.initiativeName]));
+  const driveProjectById = new Map(driveProjects.projects.map((project) => [project.id, project]));
+  const repoToDriveProject = new Map<string, string>();
+  for (const project of driveProjects.projects) {
+    for (const repoId of project.repoIds) repoToDriveProject.set(repoId, project.id);
+  }
+  const projectOf = (thread: string | null): string => {
+    if (thread === null) return "";
+    const override = driveProjects.threadProjects[thread];
+    if (override !== undefined && driveProjectById.has(override)) return `${DRIVE_PROJECT_PREFIX}${override}`;
+    const repoId = threads.get(thread)?.projectId ?? null;
+    if (repoId === null) return "";
+    const driveId = repoToDriveProject.get(repoId);
+    return driveId !== undefined ? `${DRIVE_PROJECT_PREFIX}${driveId}` : `${REPO_PROJECT_PREFIX}${repoId}`;
+  };
+  const projectName = (id: string): string | null => {
+    if (id === "") return null;
+    if (id.startsWith(DRIVE_PROJECT_PREFIX))
+      return driveProjectById.get(id.slice(DRIVE_PROJECT_PREFIX.length))?.name ?? null;
+    if (id.startsWith(REPO_PROJECT_PREFIX))
+      return projects.get(id.slice(REPO_PROJECT_PREFIX.length)) ?? null;
+    return projects.get(id) ?? null;
+  };
+  const rawProjectId = (id: string): string => {
+    if (id.startsWith(DRIVE_PROJECT_PREFIX)) return id.slice(DRIVE_PROJECT_PREFIX.length);
+    if (id.startsWith(REPO_PROJECT_PREFIX)) return id.slice(REPO_PROJECT_PREFIX.length);
+    return id;
+  };
   const label = (dimension: FilterDimension | "thread", id: string): Label => {
     switch (dimension) {
       case "provider":
@@ -368,23 +388,25 @@ function namer(
       case "role":
         return { id, label: id === "" ? "Not linked" : (ROLES[id] ?? id), detail: null };
       case "project":
-        return { id, label: id === "" ? "Unattributed" : (projects.get(id) ?? `Project ${id}`), detail: null };
-      case "initiative":
-        return { id, label: id === "" ? "No Initiative" : (initiativeNames.get(id) ?? id), detail: null };
+        return {
+          id,
+          label: id === "" ? "Unattributed" : (projectName(id) ?? `Project ${rawProjectId(id)}`),
+          detail: null,
+        };
       case "thread": {
         if (id === "") return { id, label: "Not linked to a thread", detail: "Helpers, titles and sessions the Pooler could not link" };
         const thread = threads.get(id);
-        const member = memberships.get(id);
-        const project = thread?.projectId == null ? null : (projects.get(thread.projectId) ?? null);
-        // The Initiative's name only when it differs from the project's.
-        const initiative =
-          member === undefined ? null : member.initiativeName.toLowerCase() === project?.toLowerCase() ? member.member : `${member.initiativeName} · ${member.member}`;
-        const detail = [project, initiative]
+        const resolvedName = projectName(projectOf(id));
+        const repoName = thread?.projectId == null ? null : (projects.get(thread.projectId) ?? null);
+        const detail = [
+          resolvedName,
+          repoName !== null && repoName.toLowerCase() !== resolvedName?.toLowerCase() ? repoName : null,
+        ]
           .filter((part) => part !== null)
           .join(" · ");
         return { id, label: thread?.title ?? id, detail: detail === "" ? null : detail };
       }
     }
   };
-  return { label, projectOf, initiativeOf };
+  return { label, projectOf };
 }

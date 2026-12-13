@@ -1,12 +1,26 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { z } from "zod";
 import { bbDirectory } from "../src/directory";
 
-afterEach(() => vi.unstubAllGlobals());
+interface CallRpcArgs {
+  pluginId: string;
+  method: string;
+  input: unknown;
+  outputSchema: z.ZodType<unknown>;
+  signal?: AbortSignal;
+}
 
-function fakeBb(token: () => Promise<{ token: string }>, flaky = { fail: false }) {
+function fakeBb(
+  callRpc: (args: CallRpcArgs) => Promise<unknown> = async () => ({
+    version: 1,
+    projects: [],
+    threadProjects: {},
+    threadAppearance: {},
+  }),
+  flaky = { fail: false },
+) {
   const gets: string[] = [];
   const bb = {
-    server: { loopbackBaseUrl: "http://bb.test" },
     sdk: {
       threads: {
         async get({ threadId }: { threadId: string }) {
@@ -17,7 +31,9 @@ function fakeBb(token: () => Promise<{ token: string }>, flaky = { fail: false }
         },
       },
       projects: { list: async () => [{ id: "proj_1", name: "bb-plugins" }] },
-      plugins: { token },
+      plugins: {
+        callRpc: async (args: CallRpcArgs) => args.outputSchema.parse(await callRpc(args)),
+      },
     },
   };
   return { bb: bb as unknown as Parameters<typeof bbDirectory>[0], gets };
@@ -26,7 +42,7 @@ function fakeBb(token: () => Promise<{ token: string }>, flaky = { fail: false }
 describe("bbDirectory", () => {
   it("names threads once per ten minutes, a missing one as deleted", async () => {
     let now = 0;
-    const { bb, gets } = fakeBb(async () => ({ token: "t" }));
+    const { bb, gets } = fakeBb();
     const directory = bbDirectory(bb, () => now);
     const first = await directory.threads(["thr_a", "thr_untitled", "thr_gone", "thr_a"]);
     expect([...first.entries()]).toEqual([
@@ -44,7 +60,7 @@ describe("bbDirectory", () => {
 
   it("does not take a failed lookup for a deletion, and asks again next time", async () => {
     const flaky = { fail: true };
-    const { bb, gets } = fakeBb(async () => ({ token: "t" }), flaky);
+    const { bb, gets } = fakeBb(undefined, flaky);
     const directory = bbDirectory(bb, () => 0);
     expect((await directory.threads(["thr_flaky"])).get("thr_flaky")).toEqual({ title: "thr_flaky", projectId: null, deleted: false });
     flaky.fail = false;
@@ -58,7 +74,6 @@ describe("bbDirectory", () => {
     const pending: Array<() => void> = [];
     const gets: string[] = [];
     const bb = {
-      server: { loopbackBaseUrl: "http://bb.test" },
       sdk: {
         threads: {
           get({ threadId }: { threadId: string }) {
@@ -83,7 +98,6 @@ describe("bbDirectory", () => {
 
   it("does not make a page wait on another page's unrelated reads", async () => {
     const bb = {
-      server: { loopbackBaseUrl: "http://bb.test" },
       sdk: {
         threads: {
           get({ threadId }: { threadId: string }) {
@@ -103,7 +117,6 @@ describe("bbDirectory", () => {
     let now = 0;
     let refreshing = false;
     const bb = {
-      server: { loopbackBaseUrl: "http://bb.test" },
       sdk: {
         threads: {
           get({ threadId }: { threadId: string }) {
@@ -124,66 +137,98 @@ describe("bbDirectory", () => {
     expect(names.get("thr_new")?.title).toBe("Title of thr_new");
   });
 
-  it("answers stale Initiative membership at once, and keeps it when a read fails", async () => {
-    let now = 0;
-    let respond: (url: string) => Promise<Response> = async (url) => {
-      const path = url.replace("http://bb.test/api/v1/plugins/initiatives/http/context/v1", "");
-      const body = path === "/initiatives"
-        ? { initiatives: [{ initiativeId: "prj_1", name: "bb-plugins" }] }
-        : { next: null, members: [{ threadId: "thr_a", kind: "coordinator", worker: null }] };
-      return new Response(JSON.stringify(body), { status: 200 });
-    };
-    let fetches = 0;
-    vi.stubGlobal("fetch", (url: string) => {
-      fetches++;
-      return respond(url);
+  it("reads cross-repo Projects from Drive via listProjects RPC", async () => {
+    const calls: Array<{ pluginId: string; method: string; input: unknown }> = [];
+    const { bb } = fakeBb(async (args) => {
+      calls.push({ pluginId: args.pluginId, method: args.method, input: args.input });
+      return {
+        version: 1,
+        projects: [
+          {
+            id: "equisafe",
+            name: "Equisafe",
+            color: "#3b82f6",
+            icon: "Building",
+            description: "Equisafe repos",
+            repoIds: ["proj_market", "proj_infra", "proj_coffre"],
+          },
+        ],
+        threadProjects: { thr_override: "equisafe" },
+        threadAppearance: { thr_override: { color: "#111111" } },
+      };
     });
-    const { bb } = fakeBb(async () => ({ token: "t" }));
-    const directory = bbDirectory(bb, () => now);
-    expect((await directory.memberships()).get("thr_a")?.member).toBe("Coordinator");
-    expect(fetches).toBe(2);
+    const driveProjects = await bbDirectory(bb).driveProjects();
+    expect(driveProjects).toEqual({
+      projects: [{ id: "equisafe", name: "Equisafe", repoIds: ["proj_market", "proj_infra", "proj_coffre"] }],
+      threadProjects: { thr_override: "equisafe" },
+    });
+    expect(calls).toEqual([{ pluginId: "drive", method: "listProjects", input: {} }]);
+  });
 
-    // Past the TTL the Initiatives plugin hangs: the page still gets its names now.
+  it("answers stale Drive projects at once, keeps them on failure, and backs off before retrying", async () => {
+    let now = 0;
+    let respond: () => Promise<unknown> = async () => ({
+      version: 1,
+      projects: [{ id: "equisafe", name: "Equisafe", repoIds: ["proj_market"] }],
+      threadProjects: {},
+      threadAppearance: {},
+    });
+    let calls = 0;
+    const { bb } = fakeBb(() => {
+      calls++;
+      return respond();
+    });
+    const directory = bbDirectory(bb, () => now);
+    expect((await directory.driveProjects()).projects).toEqual([
+      { id: "equisafe", name: "Equisafe", repoIds: ["proj_market"] },
+    ]);
+    expect(calls).toBe(1);
+
+    // Past the TTL Drive hangs: the page still gets cached projects now.
     const hung: Array<() => void> = [];
     respond = () => new Promise((_, reject) => hung.push(() => reject(new Error("timed out"))));
     now = 61_000;
-    expect((await directory.memberships()).get("thr_a")?.member).toBe("Coordinator");
-    expect((await directory.memberships()).get("thr_a")?.member).toBe("Coordinator");
-    expect(fetches).toBe(3);
-    // The read fails: what was known stays, and is read again on the next call.
+    expect((await directory.driveProjects()).projects[0]?.name).toBe("Equisafe");
+    expect((await directory.driveProjects()).projects[0]?.name).toBe("Equisafe");
+    expect(calls).toBe(2);
+    // The read fails: what was known stays, and rapid polls during the 30 s cooldown do not hammer Drive.
     hung.shift()!();
-    await vi.waitFor(async () => {
-      expect((await directory.memberships()).get("thr_a")?.member).toBe("Coordinator");
-      expect(fetches).toBe(4);
-    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    now = 64_000;
+    expect((await directory.driveProjects()).projects[0]?.name).toBe("Equisafe");
+    expect(calls).toBe(2);
+    // Past the 30 s cooldown it retries in the background.
+    now = 92_000;
+    expect((await directory.driveProjects()).projects[0]?.name).toBe("Equisafe");
+    expect(calls).toBe(3);
   });
 
-  it("reads every Initiative's members, page by page, with the Initiatives token", async () => {
-    const urls: string[] = [];
-    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-      urls.push(url);
-      expect((init.headers as Record<string, string>)["x-bb-plugin-token"]).toBe("secret");
-      const path = url.replace("http://bb.test/api/v1/plugins/initiatives/http/context/v1", "");
-      const body = path === "/initiatives"
-        ? { version: 1, initiatives: [{ initiativeId: "prj_1", name: "bb-plugins", paused: false }] }
-        : path.includes("after=thr_b")
-          ? { version: 1, next: null, members: [{ threadId: "thr_w", kind: "worker", worker: "W219", role: "work" }] }
-          : { version: 1, next: "thr_b", members: [{ threadId: "thr_a", kind: "coordinator", worker: null, role: "coordinator" }] };
-      return new Response(JSON.stringify(body), { status: 200 });
-    });
-    const { bb } = fakeBb(async () => ({ token: "secret" }));
-    const memberships = await bbDirectory(bb).memberships();
-    expect([...memberships.entries()]).toEqual([
-      ["thr_a", { initiativeId: "prj_1", initiativeName: "bb-plugins", member: "Coordinator" }],
-      ["thr_w", { initiativeId: "prj_1", initiativeName: "bb-plugins", member: "W219" }],
-    ]);
-    expect(urls).toHaveLength(3);
-  });
-
-  it("has no Initiatives without the plugin", async () => {
+  it("returns empty Drive projects and backs off when Drive is not installed or sends an empty id", async () => {
+    let now = 0;
+    let calls = 0;
     const { bb } = fakeBb(async () => {
-      throw new Error('Plugin "initiatives" is not installed.');
+      calls++;
+      throw new Error('Plugin "drive" is not installed.');
     });
-    expect((await bbDirectory(bb).memberships()).size).toBe(0);
+    const directory = bbDirectory(bb, () => now);
+    expect(await directory.driveProjects()).toEqual({ projects: [], threadProjects: {} });
+    expect(calls).toBe(1);
+    // Polls inside the 30 s cooldown do not retry immediately.
+    now = 3_000;
+    expect(await directory.driveProjects()).toEqual({ projects: [], threadProjects: {} });
+    expect(calls).toBe(1);
+    // Past the cooldown it retries.
+    now = 31_000;
+    expect(await directory.driveProjects()).toEqual({ projects: [], threadProjects: {} });
+    expect(calls).toBe(2);
+
+    // An empty Drive project id is rejected by the schema so it can never collide with Unattributed ("").
+    const { bb: badBb } = fakeBb(async () => ({
+      version: 1,
+      projects: [{ id: "", name: "Bad", repoIds: ["proj_1"] }],
+      threadProjects: {},
+      threadAppearance: {},
+    }));
+    expect(await bbDirectory(badBb).driveProjects()).toEqual({ projects: [], threadProjects: {} });
   });
 });

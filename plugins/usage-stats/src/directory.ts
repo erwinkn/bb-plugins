@@ -1,18 +1,16 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
-// Names for the ids in the ledger: thread titles and projects from BB, Initiatives and their
-// members from the Initiatives plugin's read-only context routes. Cached in memory: a page asks
-// for every thread of its range, and a thread's title, project and Initiative rarely change.
-// Both reads take seconds (BB answers one thread at a time, ~1.5 ms each, 4,000 for 30 days; the
-// Initiatives plugin pages ~10,000 members), so a page waits only for names it has never had:
-// past their TTL, cached names answer at once and are read again in the background.
+// Names for the ids in the ledger: thread titles and repos from BB, and cross-repo Projects from
+// the Drive plugin's read-only `listProjects` RPC. Cached in memory: a page asks for every thread
+// of its range, and a thread's title, repo and cross-repo Project rarely change. Past their TTL,
+// cached names answer at once and are read again in the background.
 
 const THREAD_TTL_MS = 10 * 60_000;
-const INITIATIVES_TTL_MS = 60_000;
+const DRIVE_PROJECTS_TTL_MS = 60_000;
+const DRIVE_PROJECTS_RETRY_MS = 30_000;
 const CONCURRENCY = 8;
-const INITIATIVES_PLUGIN_ID = "initiatives";
-const CONTEXT_PATH = "/api/v1/plugins/initiatives/http/context/v1";
+const DRIVE_PLUGIN_ID = "drive";
 const MAX_CACHED_THREADS = 20_000;
 
 export interface ThreadInfo {
@@ -21,49 +19,59 @@ export interface ThreadInfo {
   deleted: boolean;
 }
 
-export interface Membership {
-  initiativeId: string;
-  initiativeName: string;
-  // "Coordinator", "W219", "Ad hoc".
-  member: string;
+export interface DriveProject {
+  id: string;
+  name: string;
+  repoIds: string[];
 }
+
+export interface DriveProjects {
+  projects: DriveProject[];
+  threadProjects: Record<string, string>;
+}
+
+export const EMPTY_DRIVE_PROJECTS: DriveProjects = {
+  projects: [],
+  threadProjects: {},
+};
 
 export interface Directory {
   // Every requested id has an entry: "Deleted thread" when BB says it is gone, its id when BB could
   // not answer (not cached).
   threads(ids: string[]): Promise<Map<string, ThreadInfo>>;
+  // BB repo/project id → name.
   projects(): Promise<Map<string, string>>;
-  // Thread id → its Initiative, for every Initiative's members. Empty without the plugin.
-  memberships(): Promise<Map<string, Membership>>;
+  // Cross-repo Projects and per-thread overrides from Drive. Empty without the plugin.
+  driveProjects(): Promise<DriveProjects>;
 }
 
-const initiativesSchema = z.object({
-  initiatives: z.array(z.object({ initiativeId: z.string(), name: z.string() })),
-});
-const membersSchema = z.object({
-  next: z.string().nullable(),
-  members: z.array(
-    z.object({
-      threadId: z.string(),
-      kind: z.string(),
-      // "W219" for a worker.
-      worker: z.string().nullable().optional(),
-    }),
-  ),
+const driveProjectSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  color: z.string().optional(),
+  icon: z.string().optional(),
+  description: z.string().optional(),
+  repoIds: z.array(z.string()),
 });
 
-function memberLabel(member: z.infer<typeof membersSchema>["members"][number]): string {
-  if (member.kind === "coordinator") return "Coordinator";
-  if (member.worker) return member.worker;
-  return member.kind === "adhoc" ? "Ad hoc" : member.kind;
-}
+const driveProjectsSchema = z.object({
+  version: z.literal(1),
+  projects: z.array(driveProjectSchema),
+  threadProjects: z.record(z.string(), z.string()),
+  threadAppearance: z
+    .record(
+      z.string(),
+      z.object({ color: z.string().optional(), icon: z.string().optional() }),
+    )
+    .optional(),
+});
 
-export function bbDirectory(bb: Pick<BbPluginApi, "sdk" | "server">, now = Date.now): Directory {
+export function bbDirectory(bb: Pick<BbPluginApi, "sdk">, now = Date.now): Directory {
   const threads = new Map<string, { info: ThreadInfo; at: number }>();
   // The stale threads being read again in the background.
   const refreshing = new Set<string>();
-  let memberships: { at: number; value: Map<string, Membership> } | null = null;
-  let readingMemberships: Promise<Map<string, Membership>> | null = null;
+  let driveProjects: { at: number; retryAfterMs: number; value: DriveProjects } | null = null;
+  let readingDriveProjects: Promise<DriveProjects> | null = null;
 
   // null when BB could not answer: the thread keeps the name it had (none, for this page, if it
   // had none) and is asked again next time. Only a 404 proves it deleted.
@@ -82,45 +90,25 @@ export function bbDirectory(bb: Pick<BbPluginApi, "sdk" | "server">, now = Date.
     }
   }
 
-  // complete is false when a read failed: what was read stays, the rest has no Initiative.
-  async function readInitiatives(): Promise<{ value: Map<string, Membership>; complete: boolean }> {
-    const value = new Map<string, Membership>();
-    let token: string;
+  async function fetchDriveProjects(): Promise<{ value: DriveProjects; ok: boolean }> {
     try {
-      token = (await bb.sdk.plugins.token({ pluginId: INITIATIVES_PLUGIN_ID })).token;
-    } catch {
-      // No Initiatives plugin: no Initiatives.
-      return { value, complete: true };
-    }
-    const get = async <T>(path: string, schema: z.ZodType<T>): Promise<T> => {
-      const response = await fetch(`${bb.server.loopbackBaseUrl}${CONTEXT_PATH}${path}`, {
-        headers: { "x-bb-plugin-token": token, accept: "application/json" },
+      const response = await bb.sdk.plugins.callRpc({
+        pluginId: DRIVE_PLUGIN_ID,
+        method: "listProjects",
+        input: {},
+        outputSchema: driveProjectsSchema,
         signal: AbortSignal.timeout(5_000),
       });
-      if (!response.ok) throw new Error(`Initiatives answered ${response.status}`);
-      return schema.parse(await response.json());
-    };
-    try {
-      const { initiatives } = await get("/initiatives", initiativesSchema);
-      for (const initiative of initiatives) {
-        let after: string | null = null;
-        do {
-          const query = new URLSearchParams({ initiativeId: initiative.initiativeId, limit: "500" });
-          if (after !== null) query.set("after", after);
-          const page = await get(`/members?${query}`, membersSchema);
-          for (const member of page.members)
-            value.set(member.threadId, {
-              initiativeId: initiative.initiativeId,
-              initiativeName: initiative.name,
-              member: memberLabel(member),
-            });
-          after = page.next;
-        } while (after !== null);
-      }
+      return {
+        value: {
+          projects: response.projects.map(({ id, name, repoIds }) => ({ id, name, repoIds })),
+          threadProjects: response.threadProjects,
+        },
+        ok: true,
+      };
     } catch {
-      return { value, complete: false };
+      return { value: EMPTY_DRIVE_PROJECTS, ok: false };
     }
-    return { value, complete: true };
   }
 
   // Reads ids CONCURRENCY at a time. A failed read leaves the cache as it was: unnamed, or named as
@@ -144,18 +132,21 @@ export function bbDirectory(bb: Pick<BbPluginApi, "sdk" | "server">, now = Date.
     }
   }
 
-  function readMemberships(): Promise<Map<string, Membership>> {
-    readingMemberships ??= readInitiatives()
-      .then(({ value, complete }) => {
-        // An incomplete read stands in only for nothing, and is read again on the next call.
-        if (complete) memberships = { at: now(), value };
-        else if (memberships === null) memberships = { at: -Infinity, value };
-        return memberships?.value ?? value;
+  function readDriveProjects(): Promise<DriveProjects> {
+    readingDriveProjects ??= fetchDriveProjects()
+      .then(({ value, ok }) => {
+        // On failure, keep any known data and back off before retrying so rapid polls don't hammer Drive.
+        driveProjects = {
+          at: now(),
+          retryAfterMs: ok ? DRIVE_PROJECTS_TTL_MS : DRIVE_PROJECTS_RETRY_MS,
+          value: ok ? value : (driveProjects?.value ?? value),
+        };
+        return driveProjects.value;
       })
       .finally(() => {
-        readingMemberships = null;
+        readingDriveProjects = null;
       });
-    return readingMemberships;
+    return readingDriveProjects;
   }
 
   return {
@@ -182,10 +173,10 @@ export function bbDirectory(bb: Pick<BbPluginApi, "sdk" | "server">, now = Date.
       const projects = await bb.sdk.projects.list({ includePersonal: true });
       return new Map(projects.map((project) => [project.id, project.name]));
     },
-    async memberships() {
-      if (memberships === null) return readMemberships();
-      if (now() - memberships.at > INITIATIVES_TTL_MS) void readMemberships();
-      return memberships.value;
+    async driveProjects() {
+      if (driveProjects === null) return readDriveProjects();
+      if (now() - driveProjects.at > driveProjects.retryAfterMs) void readDriveProjects();
+      return driveProjects.value;
     },
   };
 }
