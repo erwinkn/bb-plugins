@@ -108,11 +108,7 @@ function touch(target: Element, type: string, pointerType = "touch") {
 }
 beforeEach(() => {
   localStorage.clear();
-  // These tests read the thread list, grouped by status.
-  updateState(() => ({
-    ...parseState(null),
-    listing: { ...parseState(null).listing, groupBy: "status" },
-  }));
+  updateState(() => parseState(null));
   vi.clearAllMocks();
   coreAction.mockClear();
   renameOverride.handler = null;
@@ -182,101 +178,79 @@ describe("activity sidebar", () => {
     expect(slot.inspection.navigateCalls).toEqual([]);
     expect(document.activeElement).toBe(slot.container.querySelector('[data-sidebar-thread-id="working"]'));
   });
-  it.each(["status", "project"] as const)(
-    "keeps pins first in %s view, including children and filtered statuses",
-    (groupBy) => {
-      updateState((state) => ({ ...state, listing: { ...state.listing, groupBy }, hidden: ["done"] }));
-      const slot = renderSlot(app.threadLists[0], props, {
-        sidebarThreads: {
-          projects,
-          threads: [
-            thread({ id: "parent", indicator: "runtime" }),
-            thread({
-              id: "pin-child",
-              parentThreadId: "parent",
-              isPinned: true,
-              updatedAt: 300,
-            }),
-            thread({
-              id: "pin-parent",
-              projectId: "project-2",
-              isPinned: true,
-              updatedAt: 200,
-            }),
-            thread({
-              id: "child",
-              parentThreadId: "pin-parent",
-              isUnread: true,
-            }),
-            thread({ id: "archived-pin", isPinned: true, isArchived: true }),
-          ],
-        },
-      });
-      expect(groupRegions(slot)[0].getAttribute("aria-label")).toBe(
-        groupBy === "project" ? "One" : "Pinned",
-      );
-      expandChildren(slot);
-      const pins = slot.getAllByRole("list", { name: "Pinned threads" });
-      expect(
-        pins.flatMap((list) => Array.from(list.querySelectorAll("[data-sidebar-thread-id]"),
-          (row) => row.getAttribute("data-sidebar-thread-id"))),
-      ).toEqual(["pin-child", "pin-parent", "child"]);
-      expect(
-        slot.container.querySelectorAll("[data-sidebar-thread-id]"),
-      ).toHaveLength(4);
-      expect(
-        slot.container.querySelector('[data-sidebar-thread-id="child"]'),
-      ).not.toBeNull();
-      act(() =>
-        updateState((state) => ({
-          ...state,
-          listing: {
-            ...state.listing,
-            groupBy: groupBy === "status" ? "project" : "status",
-          },
-        })),
-      );
-      expect(groupRegions(slot)[0].getAttribute("aria-label")).toBe(
-        groupBy === "project" ? "Pinned" : "One",
-      );
-    },
-  );
+  it("keeps pins first, including independently pinned children", () => {
+    const slot = renderSlot(app.threadLists[0], props, {
+      sidebarThreads: {
+        projects,
+        threads: [
+          thread({ id: "parent", indicator: "runtime" }),
+          thread({
+            id: "pin-child",
+            parentThreadId: "parent",
+            isPinned: true,
+            updatedAt: 300,
+          }),
+          thread({
+            id: "pin-parent",
+            projectId: "project-2",
+            isPinned: true,
+            updatedAt: 200,
+          }),
+          thread({
+            id: "child",
+            parentThreadId: "pin-parent",
+            isUnread: true,
+          }),
+          thread({ id: "archived-pin", isPinned: true, isArchived: true }),
+        ],
+      },
+    });
+    expect(groupRegions(slot)[0].getAttribute("aria-label")).toBe("One");
+    expandChildren(slot);
+    const pins = slot.getAllByRole("list", { name: "Pinned threads" });
+    expect(
+      pins.flatMap((list) => Array.from(list.querySelectorAll("[data-sidebar-thread-id]"),
+        (row) => row.getAttribute("data-sidebar-thread-id"))),
+    ).toEqual(["pin-child", "pin-parent", "child"]);
+    expect(
+      slot.container.querySelectorAll("[data-sidebar-thread-id]"),
+    ).toHaveLength(4);
+    expect(
+      slot.container.querySelector('[data-sidebar-thread-id="child"]'),
+    ).not.toBeNull();
+  });
 
-  it.each(["status", "project"] as const)(
-    "keeps a pinned family together across filters and pin changes in %s view",
-    (groupBy) => {
-      updateState((state) => ({ ...state, listing: { ...state.listing, groupBy }, hidden: ["done", "working"] }));
-      const threads = [
-        thread({ id: "grandchild", parentThreadId: "child", isPinned: true }),
-        thread({ id: "child", title: "child", parentThreadId: "pin", projectId: "project-2", indicator: "runtime" }),
-        thread({ id: "pin", title: "pin", isPinned: true }),
-        thread({ id: "archived-child", parentThreadId: "pin", isArchived: true }),
-        thread({ id: "other", isUnread: true }),
-      ];
-      const slot = renderSlot(app.threadLists[0], props, {
-        sidebarThreads: { projects, threads },
-      });
-      const pins = slot.getByRole("list", { name: "Pinned threads" });
-      const rowIds = (element: Element) => Array.from(
-        element.querySelectorAll("[data-sidebar-thread-id]"),
-        (row) => row.getAttribute("data-sidebar-thread-id"),
-      );
-      expect(rowIds(pins)).toEqual(["grandchild", "pin"]);
-      expandChildren(slot);
-      expect(rowIds(pins)).toEqual(["grandchild", "pin", "child"]);
-      expect(within(pins).getByRole("img", { name: "Working" })).toBeTruthy();
-      expect(rowIds(slot.container).sort()).toEqual(["child", "grandchild", "other", "pin"]);
-      expect(within(pins).getByRole("list", { name: "Children of pin" })).toBeTruthy();
-      expect(within(pins).queryByRole("list", { name: "Descendants of child" })).toBeNull();
+  it("keeps a pinned family together across pin changes", () => {
+    const threads = [
+      thread({ id: "grandchild", parentThreadId: "child", isPinned: true }),
+      thread({ id: "child", title: "child", parentThreadId: "pin", projectId: "project-2", indicator: "runtime" }),
+      thread({ id: "pin", title: "pin", isPinned: true }),
+      thread({ id: "archived-child", parentThreadId: "pin", isArchived: true }),
+      thread({ id: "other", isUnread: true }),
+    ];
+    const slot = renderSlot(app.threadLists[0], props, {
+      sidebarThreads: { projects, threads },
+    });
+    const pins = slot.getByRole("list", { name: "Pinned threads" });
+    const rowIds = (element: Element) => Array.from(
+      element.querySelectorAll("[data-sidebar-thread-id]"),
+      (row) => row.getAttribute("data-sidebar-thread-id"),
+    );
+    expect(rowIds(pins)).toEqual(["grandchild", "pin"]);
+    expandChildren(slot);
+    expect(rowIds(pins)).toEqual(["grandchild", "pin", "child"]);
+    expect(within(pins).getByRole("img", { name: "Working" })).toBeTruthy();
+    expect(rowIds(slot.container).sort()).toEqual(["child", "grandchild", "other", "pin"]);
+    expect(within(pins).getByRole("list", { name: "Children of pin" })).toBeTruthy();
+    expect(within(pins).queryByRole("list", { name: "Descendants of child" })).toBeNull();
 
-      // Unpin the ancestor: the independently pinned grandchild stays visible.
-      threads[2] = { ...threads[2], isPinned: false };
-      const Component = app.threadLists[0].component;
-      slot.rerender(<Component {...props} />);
-      expect(rowIds(slot.getByRole("list", { name: "Pinned threads" }))).toEqual(["grandchild"]);
-      expect(rowIds(slot.container).sort()).toEqual(["grandchild", "other"]);
-    },
-  );
+    // Unpin the ancestor: the independently pinned grandchild stays visible.
+    threads[2] = { ...threads[2], isPinned: false };
+    const Component = app.threadLists[0].component;
+    slot.rerender(<Component {...props} />);
+    expect(rowIds(slot.getByRole("list", { name: "Pinned threads" }))).toEqual(["grandchild"]);
+    expect(rowIds(slot.container).sort()).toEqual(["grandchild", "other", "pin"]);
+  });
 
   it("hides the pinned section when there are no pins", () => {
     const slot = mount();
@@ -286,7 +260,6 @@ describe("activity sidebar", () => {
   it("keeps BB list order with No project last, above Archived, in Project view", async () => {
     updateState((state) => ({
       ...state,
-      listing: { ...state.listing, groupBy: "project" },
       showArchives: true,
     }));
     const slot = renderSlot(app.threadLists[0], props, {
@@ -311,7 +284,6 @@ describe("activity sidebar", () => {
   });
 
   it("uses a single-line row under No project", () => {
-    updateState((state) => ({ ...state, listing: { ...state.listing, groupBy: "project" } }));
     const environment = {
       id: "env",
       name: "Local",
@@ -398,60 +370,55 @@ describe("activity sidebar", () => {
         .showArchives,
     ).toBe(false);
   });
-  it.each(["status", "project"] as const)(
-    "browses and restores archives in %s view",
-    async (groupBy) => {
-      updateState((state) => ({
-        ...state,
-        listing: { ...state.listing, groupBy },
-        hidden: ["done"],
-        showArchives: true,
-      }));
-      const restore = vi.fn(async () => ({ ok: true }));
-      const slot = renderSlot(app.threadLists[0], props, {
-        sidebarThreads: { projects, threads: [] },
-        rpc: { listArchived: async () => archiveRows, restoreThread: restore },
-      });
-      await waitFor(() =>
-        expect(slot.getAllByRole("button", { name: "Archived" })).toHaveLength(
-          1,
-        ),
-      );
-      expect(slot.queryByText("Old thread 0")).toBeNull();
-      expect(slot.queryByText("No matching threads.")).toBeNull();
-      fireEvent.click(slot.getByRole("button", { name: "Archived" }));
-      expect(slot.getByText("Old thread 0")).toBeTruthy();
-      expect(slot.getByText("Old thread 1")).toBeTruthy();
-      const target = slot.container.querySelector(
-        '[data-sidebar-thread-id="old-0"]',
-      )!;
-      const marker = within(target as HTMLElement).getByRole("img", { name: "Archived" });
-      expect(
-        marker.querySelector("[data-icon]")?.getAttribute("aria-hidden"),
-      ).toBe("true");
-      // The title follows the dot on archived rows too.
-      expect(marker.parentElement?.parentElement?.children[1]?.textContent).toBe("Old thread 0");
-      fireEvent.click(target);
-      expect(slot.inspection.navigateCalls).toContainEqual({
-        method: "toThread",
-        threadId: "old-0",
-      });
-      fireEvent.contextMenu(target);
-      expect(
-        slot.getAllByRole("menuitem").map((item) => item.textContent),
-      ).toEqual(["Restore"]);
-      fireEvent.click(slot.getByRole("menuitem", { name: "Restore" }));
-      await waitFor(() =>
-        expect(restore).toHaveBeenCalledWith({ threadId: "old-0" }),
-      );
-      expect(
-        parseState(localStorage.getItem("bb-plugin-sidebar:v1"))
-          .expandedArchives,
-      ).toEqual(["archive"]);
-      fireEvent.click(slot.getByRole("button", { name: "Archived" }));
-      expect(slot.queryByText("Old thread 0")).toBeNull();
-    },
-  );
+  it("browses and restores archives", async () => {
+    updateState((state) => ({
+      ...state,
+      showArchives: true,
+    }));
+    const restore = vi.fn(async () => ({ ok: true }));
+    const slot = renderSlot(app.threadLists[0], props, {
+      sidebarThreads: { projects, threads: [] },
+      rpc: { listArchived: async () => archiveRows, restoreThread: restore },
+    });
+    await waitFor(() =>
+      expect(slot.getAllByRole("button", { name: "Archived" })).toHaveLength(
+        1,
+      ),
+    );
+    expect(slot.queryByText("Old thread 0")).toBeNull();
+    expect(slot.queryByText("No threads.")).toBeNull();
+    fireEvent.click(slot.getByRole("button", { name: "Archived" }));
+    expect(slot.getByText("Old thread 0")).toBeTruthy();
+    expect(slot.getByText("Old thread 1")).toBeTruthy();
+    const target = slot.container.querySelector(
+      '[data-sidebar-thread-id="old-0"]',
+    )!;
+    const marker = within(target as HTMLElement).getByRole("img", { name: "Archived" });
+    expect(
+      marker.querySelector("[data-icon]")?.getAttribute("aria-hidden"),
+    ).toBe("true");
+    // The title follows the dot on archived rows too.
+    expect(marker.parentElement?.parentElement?.children[1]?.textContent).toBe("Old thread 0");
+    fireEvent.click(target);
+    expect(slot.inspection.navigateCalls).toContainEqual({
+      method: "toThread",
+      threadId: "old-0",
+    });
+    fireEvent.contextMenu(target);
+    expect(
+      slot.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual(["Restore"]);
+    fireEvent.click(slot.getByRole("menuitem", { name: "Restore" }));
+    await waitFor(() =>
+      expect(restore).toHaveBeenCalledWith({ threadId: "old-0" }),
+    );
+    expect(
+      parseState(localStorage.getItem("bb-plugin-sidebar:v1"))
+        .expandedArchives,
+    ).toEqual(["archive"]);
+    fireEvent.click(slot.getByRole("button", { name: "Archived" }));
+    expect(slot.queryByText("Old thread 0")).toBeNull();
+  });
   it("does not expose split gestures or other active actions for archives", async () => {
     splitOverride.enabled = true;
     try {
@@ -626,77 +593,72 @@ describe("activity sidebar", () => {
     },
   );
 
-  it.each(["updated", "created"] as const)(
-    "pages projects independently with %s sorting",
-    (sortBy) => {
-      updateState((state) => ({ ...state, listing: { ...state.listing, groupBy: "project", sortBy } }));
-      const slot = renderSlot(app.threadLists[0], props, {
-        sidebarThreads: {
-          projects,
-          threads: projects.flatMap((project) =>
-            Array.from({ length: 23 }, (_, i) =>
-              thread({
-                id: `${project.id}-${i}`,
-                projectId: project.id,
-                updatedAt: 1000 - i,
-                createdAt: i,
-              }),
-            ),
+  it("pages projects independently by activity", () => {
+    const slot = renderSlot(app.threadLists[0], props, {
+      sidebarThreads: {
+        projects,
+        threads: projects.flatMap((project) =>
+          Array.from({ length: 23 }, (_, i) =>
+            thread({
+              id: `${project.id}-${i}`,
+              projectId: project.id,
+              updatedAt: 1000 - i,
+              createdAt: i,
+            }),
           ),
-        },
-      });
-      const one = slot.getByRole("list", { name: "One threads" });
-      const two = slot.getByRole("list", { name: "Two threads" });
-      const count = (list: HTMLElement) =>
-        list.querySelectorAll("[data-sidebar-thread-id]").length;
-      expect(count(one)).toBe(10);
-      expect(count(two)).toBe(10);
-      expect(
-        one
-          .querySelector("[data-sidebar-thread-id]")
-          ?.getAttribute("data-sidebar-thread-id"),
-      ).toBe(`project-1-${sortBy === "updated" ? 0 : 22}`);
-      const moreOne = within(one).getByRole("button", {
+        ),
+      },
+    });
+    const one = slot.getByRole("list", { name: "One threads" });
+    const two = slot.getByRole("list", { name: "Two threads" });
+    const count = (list: HTMLElement) =>
+      list.querySelectorAll("[data-sidebar-thread-id]").length;
+    expect(count(one)).toBe(10);
+    expect(count(two)).toBe(10);
+    expect(
+      one
+        .querySelector("[data-sidebar-thread-id]")
+        ?.getAttribute("data-sidebar-thread-id"),
+    ).toBe("project-1-0");
+    const moreOne = within(one).getByRole("button", {
+      name: "Show more One threads, 13 hidden",
+    });
+    // Root rows start at 0.5rem, so the control keeps only its own padding.
+    expect((moreOne.parentElement as HTMLElement).className).not.toMatch(
+      /\bpl-/,
+    );
+    expect(moreOne.classList.contains("px-2")).toBe(true);
+    fireEvent.click(moreOne);
+    expect(count(one)).toBe(20);
+    expect(count(two)).toBe(10);
+    const less = within(one).getByRole("button", {
+      name: "Show fewer One threads",
+    });
+    less.focus();
+    fireEvent.click(less);
+    expect(count(one)).toBe(10);
+    expect(document.activeElement).toBe(
+      within(one).getByRole("button", {
         name: "Show more One threads, 13 hidden",
-      });
-      // Root rows start at 0.5rem, so the control keeps only its own padding.
-      expect((moreOne.parentElement as HTMLElement).className).not.toMatch(
-        /\bpl-/,
-      );
-      expect(moreOne.classList.contains("px-2")).toBe(true);
-      fireEvent.click(moreOne);
-      expect(count(one)).toBe(20);
-      expect(count(two)).toBe(10);
-      const less = within(one).getByRole("button", {
-        name: "Show fewer One threads",
-      });
-      less.focus();
-      fireEvent.click(less);
-      expect(count(one)).toBe(10);
-      expect(document.activeElement).toBe(
-        within(one).getByRole("button", {
-          name: "Show more One threads, 13 hidden",
-        }),
-      );
-      fireEvent.click(
-        within(one).getByRole("button", {
-          name: "Show more One threads, 13 hidden",
-        }),
-      );
-      fireEvent.click(
-        within(one).getByRole("button", {
-          name: "Show more One threads, 3 hidden",
-        }),
-      );
-      expect(count(one)).toBe(23);
-      expect(slot.inspection.navigateCalls).toEqual([]);
-    },
-  );
+      }),
+    );
+    fireEvent.click(
+      within(one).getByRole("button", {
+        name: "Show more One threads, 13 hidden",
+      }),
+    );
+    fireEvent.click(
+      within(one).getByRole("button", {
+        name: "Show more One threads, 3 hidden",
+      }),
+    );
+    expect(count(one)).toBe(23);
+    expect(slot.inspection.navigateCalls).toEqual([]);
+  });
 
   it.each([1, 10])(
     "removes root paging controls when an expanded project shrinks to a thread count of %i",
     (count) => {
-      updateState((state) => ({ ...state, listing: { ...state.listing, groupBy: "project" } }));
       const threads = Array.from({ length: 12 }, (_, i) =>
         thread({ id: `root-${i}` }),
       );
@@ -729,7 +691,6 @@ describe("activity sidebar", () => {
   it("keeps a selected family visible beyond a thousand project roots and counts new drafts in the page", () => {
     updateState((state) => ({
       ...state,
-      listing: { ...state.listing, groupBy: "project" },
       drafts: ["new:project-2"],
     }));
     const slot = renderSlot(
@@ -774,64 +735,53 @@ describe("activity sidebar", () => {
     ).toBeTruthy();
   });
 
-  it.each(["status", "project"] as const)(
-    "keeps new drafts without project metadata visible in %s view",
-    (groupBy) => {
-      updateState((state) => ({
-        ...state,
-        listing: { ...state.listing, groupBy },
-        drafts: ["new:missing-project", "new:"],
-      }));
-      const slot = renderSlot(app.threadLists[0], props, {
-        sidebarThreads: { projects: [], threads: [] },
-      });
-      const draft = slot.getByRole("button", {
-        name: groupBy === "project" ? "Draft New thread draft" : "Draft New thread draft Unknown project",
-      });
-      expect(slot.getAllByText("New thread draft")).toHaveLength(1);
-      expect(slot.queryByText("No matching threads.")).toBeNull();
-      expect(
-        slot.getByRole("region", {
-          name: groupBy === "status" ? "Draft" : "Unknown project",
-        }),
-      ).toBeTruthy();
-      fireEvent.click(draft);
-      expect(slot.inspection.navigateCalls).toEqual([
-        {
-          method: "toCompose",
-          options: { projectId: "missing-project", focusPrompt: true },
-        },
-      ]);
-      expect(props.onNavigate).toHaveBeenCalledOnce();
+  it("keeps new drafts without project metadata visible", () => {
+    updateState((state) => ({
+      ...state,
+      drafts: ["new:missing-project", "new:"],
+    }));
+    const slot = renderSlot(app.threadLists[0], props, {
+      sidebarThreads: { projects: [], threads: [] },
+    });
+    const draft = slot.getByRole("button", {
+      name: "Draft New thread draft",
+    });
+    expect(slot.getAllByText("New thread draft")).toHaveLength(1);
+    expect(slot.queryByText("No threads.")).toBeNull();
+    expect(
+      slot.getByRole("region", {
+        name: "Unknown project",
+      }),
+    ).toBeTruthy();
+    fireEvent.click(draft);
+    expect(slot.inspection.navigateCalls).toEqual([
+      {
+        method: "toCompose",
+        options: { projectId: "missing-project", focusPrompt: true },
+      },
+    ]);
+    expect(props.onNavigate).toHaveBeenCalledOnce();
 
-      act(() => updateState((state) => ({ ...state, hidden: ["draft"] })));
-      expect(slot.queryByText("New thread draft")).toBeNull();
-      expect(groupRegions(slot)).toHaveLength(0);
-      act(() => updateState((state) => ({ ...state, hidden: [] })));
-      expect(slot.getAllByText("New thread draft")).toHaveLength(1);
-
-      // Re-mount with a later SDK snapshot; the stored flag is unchanged.
-      slot.lifecycle.unmount();
-      const loaded = renderSlot(app.threadLists[0], props, {
-        sidebarThreads: {
-          threads: [],
-          projects: [
-            { id: "missing-project", name: "Recovered", isPersonal: false, href: "/compose", settingsHref: "/settings" },
-          ],
-        },
-      });
-      expect(loaded.getAllByText("New thread draft")).toHaveLength(1);
-      expect(loaded.queryByText("Unknown project")).toBeNull();
-      expect(
-        loaded.getByRole("button", {
-          name: groupBy === "project" ? "Draft New thread draft" : "Draft New thread draft Recovered",
-        }),
-      ).toBeTruthy();
-    },
-  );
+    // Re-mount with a later SDK snapshot; the stored flag is unchanged.
+    slot.lifecycle.unmount();
+    const loaded = renderSlot(app.threadLists[0], props, {
+      sidebarThreads: {
+        threads: [],
+        projects: [
+          { id: "missing-project", name: "Recovered", isPersonal: false, href: "/compose", settingsHref: "/settings" },
+        ],
+      },
+    });
+    expect(loaded.getAllByText("New thread draft")).toHaveLength(1);
+    expect(loaded.queryByText("Unknown project")).toBeNull();
+    expect(
+      loaded.getByRole("button", {
+        name: "Draft New thread draft",
+      }),
+    ).toBeTruthy();
+  });
 
   it("keeps unmatched projects and their selected children visible in Project view", () => {
-    updateState((state) => ({ ...state, listing: { ...state.listing, groupBy: "project" } }));
     const slot = renderSlot(
       app.threadLists[0],
       { ...props, activeThreadId: "missing-child" },
@@ -875,23 +825,17 @@ describe("activity sidebar", () => {
     ).toHaveLength(1);
   });
 
-  it.each([
-    ["Needs Attention", 5, { hasPendingInteraction: true }],
-    ["Unread", 5, { isUnread: true }],
-    ["Working", 5, { indicator: "runtime" as const }],
-    ["Draft", 5, {}],
-    ["Done", 10, {}],
-  ] as const)("pages %s roots in batches of %i", (label, size, overrides) => {
+  it("resets paging on project collapse and keeps keyboard focus through expansion", () => {
+    const label = "One";
+    const size = 10;
     const roots = Array.from({ length: size * 2 + 2 }, (_, i) =>
       thread({
         id: `root-${i}`,
         title: `Root ${i}`,
         updatedAt: 1000 - i,
-        ...overrides,
       }),
     );
     const slot = renderSlot(app.threadLists[0], props, {
-      sidebarDraftThreadIds: label === "Draft" ? roots.map(t => t.id) : [],
       sidebarThreads: { threads: roots, projects },
     });
     const list = slot.getByRole("list", { name: `${label} threads` });
@@ -937,159 +881,76 @@ describe("activity sidebar", () => {
     expect(props.onNavigate).not.toHaveBeenCalled();
   });
 
-  it("shares the Draft limit between existing threads and new-thread drafts", () => {
-    const roots = Array.from({ length: 4 }, (_, i) =>
-      thread({ id: `draft-${i}` }),
-    );
-    updateState((state) => ({
-      ...state,
-      drafts: [
-
-        ...projects.map((p) => `new:${p.id}`),
-      ],
-    }));
+  it("does not add a root control at the exact limit", () => {
     const slot = renderSlot(app.threadLists[0], props, {
-      sidebarDraftThreadIds: roots.map(t => t.id),
-      sidebarThreads: { threads: roots, projects },
-    });
-    const list = slot.getByRole("list", { name: "Draft threads" });
-    expect(
-      within(list).getAllByRole("button", { name: /New thread draft/ }),
-    ).toHaveLength(1);
-    expect(list.querySelectorAll("[data-sidebar-thread-id]")).toHaveLength(4);
-    fireEvent.click(
-      within(list).getByRole("button", {
-        name: /Show more Draft threads, 1 hidden/,
-      }),
-    );
-    expect(
-      within(list).getAllByRole("button", { name: /New thread draft/ }),
-    ).toHaveLength(2);
-    expect(
-      within(list).getByRole("button", { name: "Show fewer Draft threads" }),
-    ).toBeTruthy();
-
-    roots.pop();
-    const Component = app.threadLists[0].component;
-    slot.rerender(<Component {...props} />);
-    expect(list.querySelectorAll("[data-sidebar-thread-id]")).toHaveLength(3);
-    expect(
-      within(list).getAllByRole("button", { name: /New thread draft/ }),
-    ).toHaveLength(2);
-    expect(
-      within(list).queryByRole("button", { name: /^Show (more|fewer)/ }),
-    ).toBeNull();
-  });
-
-  it("keeps a selected descendant's family visible beyond a thousand roots", () => {
-    const slot = renderSlot(
-      app.threadLists[0],
-      { ...props, activeThreadId: "selected" },
-      {
-        sidebarThreads: {
-          projects,
-          threads: [
-            ...Array.from({ length: 1000 }, (_, i) =>
-              thread({ id: `root-${i}`, updatedAt: 2000 - i }),
-            ),
-            thread({ id: "selected", parentThreadId: "root-999" }),
-          ],
-        },
+      sidebarThreads: {
+        projects,
+        threads: Array.from({ length: 10 }, (_, i) =>
+          thread({ id: `root-${i}` }),
+        ),
       },
-    );
-    const list = slot.getByRole("list", { name: "Done threads" });
-    expect(list.querySelectorAll("[data-sidebar-thread-id]")).toHaveLength(12);
+    });
+    expect(slot.queryByRole("button", { name: /Show more/ })).toBeNull();
     expect(
-      list.querySelector('[data-sidebar-thread-id="selected"]'),
-    ).not.toBeNull();
-    expect(
-      list.querySelector('[data-sidebar-thread-id="root-998"]'),
-    ).toBeNull();
-    expect(
-      within(list).getByRole("button", {
-        name: /Show more Done threads, 989 hidden/,
-      }),
-    ).toBeTruthy();
+      slot.container.querySelectorAll("[data-sidebar-thread-id]"),
+    ).toHaveLength(10);
   });
 
-  it.each(["status", "project"] as const)(
-    "does not add a root control at the exact limit in %s view",
-    (groupBy) => {
-      updateState((state) => ({ ...state, listing: { ...state.listing, groupBy } }));
-      const slot = renderSlot(app.threadLists[0], props, {
-        sidebarThreads: {
-          projects,
-          threads: Array.from({ length: 10 }, (_, i) =>
-            thread({ id: `root-${i}` }),
+  it("reveals three more children at a time and can shorten the list", () => {
+    const slot = renderSlot(app.threadLists[0], props, {
+      sidebarThreads: {
+        projects,
+        threads: [
+          thread({ id: "parent", title: "Parent" }),
+          ...Array.from({ length: 8 }, (_, i) =>
+            thread({
+              id: `child-${i}`,
+              title: `Child ${i}`,
+              parentThreadId: "parent",
+              updatedAt: 1000 - i,
+            }),
           ),
-        },
-      });
-      expect(slot.queryByRole("button", { name: /Show more/ })).toBeNull();
-      expect(
-        slot.container.querySelectorAll("[data-sidebar-thread-id]"),
-      ).toHaveLength(10);
-    },
-  );
-
-  it.each(["status", "project"] as const)(
-    "reveals three more children at a time and can shorten the list in %s view",
-    (groupBy) => {
-      updateState((state) => ({ ...state, listing: { ...state.listing, groupBy } }));
-      const slot = renderSlot(app.threadLists[0], props, {
-        sidebarThreads: {
-          projects,
-          threads: [
-            thread({ id: "parent", title: "Parent" }),
-            ...Array.from({ length: 8 }, (_, i) =>
-              thread({
-                id: `child-${i}`,
-                title: `Child ${i}`,
-                parentThreadId: "parent",
-                updatedAt: 1000 - i,
-              }),
-            ),
-          ],
-        },
-      });
-      expandChildren(slot);
-      const list = slot.getByRole("list", { name: "Children of Parent" });
-      const rowCount = () =>
-        list.querySelectorAll("[data-sidebar-thread-id]").length;
-      const more = () =>
-        within(list).getByRole("button", { name: /^Show more children/ });
-      expect(rowCount()).toBe(3);
-      expect(more().textContent).toContain("5");
-      // The control's text starts where the child rows' text starts:
-      // the list item inset plus the button's own 0.5rem padding.
-      expect(
-        (more().parentElement as HTMLElement).style.paddingLeft,
-      ).toBe("1.25rem");
-      expect(more().classList.contains("px-2")).toBe(true);
-      fireEvent.click(more());
-      expect(rowCount()).toBe(6);
-      const less = within(list).getByRole("button", {
-        name: /^Show fewer children/,
-      });
-      less.focus();
-      fireEvent.click(less);
-      expect(rowCount()).toBe(3);
-      expect(document.activeElement).toBe(more());
-      fireEvent.click(more());
-      const finalMore = more();
-      finalMore.focus();
-      fireEvent.click(finalMore);
-      expect(rowCount()).toBe(8);
-      expect(document.activeElement).toBe(
-        within(list).getByRole("button", { name: /^Show fewer children/ }),
-      );
-      expect(slot.inspection.navigateCalls).toEqual([]);
-      expect(props.onNavigate).not.toHaveBeenCalled();
-      fireEvent.click(
-        within(list).getByRole("button", { name: /^Show fewer children/ }),
-      );
-      expect(rowCount()).toBe(3);
-    },
-  );
+        ],
+      },
+    });
+    expandChildren(slot);
+    const list = slot.getByRole("list", { name: "Children of Parent" });
+    const rowCount = () =>
+      list.querySelectorAll("[data-sidebar-thread-id]").length;
+    const more = () =>
+      within(list).getByRole("button", { name: /^Show more children/ });
+    expect(rowCount()).toBe(3);
+    expect(more().textContent).toContain("5");
+    // The control's text starts where the child rows' text starts:
+    // the list item inset plus the button's own 0.5rem padding.
+    expect(
+      (more().parentElement as HTMLElement).style.paddingLeft,
+    ).toBe("1.25rem");
+    expect(more().classList.contains("px-2")).toBe(true);
+    fireEvent.click(more());
+    expect(rowCount()).toBe(6);
+    const less = within(list).getByRole("button", {
+      name: /^Show fewer children/,
+    });
+    less.focus();
+    fireEvent.click(less);
+    expect(rowCount()).toBe(3);
+    expect(document.activeElement).toBe(more());
+    fireEvent.click(more());
+    const finalMore = more();
+    finalMore.focus();
+    fireEvent.click(finalMore);
+    expect(rowCount()).toBe(8);
+    expect(document.activeElement).toBe(
+      within(list).getByRole("button", { name: /^Show fewer children/ }),
+    );
+    expect(slot.inspection.navigateCalls).toEqual([]);
+    expect(props.onNavigate).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(list).getByRole("button", { name: /^Show fewer children/ }),
+    );
+    expect(rowCount()).toBe(3);
+  });
   it.each([1, 3])(
     "removes child paging controls when an expanded family shrinks to a child count of %i",
     (count) => {
@@ -1231,13 +1092,13 @@ describe("activity sidebar", () => {
         ?.getAttribute("data-sidebar-thread-id"),
     ).toBe("deep-active");
     expect(
-      within(slot.getByRole("region", { name: "Working" })).getByRole(
+      within(slot.getByRole("region", { name: "One" })).getByRole(
         "button",
         { name: /996 hidden/ },
       ),
     ).toBeTruthy();
   });
-  it("still groups by a hidden descendant's status and unmounts rows in a closed group", () => {
+  it("shows a hidden descendant's status and unmounts rows in a closed project", () => {
     const slot = renderSlot(app.threadLists[0], props, {
       sidebarThreads: {
         projects,
@@ -1257,13 +1118,9 @@ describe("activity sidebar", () => {
     expect(
       slot.container.querySelector('[data-sidebar-thread-id="child-3"]'),
     ).toBeNull();
-    const group = slot.getByRole("region", { name: "Needs Attention" });
-    expect(
-      group.querySelector('[data-sidebar-thread-id="parent"]'),
-    ).not.toBeNull();
-    fireEvent.click(
-      within(group).getByRole("button", { name: "Needs Attention" }),
-    );
+    const group = slot.getByRole("region", { name: "One" });
+    expect(group.querySelector('[data-sidebar-thread-id="parent"] [data-status-icon="attention"]')).toBeTruthy();
+    fireEvent.click(within(group).getByRole("button", { name: "One" }));
     expect(
       slot.container.querySelectorAll("[data-sidebar-thread-id]"),
     ).toHaveLength(0);
@@ -1694,84 +1551,80 @@ describe("activity sidebar", () => {
       }
     },
   );
-  it.each(["status", "project"] as const)(
-    "uses the same status markers for children and parents in %s view",
-    (groupBy) => {
-      updateState((state) => ({ ...state, listing: { ...state.listing, groupBy } }));
-      const slot = renderSlot(app.threadLists[0], props, {
-        sidebarDraftThreadIds: ["draft"],
-        sidebarThreads: {
-          projects,
-          threads: [
-            thread({ id: "parent", title: "Parent", indicator: "runtime" }),
-            thread({
-              id: "done",
-              title: "Child done",
-              parentThreadId: "parent",
-            }),
-            thread({
-              id: "working",
-              title: "Child working",
-              parentThreadId: "parent",
-              indicator: "runtime",
-            }),
-            thread({
-              id: "unread",
-              title: "Child unread",
-              parentThreadId: "parent",
-              isUnread: true,
-            }),
-            thread({
-              id: "attention",
-              title: "Child attention",
-              parentThreadId: "parent",
-              hasPendingInteraction: true,
-            }),
-            thread({
-              id: "draft",
-              title: "Child draft",
-              parentThreadId: "parent",
-            }),
-          ],
-        },
-      });
-      
-      const children = slot.getByRole("list", { name: "Children of Parent" });
-      fireEvent.click(
-        within(children).getByRole("button", { name: /^Show more children/ }),
-      );
-      for (const [id, label] of [
-        ["done", "Done"],
-        ["working", "Working"],
-        ["unread", "Unread"],
-        ["attention", "Needs Attention"],
-        ["draft", "Draft"],
-      ]) {
-        const row = children.querySelector(
-          `[data-sidebar-thread-id="${id}"]`,
-        ) as HTMLElement;
-        expect(within(row).queryByText(label)).toBeNull();
-        if (id === "done") {
-          expect(within(row).queryByRole("img")).toBeNull();
+  it("uses the same status markers for children and parents", () => {
+    const slot = renderSlot(app.threadLists[0], props, {
+      sidebarDraftThreadIds: ["draft"],
+      sidebarThreads: {
+        projects,
+        threads: [
+          thread({ id: "parent", title: "Parent", indicator: "runtime" }),
+          thread({
+            id: "done",
+            title: "Child done",
+            parentThreadId: "parent",
+          }),
+          thread({
+            id: "working",
+            title: "Child working",
+            parentThreadId: "parent",
+            indicator: "runtime",
+          }),
+          thread({
+            id: "unread",
+            title: "Child unread",
+            parentThreadId: "parent",
+            isUnread: true,
+          }),
+          thread({
+            id: "attention",
+            title: "Child attention",
+            parentThreadId: "parent",
+            hasPendingInteraction: true,
+          }),
+          thread({
+            id: "draft",
+            title: "Child draft",
+            parentThreadId: "parent",
+          }),
+        ],
+      },
+    });
+
+    const children = slot.getByRole("list", { name: "Children of Parent" });
+    fireEvent.click(
+      within(children).getByRole("button", { name: /^Show more children/ }),
+    );
+    for (const [id, label] of [
+      ["done", "Done"],
+      ["working", "Working"],
+      ["unread", "Unread"],
+      ["attention", "Needs Attention"],
+      ["draft", "Draft"],
+    ]) {
+      const row = children.querySelector(
+        `[data-sidebar-thread-id="${id}"]`,
+      ) as HTMLElement;
+      expect(within(row).queryByText(label)).toBeNull();
+      if (id === "done") {
+        expect(within(row).queryByRole("img")).toBeNull();
+      } else {
+        const marker = within(row).getByRole("img", { name: label });
+        if (id === "unread") {
+          expect(marker.querySelector("svg[data-status-icon='unread']")).not.toBeNull();
         } else {
-          const marker = within(row).getByRole("img", { name: label });
-          if (id === "unread") {
-            expect(marker.querySelector("svg[data-status-icon='unread']")).not.toBeNull();
-          } else {
-            expect(marker.querySelector("svg")).not.toBeNull();
-            if (id === "working") {
-              const parent = slot.container.querySelector(
-                '[data-sidebar-thread-id="parent"]',
-              ) as HTMLElement;
-              expect(marker.innerHTML).toBe(
-                within(parent).getByRole("img", { name: "Working" }).innerHTML,
-              );
-            }
+          expect(marker.querySelector("svg")).not.toBeNull();
+          if (id === "working") {
+            const parent = slot.container.querySelector(
+              '[data-sidebar-thread-id="parent"]',
+            ) as HTMLElement;
+            expect(marker.innerHTML).toBe(
+              within(parent).getByRole("img", { name: "Working" }).innerHTML,
+            );
           }
         }
       }
-    },
-  );
+    }
+  });
   it("cancels the long press when its row unmounts", async () => {
     const slot = mount();
     expandChildren(slot);
@@ -1798,23 +1651,12 @@ describe("activity sidebar", () => {
     expect(slot.getByText("Visible")).toBeTruthy();
     expect(slot.queryByText("Helper")).toBeNull();
   });
-  it("uses group labels with a glyph and count, and status icons for attention, draft, and working, plus unread bells", () => {
+  it("uses status icons for attention, draft, and working, plus unread bells", () => {
     const slot = mount(["done"]);
     expandChildren(slot);
     act(() => {
       recordDraft("new:project-1", true);
     });
-    for (const group of groupRegions(slot)) {
-      const header = group.querySelector("[data-group-header] button")!;
-      // The accessible name stays the plain label: glyph and count are decorative.
-      expect(slot.getByRole("button", { name: group.getAttribute("aria-label")! })).toBe(header);
-      expect(header.hasAttribute("title")).toBe(false);
-      expect(header.querySelector("[data-group-icon]")).not.toBeNull();
-      expect(header.querySelector("[data-group-count]")?.getAttribute("aria-hidden")).toBe("true");
-      expect(
-        header.querySelector("[data-icon='ChevronDown']"),
-      ).not.toBeNull();
-    }
     const working = slot.container.querySelector(
       '[data-sidebar-thread-id="working"]',
     )!;
@@ -1850,7 +1692,7 @@ describe("activity sidebar", () => {
     expect(slot.getByText("New thread draft")).toBeTruthy();
     expect(
       within(
-        slot.getByRole("button", { name: "Draft New thread draft One" }),
+        slot.getByRole("button", { name: "Draft New thread draft" }),
       ).getByRole("img", { name: "Draft" }),
     ).toBeTruthy();
   });
@@ -1874,7 +1716,7 @@ describe("activity sidebar", () => {
         ],
       },
     });
-    
+
     expandChildren(slot);
     expandChildren(slot, "descendant");
     const parent = slot.container.querySelector(
@@ -1912,24 +1754,24 @@ describe("activity sidebar", () => {
       expect(list.className).toBe("m-0 list-none p-0");
     }
   });
-  it("nests children in their family's priority group, excludes archives, and preserves shortcuts", () => {
+  it("nests children in their parent's project, excludes archives, and preserves shortcuts", () => {
     const slot = mount();
     expect(
       groupRegions(slot).map((region) => region.getAttribute("aria-label")),
-    ).toEqual(["Needs Attention", "Unread", "Done"]);
+    ).toEqual(["One"]);
     expandChildren(slot);
     const children = slot.getByRole("list", {
       name: "Children of Running parent",
     });
     expect(within(children).getByText("Blocked child")).toBeTruthy();
     expect(children.closest("section")?.getAttribute("aria-label")).toBe(
-      "Needs Attention",
+      "One",
     );
     expect(
       slot.container.querySelectorAll('[data-sidebar-thread-id="child"]'),
     ).toHaveLength(1);
     expect(
-      within(slot.getByRole("region", { name: "Needs Attention" })).getByText(
+      within(slot.getByRole("region", { name: "One" })).getByText(
         "Blocked child",
       ),
     ).toBeTruthy();
@@ -1948,7 +1790,6 @@ describe("activity sidebar", () => {
     expect(props.onNavigate).toHaveBeenCalledOnce();
   });
   it("nests mixed-status children in Project view and preserves child actions", async () => {
-    updateState((state) => ({ ...state, listing: { ...state.listing, groupBy: "project" } }));
     const slot = renderSlot(app.threadLists[0], props, {
       sidebarThreads: {
         projects,
@@ -1985,12 +1826,11 @@ describe("activity sidebar", () => {
     expect(coreAction).toHaveBeenCalledWith("read", "child");
   });
   it("shows a child when its parent is hidden or archived", () => {
-    updateState((state) => ({ ...state, hidden: ["done"] }));
     const slot = renderSlot(app.threadLists[0], props, {
       sidebarThreads: {
         projects,
         threads: [
-          thread({ id: "hidden", title: "Hidden parent" }),
+          thread({ id: "hidden", title: "Hidden parent", isHidden: true }),
           thread({
             id: "child",
             title: "Visible child",
@@ -2025,15 +1865,15 @@ describe("activity sidebar", () => {
     expect(slot.getByText("Blocked child")).toBeTruthy();
     expect(slot.inspection.navigateCalls).toEqual([]);
   });
-  it("hides empty categories and shows one clear message when nothing matches", () => {
+  it("hides empty projects and shows one clear message for an empty list", () => {
     const slot = mount();
-    expect(slot.queryByRole("region", { name: "Draft" })).toBeNull();
+    expect(slot.queryByRole("region", { name: "Two" })).toBeNull();
     slot.unmount();
     const empty = renderSlot(app.threadLists[0], props, {
       sidebarThreads: { projects, threads: [] },
     });
     expect(groupRegions(empty)).toHaveLength(0);
-    expect(empty.getByText("No matching threads.")).toBeTruthy();
+    expect(empty.getByText("No threads.")).toBeTruthy();
   });
   it("shows an instant, structured info card with no native tooltips", async () => {
     const slot = renderSlot(app.threadLists[0], props, {
@@ -2055,8 +1895,8 @@ describe("activity sidebar", () => {
     });
     const link = slot.getByRole("link");
     expect(link.textContent).toContain("Test thread");
-    expect(link.textContent).toContain("One");
-    expect(link.textContent).toContain("feature/activity");
+    expect(link.textContent).not.toContain("One");
+    expect(link.textContent).not.toContain("feature/activity");
     expect(link.textContent).not.toContain("codex");
     expect(link.hasAttribute("title")).toBe(false);
     expect(link.querySelector("[title]")).toBeNull();
@@ -2103,7 +1943,6 @@ describe("activity sidebar", () => {
     expect(slot.inspection.navigateCalls).toEqual([]);
   });
   it("drops the project name from rows under a project header", () => {
-    updateState((state) => ({ ...state, listing: { ...state.listing, groupBy: "project" } }));
     const slot = renderSlot(app.threadLists[0], props, {
       sidebarThreads: {
         projects,
@@ -2293,99 +2132,17 @@ describe("activity sidebar", () => {
       { method: "toThread", threadId: "done", options: { split: false } },
     ]);
   });
-  it("keeps status visibility and grouping in Display, without a list menu", () => {
-    const slot = mount();
-    expect(slot.queryByRole("button", { name: "Thread list options" })).toBeNull();
-    const settings = renderSlot(app.settingsSections.find(section => section.id === "display")!, {}, {});
-    const display = within(settings.container);
-    fireEvent.click(display.getByRole("button", { name: "Done" }));
-    expect(slot.container.querySelector('section[aria-label="Done"]')).toBeNull();
-    fireEvent.click(display.getByRole("radio", { name: "Project" }));
-    expect(groupRegions(slot).map(region => region.getAttribute("aria-label"))).toEqual(["One"]);
-    expandChildren(slot);
-    expect(within(groupRegions(slot)[0]).getByText("Blocked child")).toBeTruthy();
-  });
-  it.each(["status", "project"] as const)(
-    "sorts by created or updated date in %s view and keeps the choice",
-    async (groupBy) => {
-      updateState((current) => ({ ...current, listing: { ...current.listing, groupBy } }));
-      const fixture = [
-        thread({
-          id: "new-created",
-          title: "Newly created",
-          createdAt: 2000,
-          updatedAt: 2000,
-          indicator: groupBy === "project" ? "runtime" : "none",
-        }),
-        thread({
-          id: "new-updated",
-          title: "Recently updated",
-          createdAt: 1000,
-          updatedAt: 3000,
-        }),
-        thread({
-          id: "pinned",
-          title: "Pinned",
-          createdAt: 500,
-          updatedAt: 500,
-          isPinned: true,
-        }),
-      ];
-      let slot = renderSlot(app.threadLists[0], props, {
-        sidebarThreads: { projects, threads: fixture },
-      });
-      const order = () =>
-        Array.from(
-          slot.container.querySelectorAll("[data-sidebar-thread-id]"),
-        ).map((row) => row.getAttribute("data-sidebar-thread-id"));
-      const chooseSort = async (name: string) => {
-        const settings = renderSlot(app.settingsSections.find(section => section.id === "display")!, {}, {});
-        fireEvent.click(within(settings.container).getByRole("radio", { name }));
-        settings.unmount();
-      };
-      expect(order()).toEqual(["pinned", "new-updated", "new-created"]);
-      await chooseSort("Date created");
-      expect(order()).toEqual(["pinned", "new-created", "new-updated"]);
-      const rowTime = slot.container.querySelector(
-        '[data-sidebar-thread-id="new-updated"] time',
-      )!;
-      expect(rowTime.getAttribute("datetime")).toBe(
-        new Date(1000).toISOString(),
-      );
-      expect(rowTime.getAttribute("aria-label")).toMatch(/^Created /);
-      expect(
-        parseState(localStorage.getItem("bb-plugin-sidebar:v1")).listing
-          .sortBy,
-      ).toBe("created");
-      slot.unmount();
-      slot = renderSlot(app.threadLists[0], props, {
-        sidebarThreads: { projects, threads: fixture },
-      });
-      expect(order()).toEqual(["pinned", "new-created", "new-updated"]);
-      await chooseSort("Date updated");
-      expect(order()).toEqual(["pinned", "new-updated", "new-created"]);
-      expect(slot.inspection.navigateCalls).toEqual([]);
-    },
-  );
-  it("persists collapsed groups and responds to draft changes", () => {
+  it("persists collapsed projects and responds to draft changes", () => {
     let slot = mount(["done"]);
-    expect(
-      within(slot.getByRole("region", { name: "Draft" })).getByText(
-        "Read reply",
-      ),
-    ).toBeTruthy();
-    fireEvent.click(slot.getByRole("button", { name: "Draft" }));
+    expect(slot.getByText("Read reply").closest("[data-thread-status]")?.getAttribute("data-thread-status")).toBe("draft");
+    fireEvent.click(slot.getByRole("button", { name: "One" }));
     expect(slot.queryByText("Read reply")).toBeNull();
-    expect(localStorage.getItem("bb-plugin-sidebar:v1")).toContain(
-      "status:draft",
-    );
+    expect(localStorage.getItem("bb-plugin-sidebar:v1")).toContain("repo:project-1");
     slot.lifecycle.unmount();
     slot = mount();
-    expect(
-      within(slot.getByRole("region", { name: "Done" })).getByText(
-        "Read reply",
-      ),
-    ).toBeTruthy();
+    expect(slot.queryByText("Read reply")).toBeNull();
+    fireEvent.click(slot.getByRole("button", { name: "One" }));
+    expect(slot.getByText("Read reply").closest("[data-thread-status]")?.getAttribute("data-thread-status")).toBe("done");
   });
   it("warns when realtime disconnects", async () => {
     const slot = mount();
@@ -2400,13 +2157,13 @@ describe("activity sidebar", () => {
     act(() => {
       localStorage.setItem(
         "bb-plugin-sidebar:v1",
-        JSON.stringify({ ...parseState(null), hidden: ["done"] }),
+        JSON.stringify({ collapsed: ["repo:project-1"] }),
       );
       window.dispatchEvent(
         new StorageEvent("storage", { key: "bb-plugin-sidebar:v1" }),
       );
     });
-    expect(slot.queryByRole("region", { name: "Done" })).toBeNull();
+    expect(slot.getByRole("button", { name: "One" }).getAttribute("aria-expanded")).toBe("false");
   });
   it("shows loading, and an error without BB's Original list on every BB version", () => {
     const slot = renderSlot(app.threadLists[0], props, {

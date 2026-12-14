@@ -1,8 +1,6 @@
 
 /**
- * Project identity color: a deterministic hue per project name on an
- * eight-step wheel. Pinned thread icons and the accents on
- * rows grouped by status or recency use this palette.
+ * Pinned thread icons use a deterministic hue based on the title.
  *
  * The hue is written as a `data-project-hue` step; PROJECT_HUE_CSS maps each
  * step to a color derived from BB's file blue (`--bbp-file`, falling back to

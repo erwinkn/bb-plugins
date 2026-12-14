@@ -115,11 +115,7 @@ let finePointer = false;
 const originalMatchMedia = window.matchMedia;
 beforeEach(() => {
   window.localStorage.clear();
-  // Most tests read the status groups, where sleeping threads leave Done.
-  updateState(() => {
-    const state = parseState(null);
-    return { ...state, listing: { ...state.listing, groupBy: "status" } };
-  });
+  updateState(() => parseState(null));
   vi.clearAllMocks();
   finePointer = false;
   window.matchMedia = ((query: string) =>
@@ -164,9 +160,9 @@ describe("snoozed group", () => {
     const snoozed = section(slot, "Snoozed");
     expect(within(snoozed).getByRole("button", { name: /Snoozed/ }).getAttribute("aria-expanded")).toBe("false");
     expect(rowsIn(snoozed)).toEqual([]);
-    // Sleeping threads and their children stay out of the status groups.
-    expect(rowsIn(section(slot, "Done"))).toEqual(["plain"]);
-    expect(rowsIn(section(slot, "Needs Attention"))).toEqual(["woke"]);
+    // Sleeping threads and their children stay out of the projects.
+    expect(rowsIn(section(slot, "One"))).toEqual(["pinned", "woke", "plain"]);
+    expect(wrapper(slot, "woke").dataset.threadStatus).toBe("attention");
     expect(slot.container.querySelector('[data-sidebar-thread-id="asleep-child"]')).toBeNull();
     fireEvent.click(within(snoozed).getByRole("button", { name: /Snoozed/ }));
     await tick();
@@ -175,6 +171,8 @@ describe("snoozed group", () => {
     expect(rowsIn(snoozed)).toEqual(["asleep", "asleep-child"]);
     const stamp = within(wrapper(slot, "asleep")).getByText(/^\d{1,2}:\d{2}|Tomorrow|^[A-Z][a-z]{2} /);
     expect(stamp.closest("time")?.getAttribute("data-thread-wake")).toBe("");
+    expect(row(slot, "asleep").classList.contains("h-8")).toBe(true);
+    expect(row(slot, "asleep").querySelectorAll("time")).toHaveLength(1);
     expect(wrapper(slot, "asleep").getAttribute("data-thread-snoozed")).toBe("");
     // The child keeps its age; only the snoozed thread shows a wake time.
     expect(wrapper(slot, "asleep-child").querySelector("[data-thread-wake]")).toBeNull();
@@ -202,18 +200,19 @@ describe("snoozed group", () => {
     });
     expect(rowsIn(section(slot, "Snoozed"))).toEqual(["plain"]);
     // The woke thread returns with its family folded.
-    fireEvent.click(within(section(slot, "Needs Attention")).getByRole("button", { name: /^Show 1 child/ }));
-    expect(rowsIn(section(slot, "Needs Attention"))).toEqual(["asleep", "asleep-child"]);
+    fireEvent.click(within(section(slot, "One")).getByRole("button", { name: /^Show 1 child/ }));
+    expect(rowsIn(section(slot, "One"))).toEqual(["pinned", "asleep", "asleep-child", "woke"]);
+    expect(wrapper(slot, "asleep").dataset.threadStatus).toBe("attention");
   });
 
-  it("hides the Snoozed group when the display option is off, keeping sleeping threads out of status groups", async () => {
+  it("hides the Snoozed group when the display option is off, keeping sleeping threads out of projects", async () => {
     const slot = mount();
     await tick();
     expect(slot.getByRole("region", { name: "Snoozed" })).toBeTruthy();
     act(() => updateState((state) => ({ ...state, showSnoozed: false })));
     await tick();
     expect(slot.queryByRole("region", { name: "Snoozed" })).toBeNull();
-    expect(rowsIn(section(slot, "Done"))).toEqual(["plain"]);
+    expect(rowsIn(section(slot, "One"))).toEqual(["pinned", "woke", "plain"]);
     expect(slot.container.querySelector('[data-sidebar-thread-id="asleep"]')).toBeNull();
     act(() => updateState((state) => ({ ...state, showSnoozed: true })));
     await tick();

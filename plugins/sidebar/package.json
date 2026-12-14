@@ -9,7 +9,7 @@
   },
   "bb": {
     "name": "Sidebar",
-    "description": "Pinned and one-off threads grouped by project, status or recency.",
+    "description": "Pinned and one-off threads grouped by project.",
     "branding": {
       "icon": "PanelLeft"
     },

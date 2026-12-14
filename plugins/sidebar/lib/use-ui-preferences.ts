@@ -8,7 +8,7 @@ import type { uiPreferencesContract } from "./ui-preferences-contract";
 import {
   UI_PREFERENCES_CHANNEL,
   syncedPreferenceEntrySchema,
-  type SyncedKey,
+  type SyncedKey as PreferenceKey,
   type SyncedPreferenceWrite,
   type SyncedPreferences,
 } from "./ui-preferences-schema";
@@ -18,9 +18,10 @@ import {
   type ClientState,
 } from "./client-state";
 
-// Grouping, date sort, hidden statuses and archive visibility stay local.
+// Older clients still sync the separate Pinned section. Leave its key untouched.
+type SyncedKey = Exclude<PreferenceKey, "sidebar.collapsedSections">;
+
 interface Mirror {
-  pinnedCollapsed: boolean;
   collapsedProjects: string[];
   projectOrder: string[];
   pinOrder: string[];
@@ -34,7 +35,6 @@ function projectionOf(state: ClientState): Mirror {
   return {
     projectOrder: state.projectOrder,
     pinOrder: state.pinOrder,
-    pinnedCollapsed: state.collapsed.includes("pinned"),
     collapsedProjects: state.collapsed
       .filter((key) => key.startsWith(REPO_PREFIX))
       .map((key) => key.slice(REPO_PREFIX.length))
@@ -46,24 +46,21 @@ function mirrorOf(host: SyncedPreferences): Mirror {
   return {
     projectOrder: host["sidebar.projectOrder"].value,
     pinOrder: host["sidebar.pinOrder"].value,
-    pinnedCollapsed: host["sidebar.collapsedSections"].value.includes("pinned"),
     collapsedProjects: [...host["sidebar.collapsedProjects"].value].sort(),
   };
 }
 
 function applyMirror(current: ClientState, mirror: Mirror): ClientState {
   const collapsed = current.collapsed.filter(
-    (key) => key !== "pinned" && !key.startsWith(REPO_PREFIX),
+    (key) => !key.startsWith(REPO_PREFIX),
   );
-  if (mirror.pinnedCollapsed) collapsed.push("pinned");
   for (const id of mirror.collapsedProjects)
     collapsed.push(`${REPO_PREFIX}${id}`);
   return { ...current, collapsed, projectOrder: mirror.projectOrder, pinOrder: mirror.pinOrder };
 }
 
 // One local change becomes one BB write, computed against the latest known
-// host value so entries the plugin does not show (other projects, the
-// Threads section) survive.
+// host value so entries the plugin does not show (other projects) survive.
 function writeFor(
   key: SyncedKey,
   host: SyncedPreferences,
@@ -76,14 +73,6 @@ function writeFor(
       return { key, expectedRevision, value: next.projectOrder };
     case "sidebar.pinOrder":
       return { key, expectedRevision, value: next.pinOrder };
-    case "sidebar.collapsedSections": {
-      const rest = host[key].value.filter((id) => id !== "pinned");
-      return {
-        key,
-        expectedRevision,
-        value: next.pinnedCollapsed ? [...rest, "pinned"] : rest,
-      };
-    }
     case "sidebar.collapsedProjects": {
       const before = new Set(previous.collapsedProjects);
       const after = new Set(next.collapsedProjects);
@@ -101,8 +90,6 @@ function writeFor(
 
 function changedKeys(previous: Mirror, next: Mirror): SyncedKey[] {
   const keys: SyncedKey[] = [];
-  if (previous.pinnedCollapsed !== next.pinnedCollapsed)
-    keys.push("sidebar.collapsedSections");
   if (previous.collapsedProjects.join() !== next.collapsedProjects.join())
     keys.push("sidebar.collapsedProjects");
   if (JSON.stringify(previous.projectOrder) !== JSON.stringify(next.projectOrder))
@@ -147,8 +134,6 @@ function advanceMirror(ack: Mirror, key: SyncedKey, next: Mirror): Mirror {
       return { ...ack, projectOrder: next.projectOrder };
     case "sidebar.pinOrder":
       return { ...ack, pinOrder: next.pinOrder };
-    case "sidebar.collapsedSections":
-      return { ...ack, pinnedCollapsed: next.pinnedCollapsed };
     case "sidebar.collapsedProjects":
       return { ...ack, collapsedProjects: next.collapsedProjects };
   }

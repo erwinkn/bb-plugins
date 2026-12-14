@@ -116,65 +116,48 @@ describe("resolveThreadDropDecision", () => {
     ).toMatchObject({ kind: "rejected", reason: "archived" });
   });
 
-  it("detaches a nested thread dropped on a status group", () => {
+  it("detaches a nested thread dropped on a project group", () => {
     expect(
       resolveThreadDropDecision(
         lookup(),
         "nested",
-        getThreadGroupDroppableId("status:working"),
+        getThreadGroupDroppableId("project:work"),
       ),
     ).toEqual({
       kind: "detach",
       activeId: "nested",
-      groupKey: "status:working",
+      groupKey: "project:work",
       unpin: false,
     });
     expect(
       resolveThreadDropDecision(
         lookup(),
         "nested-pinned",
-        getThreadGroupDroppableId("status:working"),
+        getThreadGroupDroppableId("project:work"),
       ),
     ).toEqual({
       kind: "detach",
       activeId: "nested-pinned",
-      groupKey: "status:working",
+      groupKey: "project:work",
       unpin: true,
     });
   });
 
-  it("unpins a top-level pinned thread dropped on a status group", () => {
+  it("unpins a top-level pinned thread dropped on a project group", () => {
     expect(
       resolveThreadDropDecision(
         lookup(),
         "pinned-source",
-        getThreadGroupDroppableId("status:done"),
+        getThreadGroupDroppableId("repo:other"),
       ),
     ).toEqual({
       kind: "unpin",
       activeId: "pinned-source",
-      groupKey: "status:done",
+      groupKey: "repo:other",
     });
   });
 
-  it("pins a non-pinned thread dropped on the pinned group", () => {
-    expect(
-      resolveThreadDropDecision(
-        lookup(),
-        "source",
-        getThreadGroupDroppableId("pinned"),
-      ),
-    ).toEqual({ kind: "pin", activeId: "source", groupKey: "pinned" });
-    expect(
-      resolveThreadDropDecision(
-        lookup(),
-        "nested",
-        getThreadGroupDroppableId("pinned"),
-      ),
-    ).toEqual({ kind: "pin", activeId: "nested", groupKey: "pinned" });
-  });
-
-  it("is a no-op for a pinned top-level thread on the pinned group or an unrelated thread on a group", () => {
+  it("ignores obsolete drop targets and unrelated threads on a group", () => {
     const l = lookup();
     expect(
       resolveThreadDropDecision(
@@ -187,7 +170,7 @@ describe("resolveThreadDropDecision", () => {
       resolveThreadDropDecision(
         l,
         "source",
-        getThreadGroupDroppableId("status:working"),
+        getThreadGroupDroppableId("project:work"),
       ),
     ).toBeNull();
     expect(resolveThreadDropDecision(l, "source", "other-droppable")).toBeNull();
@@ -224,7 +207,7 @@ describe("resolveRowDropState", () => {
       resolveRowDropState({
         kind: "detach",
         activeId: "a",
-        groupKey: "status:done",
+        groupKey: "repo:other",
         unpin: false,
       }),
     ).toBeNull();
@@ -234,7 +217,7 @@ describe("resolveRowDropState", () => {
 
 describe("resolveThreadRowNestCollisions", () => {
   const rowId = getThreadRowDroppableId("target");
-  const groupId = getThreadGroupDroppableId("status:working");
+  const groupId = getThreadGroupDroppableId("project:work");
   const rects = new Map([[rowId, rect(100, 40)]]);
 
   it("returns the group collision while a banded row is still unarmed", () => {

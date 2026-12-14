@@ -12,15 +12,13 @@ import {
   useBbNavigate,
   useSdk,
   experimental_useThreadActions,
-  experimental_ThreadRowMetadata as ThreadRowMetadata,
   experimental_useSidebarThreadSplit,
   type PluginSidebarThread,
 } from "@get-bb/plugin-sdk/app";
 import {
-  sortTime,
+  activityAt,
   STATUS_LABEL,
   threadTitle,
-  type SortBy,
 } from "../lib/status";
 import type { archiveContract } from "../lib/archive-contract";
 import { useSnoozeChange } from "../lib/use-snooze";
@@ -46,7 +44,6 @@ import type { ThreadNestTargetState } from "../lib/thread-dnd";
 import { useThreadDndState } from "../lib/thread-dnd-context";
 import { useLongPressMenu } from "../lib/use-long-press-menu";
 import { useFinePointer } from "../lib/use-fine-pointer";
-import { projectHueStep } from "../lib/project-hue";
 
 const actionClass =
   "flex size-6 items-center justify-center rounded text-[var(--subtle-foreground)] hover:bg-muted hover:text-foreground";
@@ -57,7 +54,7 @@ const actionClass =
 const ARROW_COLOR_CLASS = "text-[var(--subtle-foreground)]";
 
 // Overflowing text fades out at the right edge instead of showing an ellipsis.
-export const fadeClass =
+const fadeClass =
   "overflow-hidden whitespace-nowrap [mask-image:linear-gradient(to_right,#000_calc(100%_-_1.25rem),transparent)]";
 
 // Ring language mirrors bb's sidebar nest states (ThreadRow.tsx, MIT).
@@ -92,8 +89,6 @@ export function ThreadRow({
   expandSignal,
   renderRow,
   now,
-  sortBy,
-  singleLine = false,
   nesting,
   snooze,
   markAllRead,
@@ -104,8 +99,6 @@ export function ThreadRow({
   pinColor?: string;
   pinIcon?: string;
   project: string;
-  /** Compact rows leave the second line of details to ThreadInfo. */
-  singleLine?: boolean;
   provider: string;
   parent?: string;
   depth?: number;
@@ -113,7 +106,6 @@ export function ThreadRow({
   expandSignal?: number;
   renderRow: (node: ThreadNode, depth: number) => ReactNode;
   now: number;
-  sortBy: SortBy;
   nesting?: ThreadRowNesting;
   /** Snooze state and presets; omitted rows (archives) offer no snooze. */
   snooze?: ThreadRowSnooze;
@@ -188,10 +180,6 @@ export function ThreadRow({
   const { splitProps, isAvailable } = experimental_useSidebarThreadSplit(
     thread.id,
   );
-  const branch = thread.environment?.branchName;
-  // The project accent only appears where the project name does, so a row
-  // under its own project header stays plain.
-  const accentStep = !singleLine ? projectHueStep(project) : null;
   // The controls stay while the popover is open, since the pointer leaves
   // the row to reach it.
   const showHoverControls =
@@ -211,12 +199,12 @@ export function ThreadRow({
       })
       .catch(onError);
   };
-  const timestamp = sortTime(thread, sortBy);
+  const timestamp = activityAt(thread);
   const age = (
     <time
       dateTime={new Date(timestamp).toISOString()}
-      aria-label={`${sortBy === "created" ? "Created" : "Updated"} ${new Date(timestamp).toLocaleString()}`}
-      className={`w-8 ${singleLine ? "text-xs" : "text-[11px]"} shrink-0 text-right leading-4 tabular-nums text-[var(--subtle-foreground)]`}
+      aria-label={`Updated ${new Date(timestamp).toLocaleString()}`}
+      className="w-8 shrink-0 text-right text-xs leading-4 tabular-nums text-[var(--subtle-foreground)]"
     >
       {relativeAge(timestamp, now)}
     </time>
@@ -244,10 +232,9 @@ export function ThreadRow({
         dateTime={new Date(snooze.until).toISOString()}
         data-thread-wake=""
         aria-label={`Wakes ${new Date(snooze.until).toLocaleString()}`}
-        className="flex shrink-0 items-center gap-1 tabular-nums"
+        className="whitespace-nowrap text-xs leading-4 tabular-nums text-[var(--subtle-foreground)]"
       >
-        <HostIcon name="Clock" fallback="Circle" className="size-3 shrink-0" />
-        {formatWakeTime(snooze.until, now)}
+        {formatWakeTime(snooze.until, now, "short")}
       </time>
     ) : null;
   return (
@@ -267,20 +254,12 @@ export function ThreadRow({
         data-thread-snoozed={sleeping ? "" : undefined}
         onPointerEnter={() => setHovered(true)}
         onPointerLeave={() => setHovered(false)}
-        className={`group/thread relative flex min-w-0 items-center rounded-lg ${active ? "bg-accent text-accent-foreground" : `${!singleLine && status === "attention" && !thread.isArchived ? "bg-[var(--surface-attention)]" : ""} hover:bg-accent/60`} ${nestTargetState ? NEST_TARGET_STATE_CLASS[nestTargetState] : ""} ${draggable.isDragging ? "opacity-50" : ""}`}
+        className={`group/thread relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center rounded-lg ${active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60"} ${nestTargetState ? NEST_TARGET_STATE_CLASS[nestTargetState] : ""} ${draggable.isDragging ? "opacity-50" : ""}`}
       >
-        {accentStep !== null && (
-          <span
-            aria-hidden="true"
-            data-project-accent=""
-            data-project-hue={accentStep}
-            className="absolute bottom-1.5 left-0 top-1.5 w-0.5 rounded-full bg-current"
-          />
-        )}
         {editing ? (
           <form
             aria-label="Rename thread"
-            className="flex min-w-0 flex-1 flex-wrap gap-2 p-2"
+            className="col-span-full flex min-w-0 flex-wrap gap-2 p-2"
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.preventDefault();
@@ -392,7 +371,7 @@ export function ThreadRow({
                   if (dnd?.consumeClickSuppression()) return;
                   open(event.metaKey || event.ctrlKey);
                 }}
-                className={`flex min-w-0 flex-1 select-none flex-col rounded-md ${singleLine ? "h-8 justify-center" : "py-1.5"} pr-2 text-left no-underline outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+                className="col-span-full row-start-1 grid h-8 min-w-0 select-none grid-cols-subgrid items-center rounded-md pr-2 text-left no-underline outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 style={{
                   paddingLeft: `${nested ? 1.75 + (depth - 1) * 1.5 : 0.5}rem`,
                 }}
@@ -413,70 +392,27 @@ export function ThreadRow({
                     <path d="M3 3v5a2 2 0 0 0 2 2h8m-3-3 3 3-3 3" />
                   </svg>
                 )}
-                <span className="flex min-w-0 items-center gap-2">
-                  <span className="flex size-4 shrink-0 items-center justify-center">
+                <span className="contents">
+                  <span className="mr-2 flex size-4 shrink-0 items-center justify-center">
                     {thread.isPinned ? (
                       <ProjectGlyph name={title} color={pinColor} icon={pinIcon} />
                     ) : (
                       <span aria-hidden="true" data-thread-dot="" className="size-1.5 rounded-full bg-[var(--subtle-foreground)] opacity-60" />
                     )}
                   </span>
-                  <span className={singleLine
-                    ? `min-w-0 flex-1 truncate text-sm leading-5 ${thread.isUnread ? "font-semibold" : active || thread.isPinned ? "" : "text-foreground/80"}`
-                    : `min-w-0 flex-1 text-[13px] leading-5 ${fadeClass} ${thread.isUnread || active ? "font-semibold" : nested ? "font-normal" : "font-medium"}`
-                  }>
+                  <span className={`min-w-0 truncate text-sm leading-5 ${thread.isUnread ? "font-semibold" : active || thread.isPinned ? "" : "text-foreground/80"}`}>
                     {title}
                   </span>
-                  {/* Status + age and the two hover actions both occupy 52px.
-                      Reserve the same space so the title never shifts. */}
-                  {toggle && <span aria-hidden="true" className="w-5 shrink-0" />}
-                  {showHoverControls ? (
-                    <span aria-hidden="true" className="w-[3.25rem] shrink-0" />
-                  ) : (
-                    <span className="flex shrink-0 items-center gap-1">
-                      {!thread.isArchived && status === "done"
-                        ? <span aria-hidden="true" className="size-4 shrink-0" />
-                        : marker}
-                      {sleeping ? <span aria-hidden="true" className="w-8 shrink-0" /> : age}
-                    </span>
-                  )}
-                </span>
-                {!singleLine && (
-                  <span className="flex min-w-0 items-center gap-2 pl-6 text-[11px] leading-4 text-[var(--subtle-foreground)]">
-                    <span
-                      className={`flex min-w-0 flex-1 items-center gap-1 ${fadeClass}`}
-                    >
-                      {thread.parentThreadId && !nested && (
-                        <span aria-hidden="true" className={ARROW_COLOR_CLASS}>
-                          ↳
-                        </span>
-                      )}
-                      <ThreadRowMetadata thread={thread} />
-                      <span className="shrink-0">{project}</span>
-                      {branch && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span
-                            data-thread-branch=""
-                            className="flex shrink-0 items-center gap-1"
-                          >
-                            <HostIcon
-                              name="GitBranch"
-                              fallback="Fork"
-                              // Same size as the pull request glyph; the
-                              // flex row keeps it centered on the text. It
-                              // carries no per-thread information, so it
-                              // stays in the surrounding text color.
-                              className="size-3.5 shrink-0"
-                            />
-                            {branch}
-                          </span>
-                        </>
-                      )}
-                    </span>
-                    {wakeTime}
+                  {/* The sibling toggle occupies column three. Keep the last
+                      column sized to its contents even under hover actions. */}
+                  <span
+                    aria-hidden={showHoverControls || undefined}
+                    className={`col-start-4 ml-1 flex min-w-[3.25rem] items-center justify-end gap-1 ${showHoverControls ? "invisible" : ""}`}
+                  >
+                    {(thread.isArchived || status !== "done") && marker}
+                    {wakeTime ?? age}
                   </span>
-                )}
+                </span>
               </a>
             </Menu.Trigger>
           </ThreadInfo>

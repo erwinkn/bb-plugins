@@ -1,10 +1,5 @@
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
-import {
-  compareThreads,
-  type SortBy,
-  type SortDirection,
-  type Status,
-} from "./status";
+import { compareThreads, type Status } from "./status";
 
 export interface ThreadNode {
   thread: PluginSidebarThread;
@@ -15,7 +10,7 @@ export interface ThreadNode {
 export const CHILD_PAGE_SIZE = 3;
 export const MAX_NESTING_DEPTH = 2;
 
-// Pin ownership extends through every available descendant, before filters.
+// Pin ownership extends through every available descendant.
 export function pinnedThreadIds(
   rows: { thread: PluginSidebarThread }[],
 ): Set<string> {
@@ -68,8 +63,6 @@ export function containsThread(node: ThreadNode, id: string | null): boolean {
 // visible child. Sorting applies to roots and siblings, never across a family.
 export function buildThreadTree(
   rows: { thread: PluginSidebarThread; status: Status }[],
-  sortBy: SortBy,
-  direction: SortDirection = "descending",
   { pinsAsRoots = false, pinOrder }: {
     pinsAsRoots?: boolean;
     pinOrder?: readonly string[];
@@ -98,7 +91,7 @@ export function buildThreadTree(
     : undefined;
   const sort = (siblings: ThreadNode[]) => {
     siblings.sort((a, b) =>
-      compareThreads(a.thread, b.thread, sortBy, direction, pinRank),
+      compareThreads(a.thread, b.thread, pinRank),
     );
     for (const node of siblings) sort(node.children);
   };

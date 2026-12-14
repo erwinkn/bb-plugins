@@ -66,6 +66,38 @@ afterEach(() => {
   cleanup();
 });
 
+it.each([true, false])("ignores legacy flat layout and status filters in localStorage (compact=%s)", async (isCompactViewport) => {
+  const key = "bb-plugin-sidebar:v1";
+  // A closed group makes the storage read observable even if all legacy fields are ignored.
+  updateState(state => ({ ...state, collapsed: ["project:p"] }));
+  slot = renderSlot(app.threadLists[0], { ...props, isCompactViewport }, {
+    sidebarThreads: { projects, threads: [
+      thread({ id: "older", projectId: "market", createdAt: 100, updatedAt: 200 }),
+      thread({ id: "pin", projectId: "dev", isPinned: true }),
+      thread({ id: "newer", projectId: "dev", createdAt: 200, updatedAt: 400, indicator: "runtime" }),
+      thread({ id: "solo", projectId: "p", updatedAt: 600 }),
+    ] },
+    rpc: { getProjectsDirectory: async () => directory },
+  });
+  await slot.findByRole("region", { name: "Equisafe" });
+  expect(row("pin")).toBeNull();
+  window.localStorage.setItem(key, JSON.stringify({
+    listing: { groupBy: "none", sortBy: "created", sortDirection: "ascending" },
+    hidden: ["done"],
+  }));
+  act(() => window.dispatchEvent(new StorageEvent("storage", { key })));
+  expect(regions()).toEqual(["Equisafe", "pulse-ui"]);
+  expect(ids("Equisafe")).toEqual(["pin", "newer", "older"]);
+  expect(ids("pulse-ui")).toEqual(["solo"]);
+  expect(slot.container.querySelector("[data-project-accent], [data-thread-branch]")).toBeNull();
+  for (const id of ["pin", "newer", "older", "solo"]) {
+    expect(row(id)?.classList.contains("h-8")).toBe(true);
+    expect(row(id)?.querySelector(".truncate")).toBeTruthy();
+    expect(row(id)?.querySelector("time")?.getAttribute("aria-label")).toMatch(/^Updated /);
+  }
+  expect(row("newer")?.querySelector("time")?.dateTime).toBe(new Date(400).toISOString());
+});
+
 it("resolves root overrides before repository membership and keeps all pins ahead of sorted one-offs", async () => {
   mount();
   await slot.findByRole("region", { name: "Equisafe" });
@@ -84,21 +116,15 @@ it("resolves root overrides before repository membership and keeps all pins ahea
   expect(slot.inspection.navigateCalls).toEqual([
     { method: "toCompose", options: { projectId: "market", focusPrompt: true } },
   ]);
-  act(() => updateState((state) => ({
-    ...state, listing: { ...state.listing, sortDirection: "ascending" },
-  })));
-  expect(regions()).toEqual(["Equisafe", "BB", "pulse-ui"]);
-  expect(ids("Equisafe")).toEqual(["lead", "ops", "plain", "stale", "override"]);
   fireEvent.click(slot.getByRole("button", { name: "Equisafe" }));
   expect(row("lead")).toBeNull();
   expect(row("solo")).toBeTruthy();
 });
 
-it.each(["project", "none", "status"] as const)("tracks hidden work through live changes and selection in %s", async (groupBy) => {
-  updateState((state) => ({ ...state, listing: { ...state.listing, groupBy } }));
+it("tracks hidden work through live changes and selection", async () => {
   const threads = fixture();
   mount(threads);
-  const group = await slot.findByRole("region", { name: groupBy === "project" ? "Equisafe" : "Pinned" });
+  const group = await slot.findByRole("region", { name: "Equisafe" });
   expect(regions()[0]).toBe(group.getAttribute("aria-label"));
   expect(row("worker")).toBeNull();
   expect(row("lead")?.querySelector("svg[data-status-icon=working]")?.classList.contains("motion-safe:animate-spin")).toBe(true);

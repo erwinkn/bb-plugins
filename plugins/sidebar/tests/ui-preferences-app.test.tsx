@@ -5,7 +5,7 @@ import {
   loadPluginApp,
   renderSlot as renderSdkSlot,
 } from "@get-bb/plugin-sdk/testing/app";
-import { parseState, updateState, type ClientState } from "../lib/client-state";
+import { parseState, updateState } from "../lib/client-state";
 import type {
   SyncedPreferenceEntry,
   SyncedPreferences,
@@ -104,19 +104,12 @@ const toggleGroup = async (slot: ReturnType<typeof mount>, name: string) => {
   fireEvent.click(await slot.findByRole("button", { name }));
   await settle();
 };
-const setListing = (patch: Partial<ClientState["listing"]>) =>
-  updateState((state) => ({
-    ...state,
-    listing: { ...state.listing, ...patch },
-  }));
 const current = () =>
   parseState(window.localStorage.getItem("bb-plugin-sidebar:v1"));
 
 beforeEach(() => {
   window.localStorage.clear();
   updateState(() => parseState(null));
-  // Project groups are the collapsible entries the host mirrors.
-  setListing({ groupBy: "project" });
   vi.clearAllMocks();
 });
 afterEach(async () => {
@@ -132,13 +125,12 @@ describe("synced sidebar preferences", () => {
     host["sidebar.collapsedProjects"] = entry(["project-2", "project-9"]);
     updateState((state) => ({
       ...state,
-      collapsed: ["status:done", "repo:project-1"],
+      collapsed: ["project:drive", "repo:project-1"],
     }));
     const slot = mount(host);
     await waitFor(() =>
       expect(current().collapsed).toEqual([
-        "status:done",
-        "pinned",
+        "project:drive",
         "repo:project-2",
         "repo:project-9",
       ]),
@@ -153,23 +145,12 @@ describe("synced sidebar preferences", () => {
     expect(writes(slot)).toEqual([]);
   });
 
-  it("leaves this client's grouping and order alone", async () => {
-    setListing({
-      groupBy: "project",
-      sortBy: "created",
-      sortDirection: "ascending",
-    });
-    const host = hostDefaults();
-    const slot = mount(host);
-    await waitFor(() => expect(reads(slot)).toBe(1));
+  it("leaves section visibility local", async () => {
+    updateState(state => ({ ...state, showSnoozed: false }));
+    const slot = mount(hostDefaults());
     await settle();
-    expect(current().listing).toEqual({
-      groupBy: "project",
-      sortBy: "created",
-      sortDirection: "ascending",
-    });
-    // Changing them is local too: nothing reaches BB.
-    act(() => setListing({ groupBy: "status", sortDirection: "descending" }));
+    expect(current().showSnoozed).toBe(false);
+    act(() => updateState(state => ({ ...state, showSnoozed: true })));
     await settle();
     expect(writes(slot)).toEqual([]);
   });
@@ -188,24 +169,15 @@ describe("synced sidebar preferences", () => {
       value: ["project-9", "project-2"],
       expectedRevision: 4,
     });
-    act(() => setListing({ groupBy: "status" }));
-    await toggleGroup(slot, "Pinned");
-    await waitFor(() => expect(writes(slot)).toHaveLength(2));
-    expect(writes(slot)[1]).toEqual({
-      key: "sidebar.collapsedSections",
-      value: ["pinned"],
-      expectedRevision: 1,
-    });
-    act(() => setListing({ groupBy: "project" }));
     // The second write of a key uses the revision the first one returned.
     await toggleGroup(slot, "Two");
-    await waitFor(() => expect(writes(slot)).toHaveLength(3));
-    expect(writes(slot)[2]).toEqual({
+    await waitFor(() => expect(writes(slot)).toHaveLength(2));
+    expect(writes(slot)[1]).toEqual({
       key: "sidebar.collapsedProjects",
       value: ["project-9"],
       expectedRevision: 5,
     });
-    expect(host["sidebar.collapsedSections"]).toEqual(entry(["pinned"], 2));
+    expect(host["sidebar.collapsedSections"]).toEqual(entry([]));
   });
 
   it("retries a conflicting write once against the fresh revision", async () => {
@@ -248,24 +220,24 @@ describe("synced sidebar preferences", () => {
     await slot.behavior.setRealtimeConnectionState("connected");
     await waitFor(() => expect(reads(slot)).toBeGreaterThanOrEqual(3));
     await slot.behavior.emitRealtime("ui-preferences-changed", {
-      key: "sidebar.collapsedSections",
+      key: "sidebar.collapsedProjects",
       revision: 3,
-      value: ["pinned"],
+      value: ["project-1"],
     });
-    await waitFor(() => expect(current().collapsed).toContain("pinned"));
+    await waitFor(() => expect(current().collapsed).toContain("repo:project-1"));
     // A stale entry never rolls the client back.
     await slot.behavior.emitRealtime("ui-preferences-changed", {
-      key: "sidebar.collapsedSections",
+      key: "sidebar.collapsedProjects",
       revision: 1,
       value: [],
     });
     await settle();
-    expect(current().collapsed).toContain("pinned");
+    expect(current().collapsed).toContain("repo:project-1");
     expect(writes(slot)).toEqual([]);
   });
 
   it("keeps local preferences when the preference RPC is unavailable", async () => {
-    setListing({ groupBy: "project" });
+    updateState(state => ({ ...state, collapsed: ["repo:project-2"] }));
     const slot = renderSdkSlot(app.threadLists[0], props, {
       sidebarThreads: { threads, projects },
       rpc: {
@@ -276,7 +248,7 @@ describe("synced sidebar preferences", () => {
     });
     mounted.push(slot);
     await settle();
-    expect(current().listing.groupBy).toBe("project");
+    expect(current().collapsed).toEqual(["repo:project-2"]);
     expect(slot.getByRole("region", { name: "One" })).toBeTruthy();
     expect(slot.queryByRole("alert")).toBeNull();
   });
@@ -286,11 +258,11 @@ describe("synced sidebar preferences", () => {
     const slot = mount(host);
     await waitFor(() => expect(reads(slot)).toBe(1));
     await slot.behavior.emitRealtime("ui-preferences-changed", {
-      key: "sidebar.collapsedSections",
+      key: "sidebar.collapsedProjects",
       revision: 3,
-      value: ["pinned"],
+      value: ["project-1"],
     });
-    await waitFor(() => expect(current().collapsed).toContain("pinned"));
+    await waitFor(() => expect(current().collapsed).toContain("repo:project-1"));
     // The next read still answers with the older snapshot; the newer
     // revision already applied must not be rolled back.
     await act(async () => {
@@ -298,8 +270,8 @@ describe("synced sidebar preferences", () => {
     });
     await waitFor(() => expect(reads(slot)).toBe(2));
     await settle();
-    expect(current().collapsed).toContain("pinned");
-    expect(host["sidebar.collapsedSections"]).toEqual(entry([]));
+    expect(current().collapsed).toContain("repo:project-1");
+    expect(host["sidebar.collapsedProjects"]).toEqual(entry([]));
     expect(writes(slot)).toEqual([]);
   });
 

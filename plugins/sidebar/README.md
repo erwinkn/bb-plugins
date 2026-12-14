@@ -8,8 +8,8 @@ When Questions is installed, **Inbox** opens its panel and shows the number
 of unanswered questions. BB supplies the badge even if Inbox is hidden in
 the navigation rail.
 
-**Project** is the default grouping. A project can bring together threads from
-several repositories. For example, Equisafe can contain a pinned coordinator
+The sidebar groups threads by **Project** on every device. A project can
+bring together threads from several repositories. For example, Equisafe can contain a pinned coordinator
 from `equisafe-market` and an API task from `equisafe-dev`.
 
 ```
@@ -36,24 +36,28 @@ the general composer if there is none.
 Pins appear first in their group. Drive can set each pin's icon and color
 independently. The sidebar hashes the title separately for the default hue
 and for one of five shapes (`cube`, `layers`, `diamond`, `prism`, `pyramid`).
-Existing explicit icons still work. Recent and Status views collect pins in a
-separate **Pinned** section. Archived and then Snoozed appear below the
+Existing explicit icons still work. Archived and then Snoozed appear below the
 active groups when enabled and populated. Both start collapsed.
 
 Drag a project header to the upper or lower half of another group. A line
 marks where the group will land. Drag a pin to the upper or lower edge of
 another pin in its group to reorder it. Hold over the center of a row to
 nest instead. The sidebar saves one pin order across projects. Both orders
-sync across devices. **Reset display defaults** in Settings → Display
+sync across devices. **Reset saved order** in Settings → Display
 clears both custom orders.
 
 **Mark all as read** appears in a thread's context menu when a listed thread
 is unread or back from snooze. It marks those threads read in BB, four at a
 time, and acknowledges their snoozes. Pending questions still need an answer.
 
-**Settings → Display** holds the grouping, sorting and visibility preferences.
-The default is Project with recent activity first. In Recent view, new-thread
-drafts lead the list and 25 threads show before Show more.
+**Settings → Display** controls Archived and Snoozed on this device.
+Archived starts hidden and Snoozed starts visible.
+
+Each project shows every pin and up to ten other top-level entries. **Show more**
+reveals ten more and **Show less** restores the initial limit. New-thread
+drafts follow the dated threads and count toward the limit. Children do
+not count. The selected family stays visible even beyond the limit.
+Expansion resets when a group closes or the view reloads.
 
 ## Reading projects
 
@@ -74,20 +78,7 @@ and without Drive, and one directory read per burst of changes.
 
 ## Status rules
 
-Grouped by status, groups appear in this order. Each thread appears in exactly
-one group. Empty groups are hidden.
-
-Status grouping initially shows five top-level threads per group, except Done,
-which shows ten. Show more reveals another five or ten; Show less restores
-the initial limit. Children do not count toward this limit. New-thread drafts
-share the Draft limit with existing threads. The selected thread's family stays
-visible even beyond the limit, so a group can show one extra top-level thread.
-Expansion resets when a group closes or the view reloads. Project grouping initially
-shows every pin and ten other roots per project, with ten more per Show more action.
-It uses the same selected-family exception and includes new-thread drafts in
-the limit.
-
-| Group           | Rule                                                                        |
+| Status          | Rule                                                                        |
 | --------------- | --------------------------------------------------------------------------- |
 | Needs Attention | Pending question or approval, an unread run error, or a snooze that ended.  |
 | Unread          | No current work; BB reports an unread reply.                                |
@@ -96,22 +87,17 @@ the limit.
 | Done            | None of the above. This means idle and read, not confirmed task completion. |
 
 Attention takes precedence over work. Work takes precedence over an old unread
-flag. Unread takes precedence over a draft. Display order does not determine
-this precedence.
+flag. Unread takes precedence over a draft.
 
-Each pin gets its own top-level row in Projects, even under another pin.
-Unpinned regular descendants stay with the pin regardless of status or
-repository. Status filters leave pinned families visible.
-**Settings → Display** offers **Date updated**
-(the default) and **Date created**, and **Newest first** (the
-default) or **Oldest first**. The choice applies to unpinned threads in
-every grouping and stays when you reload.
-"Date updated" is a thread's last activity, the time it shows: for a root
-thread, BB's `latestAttentionAt` (a turn finishing, a run failing), which BB's
-own list sorts by; a child, which BB never stamps that way, uses `updatedAt`.
-`updatedAt` alone would move a thread whenever it is read, pinned or renamed,
-so opening an unread thread made it jump to the top. A snooze that ended
-counts as activity at its wake time until the thread is opened.
+## Order and nesting
+
+Each pin gets its own top-level row, even under another pin. Unpinned
+descendants stay with the pin regardless of status or repository.
+
+One-off threads follow the pins, most recent activity first. Both order and
+age use BB's `latestAttentionAt` for roots and `updatedAt` for children.
+This keeps a root in place when you read or rename it. A snooze that
+ended counts as activity at its wake time until the thread is opened.
 
 Manually ordered projects come first. The remaining projects follow Drive's
 list order, then BB's repository list order, with **No project** last.
@@ -136,16 +122,15 @@ parent still shown in the info card.
 A collapsed row includes the statuses of hidden descendants. Needs Attention
 wins over Working, then Unread, then the parent's own status. Expanding the
 row moves each visible worker's signal to that worker. Workers on later pages
-still count toward the parent. Status grouping uses the whole family, while
-the info card always reports the thread's own status. When a parent is
-missing, archived or filtered out, visible children become roots.
+still count toward the parent. The info card always reports the thread's own
+status. When a parent is missing, archived or hidden by BB, visible children
+become roots.
 
 Rows can be nested by dragging, mirroring BB's own sidebar: after a short
 movement (4 px with a mouse, a 200 ms hold with touch), holding a row over the
 center of another row for a moment arms a nest drop — the target highlights and
-collapsed children expand. Dropping on a status or project group detaches the
-thread to top level. Dropping on Pinned pins it, and dropping a
-pinned thread elsewhere unpins it. Nesting a pinned thread unpins it first.
+collapsed children expand. Dropping on a project group detaches the thread
+to the top level and unpins it. Nesting a pinned thread unpins it first.
 Self, descendant, and archived targets are refused, and Escape cancels. A row
 menu offers the same moves without dragging: **Make child of…** lists valid
 parents, and nested threads get **Move to top level**.
@@ -157,9 +142,7 @@ an **Unknown project** group. BB's personal project, which holds threads outside
 shown as **No project** everywhere in the plugin.
 Each missing project keeps its own group until BB supplies its name.
 
-New-thread drafts have no thread timestamp. In Project and Status views
-they follow the dated threads in their group. Grouping and sorting leave the
-threads themselves unchanged.
+## Saved preferences
 
 The Sidebar plugin stores project order, pin order and collapse state in its own KV,
 shared across clients. On first use it imports the two collapse preferences
@@ -169,17 +152,16 @@ and their revisions from older BB hosts. Missing keys start empty at revision ze
 | --- | --- |
 | Project order | Drive `project:<id>` and standalone `repo:<id>` keys in `sidebar.projectOrder` |
 | Pin order | Thread IDs in `sidebar.pinOrder` |
-| Pinned collapsed | `pinned` in `sidebar.collapsedSections` |
 | Repository collapsed | the project id in `sidebar.collapsedProjects` |
 
 Clients receive each saved entry over realtime and reread preferences on
 mount, focus, and reconnect. A write that races another client retries once
 against the fresh revision, and a second failure is reported.
-Entries the plugin does not show, such as other collapsed projects or the
-Threads section, are preserved. Grouping, date sort, hidden statuses, collapsed
-status and Drive groups, archive visibility, and expanded archives stay on this
-client. localStorage remains the cache and the fallback while BB is
+The plugin preserves other clients' legacy section preferences. Drive
+project collapse, Archived and Snoozed visibility and expansion stay on
+this device. Local storage remains the cache and fallback while BB is
 unreachable.
+
 If browser storage rejects a write, this tab keeps its unsaved preferences and
 draft flags in memory. It retries on the next local update, even if the value
 does not change. Until that write succeeds, this tab's unsaved snapshot takes
@@ -192,12 +174,12 @@ whole-sidebar scroll option, so compact mode applies a small CSS adapter to
 BB's `data-sidebar` regions. It applies only while this list is mounted and
 does not change host inline styles. Check this host layout after BB upgrades.
 
-Pins and rows in Project view keep the title and age
-on one line. The info card shows branch, project and provider on hover or
-focus. In Status and Recent views unpinned rows also show a second line
-with project, branch and registered metadata such as
-the GitHub PR badge. The age refreshes each minute. Sleeping threads show
-their wake time.
+## Thread rows
+
+All thread rows keep the title and age on one 32 px line. The info card
+shows branch, project and provider on hover or focus. The age refreshes
+each minute. Sleeping threads show their wake time, with a short weekday
+for tomorrow and the next few days.
 
 The card uses a 14 px title and 12 px details, with visible labels and values
 aligned in two columns. The branch and parent stay fully readable. Labels,
@@ -213,7 +195,7 @@ Attention rows an amber exclamation mark. Drafts have a violet dashed circle.
 Pins keep their colored glyph on the left. Other threads keep a muted dot
 there. Ages align at the right edge, with status icons in a column immediately
 to their left. Idle threads leave the icon column empty.
-Status groups keep their count chips. Project headers show just the name.
+Archived and Snoozed display counts. Project headers show just the name.
 Their **+** appears on hover or focus with a mouse or trackpad and stays
 visible on touch devices. Unknown repositories have no button.
 
@@ -263,9 +245,9 @@ brings them back: the space catalog and the library list in the plugin's
 key-value store, the `{ saved, savedAt }` keys in threads' `sidebar` plugin
 metadata, and the spaces and library caches in this client's `localStorage`.
 The plugin no longer reads any of it, so previously saved threads show in the
-list again. This client's stored view, space selection, and Threads-view
-grouping and sort are ignored and dropped at its next preference write; the
-thread list's grouping and order carry over.
+list again. Old view, space, grouping, date sorting and status filter
+preferences are ignored on read and dropped at the next preference write.
+Manual project and pin orders carry over.
 
 ## Snooze
 
@@ -276,7 +258,7 @@ or trackpad a clock control appears on hover, left of the archive control,
 and opens the same presets in a small popover. A snoozed row's control and
 menu entry become **Unsnooze**.
 
-- A sleeping thread leaves the main list and Pinned, together with its
+- A sleeping thread leaves its project, together with its
   descendants, including children created later. The **Snoozed** group,
   closed by default and placed below Archived, lists sleeping families
   soonest first, with the wake time in place of the age. Unchecking
@@ -285,7 +267,7 @@ menu entry become **Unsnooze**.
 - A pinned thread can be snoozed: the snooze unpins it and remembers the
   pin, and the pin returns when the snooze ends by any route.
 - When the wake time comes, the plugin marks the thread unread through BB
-  and flags it *woke*; a woke thread sits in **Needs Attention** until it is
+  and flags it *woke*; a woke thread shows **Needs Attention** until it is
   opened, which clears the flag. If BB was down at the wake time, the thread
   wakes on the first poll after the next start.
 - Agent activity on a sleeping thread (a turn starting or finishing, a
@@ -346,7 +328,7 @@ Select **Threads** in **Settings → Appearance → Sidebar** if BB does not sel
 it automatically. The selection is per client. Use `bb plugin dev` for live
 development. To remove it, run `bb plugin remove sidebar`.
 
-Tests cover status precedence, grouping and date sorting, synced collapsed
+Tests cover status precedence, project grouping and activity order, synced collapsed
 groups, navigation, storage validation, draft text and attachments, fallback
 UI, a disconnected realtime connection, Drive project resolution and fallback,
 collapsed worker status, the query cache's persistence, deduplication and
@@ -363,10 +345,9 @@ release passes the menu tests.
 ## Archived threads
 
 Archived threads are hidden by default. Enable **Archived** in Settings →
-Display to show them below the active groups, above Snoozed. Archived rows
-keep their project names. The section starts collapsed and remembers its
-state per client. Status filters leave archives visible. The selected date
-sort also applies to archives.
+Display to show them below the active groups, above Snoozed. The section starts
+collapsed and remembers its state per client. Archived rows show their
+project in the info card.
 
 Expand a section to browse its threads. Rows use the same paging and child
 groups as active threads. Archived rows offer only two actions: open the row
@@ -393,9 +374,8 @@ errors red (`--bbp-error` / `--destructive-text`), agents and drafts purple (`--
 keeps its own shape, so color never carries it alone; colored text only uses
 BB's `-text` tokens.
 
-Each project has an identity color: a deterministic hue from its name on an
-eight-step wheel (`lib/project-hue.tsx`). This palette colors pinned thread
-icons and the 2px project accent in Recent and Status views. The color is BB's file blue with only the hue replaced through CSS
+By default each pinned icon gets a hue from its thread title on an eight-step
+wheel (`lib/project-hue.tsx`). The color is BB's file blue with the hue replaced through CSS
 relative color syntax, so lightness and chroma follow BB's light and dark
 palettes; browsers without relative colors keep the plain blue. Tailwind never
 sees these values, so no custom theme colors or literal oklch appear in

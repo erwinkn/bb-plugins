@@ -157,8 +157,7 @@ it("appends newly pinned threads and ignores BB keys, status and activity", asyn
   expect(write).not.toHaveBeenCalled();
 });
 
-it.each(["project", "none", "status"] as const)("persists a pin drag in %s through activity, BB responses and reload", async groupBy => {
-  updateState(state => ({ ...state, listing: { ...state.listing, groupBy } }));
+it("persists a pin drag through activity, BB responses and reload", async () => {
   const threads = pins();
   let resolve!: (rows: typeof threads) => void;
   reorderPinned.mockReturnValue(new Promise(done => { resolve = done; }));

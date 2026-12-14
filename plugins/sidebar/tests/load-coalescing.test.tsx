@@ -160,33 +160,29 @@ describe("thread tree memoization", () => {
     { id: "project-1", name: "One", isPersonal: false, href: "/compose", settingsHref: "/settings" },
     { id: "project-2", name: "Two", isPersonal: false, href: "/compose", settingsHref: "/settings" },
   ];
-  it.each(["status", "project"] as const)(
-    "does not rebuild trees on an unrelated re-render in %s view",
-    async (groupBy) => {
-      updateState((state) => ({ ...state, groupBy }));
-      const threads = [
-        thread({ id: "parent", title: "Parent", indicator: "runtime" }),
-        thread({
-          id: "child",
-          title: "Child",
-          parentThreadId: "parent",
-          isUnread: true,
-        }),
-        thread({ id: "other", title: "Other", projectId: "project-2" }),
-      ];
-      const slot = renderSlot(app.threadLists[0], props, {
-        sidebarThreads: { threads, projects },
-        rpc,
-      });
-      mounted.push(slot);
-      await tick();
-      await tick();
-      const calls = vi.mocked(buildThreadTree).mock.calls.length;
-      expect(calls).toBeGreaterThan(0);
-      const Component = app.threadLists[0].component;
-      slot.rerender(<Component {...props} />);
-      await act(async () => {});
-      expect(vi.mocked(buildThreadTree).mock.calls.length).toBe(calls);
-    },
-  );
+  it("does not rebuild trees on an unrelated re-render", async () => {
+    const threads = [
+      thread({ id: "parent", title: "Parent", indicator: "runtime" }),
+      thread({
+        id: "child",
+        title: "Child",
+        parentThreadId: "parent",
+        isUnread: true,
+      }),
+      thread({ id: "other", title: "Other", projectId: "project-2" }),
+    ];
+    const slot = renderSlot(app.threadLists[0], props, {
+      sidebarThreads: { threads, projects },
+      rpc,
+    });
+    mounted.push(slot);
+    await tick();
+    await tick();
+    const calls = vi.mocked(buildThreadTree).mock.calls.length;
+    expect(calls).toBeGreaterThan(0);
+    const Component = app.threadLists[0].component;
+    slot.rerender(<Component {...props} />);
+    await act(async () => {});
+    expect(vi.mocked(buildThreadTree).mock.calls.length).toBe(calls);
+  });
 });

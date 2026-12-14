@@ -199,12 +199,12 @@ const sameDay = (a: Date, b: Date) =>
   a.getMonth() === b.getMonth() &&
   a.getDate() === b.getDate();
 
-/** Short wake-time label for a snoozed row: time today, weekday, or date. */
-export function formatWakeTime(until: number, now: number): string {
+/** Single-line rows use a short weekday in place of "Tomorrow". */
+export function formatWakeTime(until: number, now: number, style: "short" | "long" = "long"): string {
   const wake = new Date(until);
   const today = new Date(now);
   if (sameDay(wake, today)) return time(wake);
-  if (sameDay(wake, plusDays(today, 1))) return `Tomorrow ${time(wake)}`;
+  if (style === "long" && sameDay(wake, plusDays(today, 1))) return `Tomorrow ${time(wake)}`;
   if (until - now < 6 * 86_400_000)
     return `${wake.toLocaleDateString(undefined, { weekday: "short" })} ${time(wake)}`;
   return `${wake.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${time(wake)}`;

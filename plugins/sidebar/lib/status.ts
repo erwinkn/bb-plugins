@@ -1,31 +1,12 @@
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 
-export const STATUSES = [
-  "attention",
-  "unread",
-  "working",
-  "draft",
-  "done",
-] as const;
-export type Status = (typeof STATUSES)[number];
-export type SortBy = "updated" | "created";
-/** Newest first is the default; ascending shows the oldest thread first. */
-export type SortDirection = "descending" | "ascending";
+export type Status = "attention" | "unread" | "working" | "draft" | "done";
 export const STATUS_LABEL: Record<Status, string> = {
   attention: "Needs Attention",
   unread: "Unread",
   working: "Working",
   draft: "Draft",
   done: "Done",
-};
-export const STATUS_HELP: Record<Status, string> = {
-  attention:
-    "A question or approval needs your answer, a run has an unread error, or a snooze ended and the thread has not been opened since.",
-  unread: "A reply is ready and has not been read.",
-  working: "An agent, command, workflow, or plan is running.",
-  draft:
-    "Unsent text or attachments in the composer.",
-  done: "No current work, unread reply, pending input, or known draft. This does not confirm that the task is complete.",
 };
 const WORK_INDICATORS = new Set([
   "runtime",
@@ -36,7 +17,7 @@ const WORK_INDICATORS = new Set([
   "working-draft",
 ]);
 
-// Display order and precedence are separate: work outranks an old unread flag.
+// Live work outranks an old unread flag.
 // `woke` is the sidebar's own signal: a snooze ended and the thread has not
 // been opened since, so it needs attention even without a host indicator.
 export function statusOf(
@@ -92,16 +73,9 @@ export function activityAt(
     : thread.updatedAt;
 }
 
-/** The time a list sorted by `sortBy` orders and shows a thread by. */
-export function sortTime(thread: PluginSidebarThread, sortBy: SortBy): number {
-  return sortBy === "created" ? thread.createdAt : activityAt(thread);
-}
-
 export function compareThreads(
   a: PluginSidebarThread,
   b: PluginSidebarThread,
-  sortBy: SortBy = "updated",
-  direction: SortDirection = "descending",
   pinRank?: ReadonlyMap<string, number>,
 ): number {
   // BB's pinSortKey can change independently of the sidebar's saved order.
@@ -113,11 +87,9 @@ export function compareThreads(
       (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
     );
   }
-  const delta = sortTime(a, sortBy) - sortTime(b, sortBy);
-  // Pins lead in both directions; only the date order flips.
   return (
     Number(b.isPinned) - Number(a.isPinned) ||
-    (direction === "ascending" ? delta : -delta) ||
+    activityAt(b) - activityAt(a) ||
     a.id.localeCompare(b.id)
   );
 }

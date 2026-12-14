@@ -135,14 +135,16 @@ describe("snooze presets settings", () => {
 });
 
 describe("sidebar display settings", () => {
-  it("resets a custom pin order even when all other display settings are at defaults", () => {
-    updateState(state => ({ ...state, pinOrder: ["b", "a"] }));
+  it("resets the saved orders without changing section visibility", () => {
+    updateState(state => ({ ...state, pinOrder: ["b", "a"], projectOrder: ["repo:b"], showArchives: true, showSnoozed: false }));
     const slot = renderSlot(displaySection, {}, {});
     mounted.push(slot);
-    const reset = slot.getByRole("button", { name: "Reset display defaults" });
+    const reset = slot.getByRole("button", { name: "Reset saved order" });
     expect(reset.hasAttribute("disabled")).toBe(false);
     fireEvent.click(reset);
-    expect(parseState(window.localStorage.getItem("bb-plugin-sidebar:v1")).pinOrder).toEqual([]);
+    expect(parseState(window.localStorage.getItem("bb-plugin-sidebar:v1"))).toMatchObject({
+      pinOrder: [], projectOrder: [], showArchives: true, showSnoozed: false,
+    });
     expect(reset.hasAttribute("disabled")).toBe(true);
   });
 
@@ -151,25 +153,16 @@ describe("sidebar display settings", () => {
     const slot = renderSlot(displaySection, {}, {});
     mounted.push(slot);
 
-    const reset = slot.getByRole("button", { name: "Reset display defaults" });
+    const reset = slot.getByRole("button", { name: "Reset saved order" });
     expect(reset.hasAttribute("disabled")).toBe(true);
 
-    const groupBy = slot.getByRole("radiogroup", { name: "Group threads by" });
-    fireEvent.click(within(groupBy).getByRole("radio", { name: "Status" }));
-    expect(
-      within(groupBy).getByRole("radio", { name: "Status" }).getAttribute("aria-checked"),
-    ).toBe("true");
-
-    const sortBy = slot.getByRole("radiogroup", { name: "Sort threads by" });
-    fireEvent.click(within(sortBy).getByRole("radio", { name: "Date created" }));
-
-    const direction = slot.getByRole("radiogroup", { name: "Sort direction" });
-    fireEvent.click(within(direction).getByRole("radio", { name: "Oldest first" }));
-
-    const donePill = slot.getByRole("button", { name: "Done" });
-    expect(donePill.getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(donePill);
-    expect(donePill.getAttribute("aria-pressed")).toBe("false");
+    expect(slot.queryByRole("radiogroup")).toBeNull();
+    expect(slot.getAllByRole("button").map(button => button.textContent))
+      .toEqual(["Archived", "Snoozed", "Reset saved order"]);
+    const snoozed = slot.getByRole("button", { name: "Snoozed" });
+    expect(snoozed.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(snoozed);
+    expect(snoozed.getAttribute("aria-pressed")).toBe("false");
 
     const archivedPill = slot.getByRole("button", { name: "Archived" });
     expect(archivedPill.getAttribute("aria-pressed")).toBe("false");
@@ -177,25 +170,8 @@ describe("sidebar display settings", () => {
     expect(archivedPill.getAttribute("aria-pressed")).toBe("true");
 
     const persisted = parseState(window.localStorage.getItem("bb-plugin-sidebar:v1"));
-    expect(persisted.listing).toEqual({
-      groupBy: "status",
-      sortBy: "created",
-      sortDirection: "ascending",
-    });
-    expect(persisted.hidden).toEqual(["done"]);
     expect(persisted.showArchives).toBe(true);
-    expect(reset.hasAttribute("disabled")).toBe(false);
-
-    fireEvent.click(reset);
-    const restored = parseState(window.localStorage.getItem("bb-plugin-sidebar:v1"));
-    expect(restored.listing).toEqual({
-      groupBy: "project",
-      sortBy: "updated",
-      sortDirection: "descending",
-    });
-    expect(restored.hidden).toEqual([]);
-    expect(restored.showSnoozed).toBe(true);
-    expect(restored.showArchives).toBe(false);
+    expect(persisted.showSnoozed).toBe(false);
     expect(reset.hasAttribute("disabled")).toBe(true);
   });
 });

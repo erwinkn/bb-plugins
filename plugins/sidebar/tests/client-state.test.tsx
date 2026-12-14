@@ -5,7 +5,6 @@ import {
   parseState,
   updateState,
   useClientState,
-  type ClientState,
 } from "../lib/client-state";
 
 const KEY = "bb-plugin-sidebar:v1";
@@ -20,12 +19,6 @@ afterEach(() => {
   cleanup();
   updateState(() => parseState(null));
 });
-
-const setListing = (patch: Partial<ClientState["listing"]>) =>
-  updateState((state) => ({
-    ...state,
-    listing: { ...state.listing, ...patch },
-  }));
 
 describe("client state persistence", () => {
   it("hides archives by default and accepts only a boolean setting", () => {
@@ -57,35 +50,35 @@ describe("client state persistence", () => {
         throw new DOMException("Full", "QuotaExceededError");
       });
     act(() => {
-      setListing({ groupBy: "none" });
-      setListing({ sortBy: "created" });
+      updateState(state => ({ ...state, showArchives: true }));
+      updateState(state => ({ ...state, showSnoozed: false }));
     });
-    expect(result.current.listing).toMatchObject({
-      groupBy: "none",
-      sortBy: "created",
+    expect(result.current).toMatchObject({
+      showArchives: true,
+      showSnoozed: false,
     });
     // A remote event must not replace the unsaved local snapshot.
     act(() => window.dispatchEvent(new StorageEvent("storage", { key: KEY })));
-    expect(result.current.listing).toMatchObject({
-      groupBy: "none",
-      sortBy: "created",
+    expect(result.current).toMatchObject({
+      showArchives: true,
+      showSnoozed: false,
     });
     write.mockRestore();
     // Even an unchanged update retries persistence once storage recovers.
     act(() => updateState((state) => state));
-    expect(JSON.parse(storage.getItem(KEY)!).listing).toMatchObject({
-      groupBy: "none",
-      sortBy: "created",
+    expect(JSON.parse(storage.getItem(KEY)!)).toMatchObject({
+      showArchives: true,
+      showSnoozed: false,
     });
     storage.setItem(
       KEY,
       JSON.stringify({
         ...result.current,
-        listing: { ...result.current.listing, groupBy: "status" },
+        showArchives: false,
       }),
     );
     act(() => window.dispatchEvent(new StorageEvent("storage", { key: KEY })));
-    expect(result.current.listing.groupBy).toBe("status");
+    expect(result.current.showArchives).toBe(false);
   });
 
   it("writes a toggle that matches stale memory but differs from storage", () => {
@@ -94,30 +87,26 @@ describe("client state persistence", () => {
       KEY,
       JSON.stringify({
         ...parseState(null),
-        displayVersion: 3,
-        listing: { ...parseState(null).listing, groupBy: "none" },
+        showArchives: true,
       }),
     );
     act(() =>
       updateState((state) => ({
         ...state,
-        listing: {
-          ...state.listing,
-          groupBy: state.listing.groupBy === "none" ? "project" : "none",
-        },
+        showArchives: !state.showArchives,
       })),
     );
-    expect(result.current.listing.groupBy).toBe("project");
-    expect(JSON.parse(storage.getItem(KEY)!).listing.groupBy).toBe("project");
+    expect(result.current.showArchives).toBe(false);
+    expect(JSON.parse(storage.getItem(KEY)!).showArchives).toBe(false);
   });
 
   it("does not reset preferences when a storage event arrives while reads fail", () => {
     const { result } = renderHook(useClientState);
-    act(() => setListing({ groupBy: "none" }));
+    act(() => updateState(state => ({ ...state, showArchives: true })));
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("Blocked");
     });
     act(() => window.dispatchEvent(new StorageEvent("storage", { key: KEY })));
-    expect(result.current.listing.groupBy).toBe("none");
+    expect(result.current.showArchives).toBe(true);
   });
 });

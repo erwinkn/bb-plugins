@@ -25,8 +25,6 @@ import type { nestingContract } from "./lib/nesting-contract";
 import { projectLabel } from "./lib/project-schema";
 import {
   activityAt,
-  STATUSES,
-  STATUS_LABEL,
   statusOf,
   threadTitle,
   unreadIds,
@@ -34,7 +32,8 @@ import {
 import {
   toggleValue,
   updateState,
-  useClientState, useDraftKeys,
+  useClientState,
+  useDraftKeys,
 } from "./lib/client-state";
 import { useArchives } from "./lib/use-archives";
 import {
@@ -53,7 +52,7 @@ import {
   ProjectRemoveForm,
   ProjectRenameForm,
 } from "./components/project-forms";
-import { ThreadRow, fadeClass } from "./components/thread-row";
+import { ThreadRow } from "./components/thread-row";
 import { ProjectHueStyle } from "./lib/project-hue";
 import { ThreadRoots } from "./components/thread-roots";
 import { DropLine, ThreadDragOverlay } from "./components/thread-drag-overlay";
@@ -72,7 +71,6 @@ import {
   buildThreadTree,
   containsThread,
   familyMemberIds,
-  familyStatus,
   pinnedThreadIds,
   type ThreadNode,
 } from "./lib/thread-tree";
@@ -130,12 +128,8 @@ function Group({
   title,
   icon,
   count,
-  attention = false,
   trailing,
   children,
-  archive = false,
-  defaultClosed = false,
-  dropTarget = true,
   wrapHeader = (header) => header,
   belowHeader,
   reveal,
@@ -146,19 +140,12 @@ function Group({
   icon?: ReactNode;
   /** Rows in the group; shown as a chip before the chevron. */
   count?: number;
-  /** Colors the count chip while it is non-zero. */
-  attention?: boolean;
   /**
    * A control after the count and before the chevron. On a mouse or trackpad
    * it appears while the header line is hovered or focused; touch viewports
    * always show it.
    */
   trailing?: ReactNode;
-  archive?: boolean;
-  /** Closed until opened, like Archived; the open state persists per client. */
-  defaultClosed?: boolean;
-  /** False keeps drags from landing on the group. */
-  dropTarget?: boolean;
   children: ReactNode;
   /** Wraps the header button, e.g. in a context menu. */
   wrapHeader?: (header: ReactNode) => ReactNode;
@@ -173,21 +160,20 @@ function Group({
   const dnd = useThreadDndState();
   const showTrailing =
     trailing !== undefined && !dnd?.dragMoved && (!finePointer || hovered || focused);
+  const projectGroup = isProjectGroup(id);
   const { setNodeRef } = useDroppable({
     id: getThreadGroupDroppableId(id),
-    disabled: !dnd || archive || !dropTarget,
+    disabled: !dnd || !projectGroup,
   });
-  const projectGroup = isProjectGroup(id);
   const drag = useDraggable({ id, disabled: !projectGroup || !dnd });
   const insertion = dnd?.insertion?.kind === "project" && dnd.insertion.targetId === id
     ? dnd.insertion.edge : null;
-  const pinned = id === "pinned";
   const [dismissed, setDismissed] = useState<string | null>(null);
   useEffect(() => setDismissed(null), [reveal]);
-  const savedClosed =
-    archive || defaultClosed
-      ? !expandedArchives.includes(id)
-      : collapsed.includes(id);
+  // Projects start open. Archived and Snoozed start closed.
+  const savedClosed = projectGroup
+    ? collapsed.includes(id)
+    : !expandedArchives.includes(id);
   // Reveal the active child's group locally, without rewriting the user's
   // synced collapse preferences when following a deep link.
   const closed = savedClosed && (!reveal || dismissed === reveal);
@@ -204,9 +190,9 @@ function Group({
         if (!closed && savedClosed) return;
         updateState((current) => ({
           ...current,
-          ...(archive || defaultClosed
-            ? { expandedArchives: toggleValue(current.expandedArchives, id) }
-            : { collapsed: toggleValue(current.collapsed, id) }),
+          ...(projectGroup
+            ? { collapsed: toggleValue(current.collapsed, id) }
+            : { expandedArchives: toggleValue(current.expandedArchives, id) }),
         }));
       }}
       className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring ${projectGroup ? "select-none cursor-grab text-sm font-medium" : "text-xs text-[var(--subtle-foreground)]"}`}
@@ -224,14 +210,14 @@ function Group({
         {title}
       </span>
       {count !== undefined && (
-        <GroupCount count={count} attention={attention} />
+        <GroupCount count={count} />
       )}
       {trailing !== undefined && (
         // Reserves the trailing control's slot: a button cannot nest another
         // button, so the control itself sits over this gap.
         <span aria-hidden="true" className="size-4 shrink-0" />
       )}
-      {(closed || (!pinned && !projectGroup)) && (
+      {(closed || !projectGroup) && (
         <HostIcon
           name="ChevronDown"
           fallback="ArrowDown"
@@ -244,7 +230,7 @@ function Group({
     <section
       ref={setNodeRef}
       aria-label={title}
-      className={`relative ${drag.isDragging ? "opacity-50" : ""} ${projectGroup ? "[section+&]:mt-2" : pinned ? "" : "mt-3 first:mt-1"} ${dnd?.dragOverGroupKey === id ? "rounded-md bg-accent/40 ring-1 ring-inset ring-ring/40" : ""}`}
+      className={`relative ${drag.isDragging ? "opacity-50" : ""} ${projectGroup ? "[section+&]:mt-2" : "mt-3 first:mt-1"} ${dnd?.dragOverGroupKey === id ? "rounded-md bg-accent/40 ring-1 ring-inset ring-ring/40" : ""}`}
     >
       {insertion && <DropLine edge={insertion} />}
       <div
@@ -284,7 +270,6 @@ function ThreadsList(props: PluginThreadListProps) {
     useVisibleSidebarThreads();
   const state = useClientState();
   const drafts = useDraftKeys(state.drafts);
-  const { listing } = state;
   const [error, setError] = useState<string | null>(null);
   const report = (cause: unknown) =>
     setError(cause instanceof Error ? cause.message : String(cause));
@@ -482,21 +467,12 @@ function ThreadsList(props: PluginThreadListProps) {
         threads
           .filter((thread) => !thread.isArchived && snoozedIds.has(thread.id))
           .map(withStatus),
-        listing.sortBy,
-        listing.sortDirection,
       ).sort(
         (a, b) =>
           (sleeping.get(a.thread.id)?.until ?? 0) -
           (sleeping.get(b.thread.id)?.until ?? 0),
       ),
-    [
-      threads,
-      snoozedIds,
-      withStatus,
-      sleeping,
-      listing.sortBy,
-      listing.sortDirection,
-    ],
+    [threads, snoozedIds, withStatus, sleeping],
   );
   const pinnedIds = useMemo(() => pinnedThreadIds(available), [available]);
   const pinned = useMemo(
@@ -505,19 +481,13 @@ function ThreadsList(props: PluginThreadListProps) {
         // A pin below another pin needs its own row even while the ancestor
         // is closed. Keep the real parent on the thread for menus and DnD.
         available.filter(({ thread }) => pinnedIds.has(thread.id)),
-        listing.sortBy,
-        listing.sortDirection,
         { pinsAsRoots: true, pinOrder: state.pinOrder },
       ),
-    [available, pinnedIds, listing.sortBy, listing.sortDirection, state.pinOrder],
+    [available, pinnedIds, state.pinOrder],
   );
-  const visible = useMemo(
-    () =>
-      available.filter(
-        ({ thread, status }) =>
-          !pinnedIds.has(thread.id) && !state.hidden.includes(status),
-      ),
-    [available, pinnedIds, state.hidden],
+  const roots = useMemo(
+    () => buildThreadTree(available.filter(({ thread }) => !pinnedIds.has(thread.id))),
+    [available, pinnedIds],
   );
   // Thread and project snapshots can arrive separately. Keep unmatched
   // threads and new drafts navigable until project metadata is available.
@@ -560,38 +530,20 @@ function ThreadsList(props: PluginThreadListProps) {
   const newDrafts = useMemo(
     () =>
       [...displayProjects.values()].filter(
-        (project) =>
-          knownDrafts.has(`new:${project.id}`) &&
-          !state.hidden.includes("draft"),
+        (project) => knownDrafts.has(`new:${project.id}`),
       ),
-    [displayProjects, knownDrafts, state.hidden],
-  );
-  const roots = useMemo(
-    () => buildThreadTree(visible, listing.sortBy, listing.sortDirection),
-    [visible, listing.sortBy, listing.sortDirection],
-  );
-  const families = useMemo(
-    () => listing.groupBy === "status"
-      ? roots.map((node) => ({ node, status: familyStatus(node) }))
-      : [],
-    [roots, listing.groupBy],
+    [displayProjects, knownDrafts],
   );
   const projectGroups = useMemo(
-    () => listing.groupBy === "project"
-      ? groupByProject(directory, displayProjects, pinned, roots, newDrafts, state.projectOrder)
-      : [],
-    [directory, displayProjects, pinned, roots, newDrafts, listing.groupBy, state.projectOrder],
+    () => groupByProject(directory, displayProjects, pinned, roots, newDrafts, state.projectOrder),
+    [directory, displayProjects, pinned, roots, newDrafts, state.projectOrder],
   );
   const pinGroups = useMemo(() => {
     const groups = new Map<string, string>();
-    const register = (nodes: ThreadNode[], group: string) => {
-      for (const { thread } of nodes) groups.set(thread.id, group);
-    };
-    if (listing.groupBy === "project") {
-      for (const group of projectGroups) register(group.pins, group.id);
-    } else register(pinned, "pinned");
+    for (const group of projectGroups)
+      for (const { thread } of group.pins) groups.set(thread.id, group.id);
     return groups;
-  }, [listing.groupBy, pinned, projectGroups]);
+  }, [projectGroups]);
   const dndLookup = useMemo(
     () =>
       buildThreadDndLookup([
@@ -638,9 +590,6 @@ function ThreadsList(props: PluginThreadListProps) {
           },
         );
         return;
-      case "pin":
-        void sdk.threads.pin({ threadId: decision.activeId }).catch(report);
-        return;
       case "unpin":
         void sdk.threads.unpin({ threadId: decision.activeId }).catch(report);
         return;
@@ -676,8 +625,8 @@ function ThreadsList(props: PluginThreadListProps) {
     [threads, dndLookup],
   );
   const archivedTree = useMemo(
-    () => buildThreadTree(archived, listing.sortBy, listing.sortDirection),
-    [archived, listing.sortBy, listing.sortDirection],
+    () => buildThreadTree(archived),
+    [archived],
   );
   const openNew = (id?: string) => {
     navigate.toCompose({ projectId: id, focusPrompt: true });
@@ -688,15 +637,8 @@ function ThreadsList(props: PluginThreadListProps) {
   };
   // Mark all as read includes pins and children, even in collapsed families.
   const unread = useMemo(
-    () =>
-      unreadIds(
-        available.filter(
-          ({ thread, status }) =>
-            pinnedIds.has(thread.id) || !state.hidden.includes(status),
-        ),
-        wokeAt,
-      ),
-    [available, pinnedIds, state.hidden, wokeAt],
+    () => unreadIds(available, wokeAt),
+    [available, wokeAt],
   );
   const markRead = useMarkRead(report);
   const markAllRead = unread.length ? {
@@ -704,79 +646,60 @@ function ThreadsList(props: PluginThreadListProps) {
     pending: markRead.isPending,
     run: () => markRead.mutate(unread),
   } : undefined;
-  // Rows under a project header omit the project name, which would repeat it.
-  const makeRow = (singleLine: boolean) => {
-    const row = (node: ThreadNode, depth = 0): ReactNode => {
-      const { thread } = node;
-      return (
-        <ThreadRow
-          key={thread.id}
-          now={now}
-          markAllRead={markAllRead}
-          sortBy={listing.sortBy}
-          node={node}
-          pinColor={directory.threadAppearance[thread.id]?.color}
-          pinIcon={directory.threadAppearance[thread.id]?.icon}
-          depth={depth}
-          project={projectNames.get(thread.projectId) ?? "Unknown project"}
-          singleLine={singleLine}
-          provider={providerNames.get(thread.providerId) ?? thread.providerId}
-          parent={
-            thread.parentThreadId ? titles.get(thread.parentThreadId) : undefined
-          }
-          activeThreadId={props.activeThreadId}
-          expandSignal={expandedChildren.get(thread.id)}
-          renderRow={row}
-          nesting={{
-            candidates: nestCandidatesFor(thread.id),
-            onSetParent: (parentThreadId) =>
-              reparent(thread.id, parentThreadId),
-          }}
-          snooze={{
-            until: sleeping.get(thread.id)?.until ?? null,
-            woke: wokeAt.has(thread.id),
-            presets: snoozePresets.doc.presets,
-          }}
-          onNavigate={props.onNavigate}
-          onError={report}
-        />
-      );
-    };
-    return row;
+  const row = (node: ThreadNode, depth = 0): ReactNode => {
+    const { thread } = node;
+    return (
+      <ThreadRow
+        key={thread.id}
+        now={now}
+        markAllRead={markAllRead}
+        node={node}
+        pinColor={directory.threadAppearance[thread.id]?.color}
+        pinIcon={directory.threadAppearance[thread.id]?.icon}
+        depth={depth}
+        project={projectNames.get(thread.projectId) ?? "Unknown project"}
+        provider={providerNames.get(thread.providerId) ?? thread.providerId}
+        parent={
+          thread.parentThreadId ? titles.get(thread.parentThreadId) : undefined
+        }
+        activeThreadId={props.activeThreadId}
+        expandSignal={expandedChildren.get(thread.id)}
+        renderRow={row}
+        nesting={{
+          candidates: nestCandidatesFor(thread.id),
+          onSetParent: (parentThreadId) =>
+            reparent(thread.id, parentThreadId),
+        }}
+        snooze={{
+          until: sleeping.get(thread.id)?.until ?? null,
+          woke: wokeAt.has(thread.id),
+          presets: snoozePresets.doc.presets,
+        }}
+        onNavigate={props.onNavigate}
+        onError={report}
+      />
+    );
   };
-  const row = makeRow(false);
-  const compactRow = makeRow(true);
   const pinnedRows = (pins: ThreadNode[]) => pins.length > 0 && (
     <ul aria-label="Pinned threads" className="m-0 list-none p-0">
-      {pins.map((entry) => compactRow(entry))}
+      {pins.map((entry) => row(entry))}
     </ul>
   );
   const active = props.activeThreadId ? threadById.get(props.activeThreadId) : null;
   const activeChild = active?.parentThreadId ? active.id : null;
   const revealChild = (nodes: ThreadNode[]) =>
     activeChild && nodes.some((node) => containsThread(node, activeChild)) ? activeChild : null;
-  const draftRow = (project: { id: string; name: string }) => (
+  const draftRow = (project: { id: string }) => (
     <li key={`new:${project.id}`}>
       <button
         type="button"
         onClick={() => openNew(project.id)}
-        className="flex w-full flex-col rounded-lg px-2 py-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <span className="flex min-w-0 items-center gap-2 self-stretch">
-          <span
-            role="img"
-            aria-label="Draft"
-            className="flex size-4 shrink-0 items-center justify-center"
-          >
-            <StatusIcon status="draft" />
-          </span>
-          <span className="min-w-0 flex-1 truncate leading-5">New thread draft</span>
+        <span role="img" aria-label="Draft" className="flex size-4 shrink-0 items-center justify-center">
+          <StatusIcon status="draft" />
         </span>
-        {listing.groupBy !== "project" && (
-          <span className={`mt-0.5 block self-stretch text-xs leading-4 text-[var(--subtle-foreground)] ${fadeClass}`}>
-            {project.name}
-          </span>
-        )}
+        <span className="min-w-0 flex-1 truncate leading-5">New thread draft</span>
       </button>
     </li>
   );
@@ -786,19 +709,6 @@ function ThreadsList(props: PluginThreadListProps) {
       thread.projectId,
       (threadCounts.get(thread.projectId) ?? 0) + 1,
     );
-  // No grouping: one list, newest drafts first.
-  const recentRoots = (
-    <ThreadRoots
-      label="Recent"
-      pageSize={25}
-      nodes={roots}
-      drafts={newDrafts}
-      draftsFirst
-      activeThreadId={props.activeThreadId}
-      renderRow={(node) => row(node)}
-      renderDraft={draftRow}
-    />
-  );
   const list = (
     <DndContext {...dnd.dndContextProps}>
       <ThreadDndContext.Provider value={status === "ready" ? dnd.state : null}>
@@ -808,11 +718,6 @@ function ThreadsList(props: PluginThreadListProps) {
           onKeyDown={dnd.onEscape}
           className="pb-3"
         >
-          {listing.groupBy !== "project" && pinned.length > 0 && (
-            <Group id="pinned" title="Pinned" reveal={revealChild(pinned)}>
-              {pinnedRows(pinned)}
-            </Group>
-          )}
           {status === "loading" ? (
             <p role="status" className="p-2 text-sm text-muted-foreground">
               Loading threads…
@@ -825,149 +730,109 @@ function ThreadsList(props: PluginThreadListProps) {
             </div>
           ) : (
             <>
-              {state.hidden.length === STATUSES.length && (
-                <p className="p-2 text-xs text-muted-foreground">
-                  All statuses are hidden. Choose which to show in Settings → Display.
-                </p>
-              )}
-              {listing.groupBy === "none" ? (
-                recentRoots
-              ) : listing.groupBy === "status"
-                ? STATUSES.filter((s) => !state.hidden.includes(s)).map((s) => {
-                    const rows = families
-                      .filter((family) => family.status === s)
-                      .map(({ node }) => node);
-                    const count =
-                      rows.length + (s === "draft" ? newDrafts.length : 0);
-                    if (!count) return null;
-                    return (
-                      <Group
-                        key={s}
-                        id={`status:${s}`}
-                        title={STATUS_LABEL[s]}
-                        reveal={revealChild(rows)}
-                        count={count}
-                        attention={s === "attention"}
-                        icon={<StatusIcon status={s} size="small" />}
-                      >
-                        <ThreadRoots
-                          label={STATUS_LABEL[s]}
-                          pageSize={s === "done" ? 10 : 5}
-                          nodes={rows}
-                          drafts={s === "draft" ? newDrafts : []}
-                          activeThreadId={props.activeThreadId}
-                          renderRow={(node) => row(node)}
-                          renderDraft={draftRow}
-                        />
-                      </Group>
-                    );
-                  })
-                : projectGroups.map((group) => {
-                    const { repo: project, rows, pins, drafts, primaryRepoId } = group;
-                    return (
-                      <Group
-                        key={group.id}
-                        id={group.id}
-                        title={group.name}
-                        reveal={revealChild(pins) ?? revealChild(rows)}
-                        trailing={
-                          group.isCrossRepoProject || project?.known ? (
-                            <button
-                              type="button"
-                              data-project-new-thread={primaryRepoId ?? group.id}
-                              aria-label={`New thread in ${group.name}`}
-                              title="New thread"
-                              // Keep the press away from the header's long press.
-                              onPointerDown={(event) =>
-                                event.stopPropagation()
-                              }
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                openNew(primaryRepoId);
-                              }}
-                              // ::before widens the tap target to 28x28
-                              // while the painted box stays 16x16; it
-                              // stops 2px short of the chevron's slot.
-                              className="relative flex size-4 items-center justify-center rounded text-[var(--subtle-foreground)] outline-none before:absolute before:-inset-1.5 before:content-[''] hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                            >
-                              <HostIcon
-                                name="Plus"
-                                fallback="FolderPlus"
-                                className="size-3.5"
-                              />
-                            </button>
-                          ) : undefined
-                        }
-                        wrapHeader={(header) =>
-                          !project?.known ? (
-                            header
-                          ) : (
-                            <ProjectHeaderMenu
-                              projectId={project.id}
-                              projectName={project.name}
-                              isPersonal={project.isPersonal}
-                              onAction={(action) => {
-                                if (action === "new-thread")
-                                  openNew(project.id);
-                                else
-                                  setProjectEdit({
-                                    kind: action,
-                                    id: project.id,
-                                  });
-                              }}
-                            >
-                              {header}
-                            </ProjectHeaderMenu>
-                          )
-                        }
-                        belowHeader={
-                          !project || projectEdit?.id !== project.id ? null : projectEdit.kind === "rename" ? (
-                            <ProjectRenameForm
-                              project={project}
-                              onSubmit={async (name) => {
-                                await projectRpc.call("renameProject", {
-                                  projectId: project.id,
-                                  name,
-                                });
-                              }}
-                              onClose={() => setProjectEdit(null)}
-                            />
-                          ) : (
-                            <ProjectRemoveForm
-                              project={project}
-                              threadCount={threadCounts.get(project.id) ?? 0}
-                              onSubmit={() => removeProject(project.id)}
-                              onClose={() => setProjectEdit(null)}
-                            />
-                          )
-                        }
-                      >
-                        {pinnedRows(pins)}
-                        {(rows.length > 0 || drafts.length > 0) && (
-                          <ThreadRoots
-                            label={group.name}
-                            pageSize={10}
-                            nodes={rows}
-                            drafts={drafts}
-                            activeThreadId={props.activeThreadId}
-                            renderRow={(node) => compactRow(node)}
-                            renderDraft={draftRow}
+              {projectGroups.map((group) => {
+                const { repo: project, rows, pins, drafts, primaryRepoId } = group;
+                return (
+                  <Group
+                    key={group.id}
+                    id={group.id}
+                    title={group.name}
+                    reveal={revealChild(pins) ?? revealChild(rows)}
+                    trailing={
+                      group.isCrossRepoProject || project?.known ? (
+                        <button
+                          type="button"
+                          data-project-new-thread={primaryRepoId ?? group.id}
+                          aria-label={`New thread in ${group.name}`}
+                          title="New thread"
+                          // Keep the press away from the header's long press.
+                          onPointerDown={(event) =>
+                            event.stopPropagation()
+                          }
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            openNew(primaryRepoId);
+                          }}
+                          // ::before widens the tap target to 28x28
+                          // while the painted box stays 16x16; it
+                          // stops 2px short of the chevron's slot.
+                          className="relative flex size-4 items-center justify-center rounded text-[var(--subtle-foreground)] outline-none before:absolute before:-inset-1.5 before:content-[''] hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <HostIcon
+                            name="Plus"
+                            fallback="FolderPlus"
+                            className="size-3.5"
                           />
-                        )}
-                      </Group>
-                    );
-                  })}
+                        </button>
+                      ) : undefined
+                    }
+                    wrapHeader={(header) =>
+                      !project?.known ? (
+                        header
+                      ) : (
+                        <ProjectHeaderMenu
+                          projectId={project.id}
+                          projectName={project.name}
+                          isPersonal={project.isPersonal}
+                          onAction={(action) => {
+                            if (action === "new-thread")
+                              openNew(project.id);
+                            else
+                              setProjectEdit({
+                                kind: action,
+                                id: project.id,
+                              });
+                          }}
+                        >
+                          {header}
+                        </ProjectHeaderMenu>
+                      )
+                    }
+                    belowHeader={
+                      !project || projectEdit?.id !== project.id ? null : projectEdit.kind === "rename" ? (
+                        <ProjectRenameForm
+                          project={project}
+                          onSubmit={async (name) => {
+                            await projectRpc.call("renameProject", {
+                              projectId: project.id,
+                              name,
+                            });
+                          }}
+                          onClose={() => setProjectEdit(null)}
+                        />
+                      ) : (
+                        <ProjectRemoveForm
+                          project={project}
+                          threadCount={threadCounts.get(project.id) ?? 0}
+                          onSubmit={() => removeProject(project.id)}
+                          onClose={() => setProjectEdit(null)}
+                        />
+                      )
+                    }
+                  >
+                    {pinnedRows(pins)}
+                    {(rows.length > 0 || drafts.length > 0) && (
+                      <ThreadRoots
+                        label={group.name}
+                        nodes={rows}
+                        drafts={drafts}
+                        activeThreadId={props.activeThreadId}
+                        renderRow={(node) => row(node)}
+                        renderDraft={draftRow}
+                      />
+                    )}
+                  </Group>
+                );
+              })}
               {archived.length > 0 && (
                 <Group
                   id="archive"
                   title="Archived"
-                  archive
                   count={archived.length}
                   icon={<ArchiveIcon />}
                 >
                   <ThreadRoots
                     label="Archived"
-                    pageSize={10}
                     nodes={archivedTree}
                     drafts={[]}
                     activeThreadId={props.activeThreadId}
@@ -980,8 +845,6 @@ function ThreadsList(props: PluginThreadListProps) {
                 <Group
                   id="snoozed"
                   title="Snoozed"
-                  defaultClosed
-                  dropTarget={false}
                   count={snoozed.length}
                   icon={
                     <HostIcon
@@ -996,14 +859,11 @@ function ThreadsList(props: PluginThreadListProps) {
                   </ul>
                 </Group>
               )}
-              {state.hidden.length < STATUSES.length &&
-                !archived.length &&
+              {!archived.length &&
                 (!state.showSnoozed || !snoozed.length) &&
-                !visible.length &&
-                !pinned.length &&
-                !newDrafts.length && (
+                !projectGroups.length && (
                   <p className="p-2 text-xs text-muted-foreground">
-                    No matching threads.{" "}
+                    No threads.{" "}
                     <button className="underline" onClick={() => openNew(props.activeProjectId || undefined)}>
                       New thread
                     </button>
@@ -1089,14 +949,14 @@ export default definePluginApp((app) => {
     id: "display",
     title: "Display",
     description:
-      "Grouping, ordering, and visibility for the thread list.",
+      "Choose which sections appear below projects on this device.",
     component: SidebarDisplaySettings,
   });
   app.slots.experimental_threadList({
     id: "sidebar",
     title: "Threads",
     description:
-      "Pinned and one-off threads grouped by project, status or recency.",
+      "Pinned and one-off threads grouped by project.",
     component: withQueries(ThreadsList),
   });
   app.composer.customize({

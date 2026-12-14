@@ -25,7 +25,6 @@ export const DROP_SETTLE_MS = 220;
 
 const ROW_DROPPABLE_PREFIX = "sidebar:thread-row:";
 const GROUP_DROPPABLE_PREFIX = "sidebar:thread-group:";
-export const PINNED_GROUP_KEY = "pinned";
 
 export const getThreadRowDroppableId = (threadId: string) =>
   `${ROW_DROPPABLE_PREFIX}${threadId}`;
@@ -131,7 +130,6 @@ export type ThreadDropDecision =
       groupKey: string;
       unpin: boolean;
     }
-  | { kind: "pin"; activeId: string; groupKey: string }
   | { kind: "unpin"; activeId: string; groupKey: string }
   | {
       kind: "rejected";
@@ -195,13 +193,7 @@ export function resolveThreadDropDecision(
     };
   }
   const groupKey = parseThreadGroupDroppableId(overIdString);
-  if (groupKey) {
-    if (groupKey === PINNED_GROUP_KEY) {
-      if (!activeThread.isPinned) return { kind: "pin", activeId, groupKey };
-      if (activeThread.parentThreadId)
-        return { kind: "detach", activeId, groupKey, unpin: false };
-      return null;
-    }
+  if (groupKey && isProjectGroup(groupKey)) {
     if (activeThread.parentThreadId)
       return {
         kind: "detach",

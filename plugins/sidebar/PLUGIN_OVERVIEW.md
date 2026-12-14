@@ -1,7 +1,7 @@
 # Sidebar plugin
 
 - `app.tsx` registers the thread list and settings. It builds thread families
-  before rendering Project, Status or Recent groups, then Archived and Snoozed.
+  before rendering project groups, then Archived and Snoozed.
 - `lib/project-groups.ts` resolves Drive assignments and repository fallbacks,
   orders groups and keeps pins above the other roots in each group.
 - `components/project-glyph.tsx` resolves each pin’s icon and color from Drive and its title.
@@ -14,9 +14,8 @@
   Drive snapshot and the directory served to clients.
 - `lib/status.ts`: pure status rules and within-group order.
 - `lib/thread-tree.ts`: parent/child nesting, sibling order, and family status.
-- `lib/client-state.ts`: versioned per-client preferences (the thread list's
-  grouping and order, hidden statuses, collapsed Drive groups), archive
-  visibility, and draft flags.
+- `lib/client-state.ts` stores local preferences and drafts and caches synced
+  orders and repository collapse state. It ignores retired display modes.
 - `lib/mobile-sidebar-scroll.ts`: scoped mobile whole-sidebar scroll styles.
 - `lib/host-icon-names.ts`: the icon names bb ships, generated from the pinned
   bb tag by `scripts/host-icon-names.mjs`; do not edit by hand.
@@ -27,10 +26,10 @@
   status and age for hover actions on the right.
 - `components/thread-children.tsx` provides the chevron for all parent rows,
   keeps the count in its accessible label, and handles previews and nesting.
-- `components/sidebar-display-settings.tsx` controls grouping, date sorting
-  and section visibility in Settings → Display.
-- `lib/ui-preferences-schema.ts` defines shared project and pin orders and the Pinned
-  and repository collapse preferences.
+- `components/sidebar-display-settings.tsx` controls Archived and Snoozed
+  visibility and resets manual orders in Settings → Display.
+- `lib/ui-preferences-schema.ts` defines shared project and pin orders and
+  repository collapse preferences. The server retains legacy section data.
 - `lib/ui-preferences-contract.ts`, `lib/ui-preferences-store.ts`: read and
   compare-and-swap write RPCs over plugin KV, with a
   realtime signal per write.

@@ -1,42 +1,20 @@
 import { useSidebarThreadDraftIds } from "@get-bb/plugin-sdk/app";
 import { useMemo, useSyncExternalStore } from "react";
-import {
-  STATUSES,
-  type Status,
-  type SortBy,
-  type SortDirection,
-} from "./status";
-
-/** Grouping and order of the thread list, local to this client. */
-export interface ThreadListing {
-  groupBy: "none" | "status" | "project";
-  sortBy: SortBy;
-  sortDirection: SortDirection;
-}
 
 export interface ClientState {
-  listing: ThreadListing;
   projectOrder: string[];
   pinOrder: string[];
-  hidden: Status[];
   showArchives: boolean;
   showSnoozed: boolean;
   collapsed: string[];
   drafts: string[];
   expandedArchives: string[];
 }
-// parseState reads only current fields, ignoring retired preferences.
+
 const KEY = "bb-plugin-sidebar:v1";
-export const DEFAULT_LISTING: ThreadListing = {
-  groupBy: "project",
-  sortBy: "updated",
-  sortDirection: "descending",
-};
 const DEFAULT: ClientState = {
-  listing: DEFAULT_LISTING,
   projectOrder: [],
   pinOrder: [],
-  hidden: [],
   showArchives: false,
   showSnoozed: true,
   collapsed: [],
@@ -48,34 +26,20 @@ const strings = (value: unknown): string[] =>
     ? [...new Set(value.filter((v): v is string => typeof v === "string"))]
     : [];
 
-function parseListing(value: unknown): ThreadListing {
-  if (!value || typeof value !== "object") return DEFAULT_LISTING;
-  const listing = value as Record<string, unknown>;
-  return {
-    groupBy:
-      listing.groupBy === "status" || listing.groupBy === "none"
-        ? listing.groupBy
-        : DEFAULT_LISTING.groupBy,
-    sortBy: listing.sortBy === "created" ? "created" : "updated",
-    sortDirection:
-      listing.sortDirection === "ascending" ? "ascending" : "descending",
-  };
-}
+const projectKeys = (value: unknown) =>
+  strings(value).filter((key) => /^(project|repo):.+/.test(key));
 
+// Ignore retired listing and hidden status preferences, including on cross-tab reads.
 export function parseState(raw: string | null): ClientState {
   try {
     const value = JSON.parse(raw ?? "null");
     if (!value || typeof value !== "object") return DEFAULT;
     return {
-      listing: parseListing(value.listing),
-      projectOrder: strings(value.projectOrder).filter((id) => /^(project|repo):.+/.test(id)),
+      projectOrder: projectKeys(value.projectOrder),
       pinOrder: strings(value.pinOrder).filter(Boolean),
-      hidden: strings(value.hidden).filter((s): s is Status =>
-        STATUSES.includes(s as Status),
-      ),
       showArchives: value.showArchives === true,
       showSnoozed: value.showSnoozed !== false,
-      collapsed: strings(value.collapsed).filter((key) => key !== "other-threads"),
+      collapsed: projectKeys(value.collapsed),
       expandedArchives: strings(value.expandedArchives),
       drafts: strings(value.drafts).filter(
         (key) => key.startsWith("thread:") || key.startsWith("new:"),

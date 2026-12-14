@@ -75,7 +75,7 @@ export function useThreadChildren({
       aria-controls={id}
       aria-expanded={!folded}
       aria-label={`${folded ? "Show" : "Hide"} ${items.length} ${noun} of ${parentTitle}`}
-      className={`absolute top-1 right-16 flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${visibility}`}
+      className={`relative col-start-3 row-start-1 flex h-8 w-6 items-center justify-center rounded text-[var(--subtle-foreground)] hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${visibility}`}
       onClick={() => {
         setClosed(!folded);
         setDismissed(folded ? null : activeThreadId);
@@ -83,7 +83,7 @@ export function useThreadChildren({
     >
       <HostIcon
         name="ChevronDown"
-        className={`size-3.5 shrink-0 ${folded ? "-rotate-90" : ""}`}
+        className={`size-3 shrink-0 ${folded ? "-rotate-90" : ""}`}
       />
     </button>
   );

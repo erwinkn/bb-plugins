@@ -187,6 +187,7 @@ describe("formatWakeTime", () => {
   it("shows a time today, Tomorrow, a weekday within the week, or a date", () => {
     expect(formatWakeTime(local(2026, 9, 16, 18, 0), now)).toMatch(/6:00|18:00/);
     expect(formatWakeTime(local(2026, 9, 17, 9, 0), now)).toMatch(/^Tomorrow /);
+    expect(formatWakeTime(local(2026, 9, 17, 9, 0), now, "short")).toMatch(/^Thu /);
     expect(formatWakeTime(local(2026, 9, 19, 9, 0), now)).toMatch(/^Sat /);
     expect(formatWakeTime(local(2026, 9, 23, 9, 0), now)).toMatch(/Sep 23/);
   });

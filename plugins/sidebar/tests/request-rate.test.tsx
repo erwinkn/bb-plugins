@@ -113,11 +113,11 @@ describe("request rate of an open sidebar", () => {
     expect(rate.byMethod).toEqual({ getProjectsDirectory: 1 });
   });
 
-  it("switching grouping reuses the directory", async () => {
+  it("collapsing and reopening a project reuses the directory", async () => {
     const rate = await measure(async (_slot, minute) => {
       await act(async () => updateState((current) => ({
         ...current,
-        listing: { ...current.listing, groupBy: minute % 2 ? "project" : "status" },
+        collapsed: minute % 2 ? [] : ["project:p1"],
       })));
       await advance(60_000);
     });
