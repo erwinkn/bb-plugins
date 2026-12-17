@@ -454,6 +454,62 @@ describe("AntigravityPool lifecycle, isolation, deduplication, and routing", () 
     pool2.dispose();
   });
 
+  it("contributes non-interactive CLI env defaults when unset and preserves pre-existing overrides", async () => {
+    const home = await tmpDir("agy-ni-home-");
+    const dataDir = await tmpDir("agy-ni-data-");
+    const defaultDir = defaultAppDataDir(home);
+    await writeToken(defaultDir, "default@example.com", "rt-def");
+
+    let hostEnv: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin" };
+    const pool = new AntigravityPool({
+      kv: createMemoryKv(),
+      pluginDataDir: dataDir,
+      home,
+      baseEnv: () => hostEnv,
+      resolveAgy: async () => "/usr/local/bin/agy",
+    });
+    await pool.initialize();
+
+    const defaultEntries = await pool.contributeEnv({ threadId: "thr_ni_1", projectId: "proj_1", hostId: "local" });
+    const defaultMap = Object.fromEntries(defaultEntries.map((e) => [e.name, e.value]));
+    expect(defaultMap.GH_PROMPT_DISABLED).toBe("1");
+    expect(defaultMap.GIT_TERMINAL_PROMPT).toBe("0");
+    expect(defaultMap.PAGER).toBe("cat");
+    expect(defaultMap.GIT_PAGER).toBe("cat");
+    expect(defaultMap.CI).toBeUndefined();
+
+    // Explicit host overrides for any of the 4 vars must not be clobbered.
+    hostEnv = {
+      PATH: "/usr/bin:/bin",
+      GH_PROMPT_DISABLED: "0",
+      PAGER: "less -R",
+      GIT_PAGER: "",
+    };
+    const partialEntries = await pool.contributeEnv({ threadId: "thr_ni_1", projectId: "proj_1", hostId: "local" });
+    const partialMap = Object.fromEntries(partialEntries.map((e) => [e.name, e.value]));
+    expect(partialMap.GH_PROMPT_DISABLED).toBeUndefined();
+    expect(partialMap.PAGER).toBeUndefined();
+    expect(partialMap.GIT_PAGER).toBeUndefined();
+    expect(partialMap.GIT_TERMINAL_PROMPT).toBe("0");
+
+    hostEnv = {
+      PATH: "/usr/bin:/bin",
+      GH_PROMPT_DISABLED: "0",
+      GIT_TERMINAL_PROMPT: "1",
+      PAGER: "less",
+      GIT_PAGER: "delta",
+    };
+    const overriddenEntries = await pool.contributeEnv({ threadId: "thr_ni_1", projectId: "proj_1", hostId: "local" });
+    const overriddenMap = Object.fromEntries(overriddenEntries.map((e) => [e.name, e.value]));
+    expect(overriddenMap.GH_PROMPT_DISABLED).toBeUndefined();
+    expect(overriddenMap.GIT_TERMINAL_PROMPT).toBeUndefined();
+    expect(overriddenMap.PAGER).toBeUndefined();
+    expect(overriddenMap.GIT_PAGER).toBeUndefined();
+    expect(overriddenMap.ANTIGRAVITY_APP_DATA_DIR).toBe(defaultDir);
+
+    pool.dispose();
+  });
+
   it("cleans up staging dir on signInCancel, handles reauth, deduplicates concurrent usage reads per account, and marks expired accounts ineligible", async () => {
     const home = await tmpDir("agy-edge-home-");
     const dataDir = await tmpDir("agy-edge-data-");

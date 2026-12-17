@@ -21,6 +21,7 @@ import {
   ensureProfilesRoot,
   killChild,
   loginResponse,
+  nonInteractiveCliEnvEntries,
   parseAuthorizationUrl,
   parseJsonTail,
   prependPathDir,
@@ -397,6 +398,7 @@ export interface AntigravityPoolDeps {
   usageCacheTtlMs?: number;
   backgroundStaleMs?: number;
   maxThreadPins?: number;
+  baseEnv?: () => NodeJS.ProcessEnv;
   basePath?: () => string | undefined;
   resolveAgy?: (excludeDir?: string) => Promise<string | null>;
   ensureShim?: (shimDir: string) => Promise<string>;
@@ -424,6 +426,7 @@ export class AntigravityPool {
   private readonly usageCacheTtlMs: number;
   private readonly backgroundStaleMs: number;
   private readonly maxThreadPins: number;
+  private readonly baseEnv: () => NodeJS.ProcessEnv;
   private readonly basePath: () => string | undefined;
   private readonly resolveCmd: (excludeDir?: string) => Promise<string | null>;
   private readonly ensureShimFn: (shimDir: string) => Promise<string>;
@@ -480,7 +483,8 @@ export class AntigravityPool {
     this.usageCacheTtlMs = deps.usageCacheTtlMs ?? USAGE_CACHE_TTL_MS;
     this.backgroundStaleMs = deps.backgroundStaleMs ?? BACKGROUND_REFRESH_STALE_MS;
     this.maxThreadPins = deps.maxThreadPins ?? MAX_THREAD_PINS;
-    this.basePath = deps.basePath ?? (() => process.env.PATH);
+    this.baseEnv = deps.baseEnv ?? (() => process.env);
+    this.basePath = deps.basePath ?? (() => this.baseEnv().PATH);
     this.resolveCmd = deps.resolveAgy ?? ((excludeDir) => resolveAgy(this.basePath(), excludeDir));
     this.ensureShimFn = deps.ensureShim ?? ensureProfileShim;
     this.spawnLogin = deps.spawnLogin ?? defaultSpawnLogin;
@@ -1266,7 +1270,7 @@ export class AntigravityPool {
       );
     }
 
-    return entries;
+    return [...entries, ...nonInteractiveCliEnvEntries(this.baseEnv())];
   }
 
   async contributeEnvHealth(): Promise<ExperimentalPluginProviderEnvHealth | null> {

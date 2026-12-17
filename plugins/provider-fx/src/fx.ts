@@ -70,8 +70,67 @@ export async function resolveFx(
   return null;
 }
 
+/**
+ * Non-interactive CLI defaults so shell commands spawned inside an ACP PTY
+ * (such as `gh`, `git`, or pagers) fail fast instead of hanging on TTY prompts.
+ * Intentionally omits `CI=1`, which changes test runner and build behavior.
+ */
+export const NON_INTERACTIVE_CLI_ENV = {
+  GH_PROMPT_DISABLED: "1",
+  GIT_TERMINAL_PROMPT: "0",
+  PAGER: "cat",
+  GIT_PAGER: "cat",
+} as const;
+
+const NON_INTERACTIVE_CLI_ENV_SPECS: ReadonlyArray<{
+  name: keyof typeof NON_INTERACTIVE_CLI_ENV;
+  value: string;
+  reason: string;
+}> = [
+  {
+    name: "GH_PROMPT_DISABLED",
+    value: NON_INTERACTIVE_CLI_ENV.GH_PROMPT_DISABLED,
+    reason: "Disable interactive GitHub CLI prompts in PTY-backed fx ACP sessions",
+  },
+  {
+    name: "GIT_TERMINAL_PROMPT",
+    value: NON_INTERACTIVE_CLI_ENV.GIT_TERMINAL_PROMPT,
+    reason: "Disable interactive Git credential prompts in PTY-backed fx ACP sessions",
+  },
+  {
+    name: "PAGER",
+    value: NON_INTERACTIVE_CLI_ENV.PAGER,
+    reason: "Avoid blocking on interactive pagers in PTY-backed fx ACP sessions",
+  },
+  {
+    name: "GIT_PAGER",
+    value: NON_INTERACTIVE_CLI_ENV.GIT_PAGER,
+    reason: "Avoid blocking on interactive Git pagers in PTY-backed fx ACP sessions",
+  },
+];
+
+/**
+ * Returns provider env entries for non-interactive CLI defaults that are not
+ * already set in `baseEnv`, so explicit overrides always win.
+ */
+export function nonInteractiveCliEnvEntries(
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): Array<{ name: string; value: string; reason: string }> {
+  const entries: Array<{ name: string; value: string; reason: string }> = [];
+  for (const spec of NON_INTERACTIVE_CLI_ENV_SPECS) {
+    if (baseEnv[spec.name] === undefined) {
+      entries.push({ name: spec.name, value: spec.value, reason: spec.reason });
+    }
+  }
+  return entries;
+}
+
 export function fxEnv(fxHome: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return { ...base, FX_HOME: fxHome, FX_DISABLE_KEYCHAIN: "1" };
+  const env: NodeJS.ProcessEnv = { ...base };
+  for (const [key, value] of Object.entries(NON_INTERACTIVE_CLI_ENV)) {
+    if (env[key] === undefined) env[key] = value;
+  }
+  return { ...env, FX_HOME: fxHome, FX_DISABLE_KEYCHAIN: "1" };
 }
 
 export interface CredentialFile {

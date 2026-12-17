@@ -6,10 +6,12 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   accountFromTokenText,
+  agyEnv,
   agyErrorMessage,
   createSymlinkedTempHome,
   ensureProfileShim,
   loginResponse,
+  nonInteractiveCliEnvEntries,
   parseAuthorizationUrl,
   prependPathDir,
   resolveAgy,
@@ -304,5 +306,47 @@ describe("agy error summaries", () => {
     expect(
       usageSnapshotSchema.parse({ status: "error", message: "verify", verificationUrl: VERIFY_URL }),
     ).toMatchObject({ verificationUrl: VERIFY_URL });
+  });
+});
+
+describe("non-interactive CLI environment defaults", () => {
+  it("injects all 4 non-interactive defaults in agyEnv and nonInteractiveCliEnvEntries without setting CI", () => {
+    const env = agyEnv({ PATH: "/usr/bin", PAGER: undefined });
+    expect(env.GH_PROMPT_DISABLED).toBe("1");
+    expect(env.GIT_TERMINAL_PROMPT).toBe("0");
+    expect(env.PAGER).toBe("cat");
+    expect(env.GIT_PAGER).toBe("cat");
+    expect(env.CI).toBeUndefined();
+
+    const entries = nonInteractiveCliEnvEntries({ PATH: "/usr/bin", GIT_PAGER: undefined });
+    expect(entries.map((e) => [e.name, e.value])).toEqual([
+      ["GH_PROMPT_DISABLED", "1"],
+      ["GIT_TERMINAL_PROMPT", "0"],
+      ["PAGER", "cat"],
+      ["GIT_PAGER", "cat"],
+    ]);
+    expect(entries.every((e) => e.reason.length > 0)).toBe(true);
+    expect(entries.some((e) => e.name === "CI")).toBe(false);
+  });
+
+  it("preserves pre-existing values for any of the 4 env vars without clobbering them", () => {
+    const customEnv: NodeJS.ProcessEnv = {
+      GH_PROMPT_DISABLED: "0",
+      GIT_TERMINAL_PROMPT: "1",
+      PAGER: "less -R",
+      GIT_PAGER: "",
+    };
+    const env = agyEnv(customEnv);
+    expect(env.GH_PROMPT_DISABLED).toBe("0");
+    expect(env.GIT_TERMINAL_PROMPT).toBe("1");
+    expect(env.PAGER).toBe("less -R");
+    expect(env.GIT_PAGER).toBe("");
+    expect(nonInteractiveCliEnvEntries(customEnv)).toEqual([]);
+
+    const partial = nonInteractiveCliEnvEntries({ PAGER: "more", GIT_TERMINAL_PROMPT: "1" });
+    expect(partial.map((e) => [e.name, e.value])).toEqual([
+      ["GH_PROMPT_DISABLED", "1"],
+      ["GIT_PAGER", "cat"],
+    ]);
   });
 });

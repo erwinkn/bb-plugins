@@ -21,6 +21,61 @@ import type { UsageWindow } from "./contract.js";
 export const AGY_COMMAND = "agy";
 export const CODE_REDIRECT_URI = "https://antigravity.google/oauth-callback";
 
+/**
+ * Non-interactive CLI defaults so shell commands spawned inside an ACP PTY
+ * (such as `gh`, `git`, or pagers) fail fast instead of hanging on TTY prompts.
+ * Intentionally omits `CI=1`, which changes test runner and build behavior.
+ */
+export const NON_INTERACTIVE_CLI_ENV = {
+  GH_PROMPT_DISABLED: "1",
+  GIT_TERMINAL_PROMPT: "0",
+  PAGER: "cat",
+  GIT_PAGER: "cat",
+} as const;
+
+const NON_INTERACTIVE_CLI_ENV_SPECS: ReadonlyArray<{
+  name: keyof typeof NON_INTERACTIVE_CLI_ENV;
+  value: string;
+  reason: string;
+}> = [
+  {
+    name: "GH_PROMPT_DISABLED",
+    value: NON_INTERACTIVE_CLI_ENV.GH_PROMPT_DISABLED,
+    reason: "Disable interactive GitHub CLI prompts in PTY-backed Antigravity ACP sessions",
+  },
+  {
+    name: "GIT_TERMINAL_PROMPT",
+    value: NON_INTERACTIVE_CLI_ENV.GIT_TERMINAL_PROMPT,
+    reason: "Disable interactive Git credential prompts in PTY-backed Antigravity ACP sessions",
+  },
+  {
+    name: "PAGER",
+    value: NON_INTERACTIVE_CLI_ENV.PAGER,
+    reason: "Avoid blocking on interactive pagers in PTY-backed Antigravity ACP sessions",
+  },
+  {
+    name: "GIT_PAGER",
+    value: NON_INTERACTIVE_CLI_ENV.GIT_PAGER,
+    reason: "Avoid blocking on interactive Git pagers in PTY-backed Antigravity ACP sessions",
+  },
+];
+
+/**
+ * Returns provider env entries for non-interactive CLI defaults that are not
+ * already set in `baseEnv`, so explicit overrides always win.
+ */
+export function nonInteractiveCliEnvEntries(
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): Array<{ name: string; value: string; reason: string }> {
+  const entries: Array<{ name: string; value: string; reason: string }> = [];
+  for (const spec of NON_INTERACTIVE_CLI_ENV_SPECS) {
+    if (baseEnv[spec.name] === undefined) {
+      entries.push({ name: spec.name, value: spec.value, reason: spec.reason });
+    }
+  }
+  return entries;
+}
+
 const OVERRIDING_ENV = [
   "GEMINI_API_KEY",
   "GOOGLE_API_KEY",
@@ -45,6 +100,9 @@ export const SIGNED_OUT: TokenInfo = { signedIn: false, email: null, credential:
 export function agyEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...baseEnv };
   for (const key of OVERRIDING_ENV) delete env[key];
+  for (const [key, value] of Object.entries(NON_INTERACTIVE_CLI_ENV)) {
+    if (env[key] === undefined) env[key] = value;
+  }
   return {
     ...env,
     AGY_ACP_FORCE_FILE_STORAGE: "1",

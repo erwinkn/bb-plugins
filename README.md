@@ -2435,3 +2435,22 @@ next turn or emit a terminal cancelled/not-delivered status with a one-click
 resend action so steers are never silently dropped or stuck pending in the UI.
 No issue filed. Suggested title:
 `Resolve unaccepted pending steers when their target turn is interrupted`.
+
+### Non-interactive CLI defaults for PTY-backed ACP providers (2026-12-17)
+
+`agy acp` runs shell commands inside an interactive PTY (`/dev/pts/XX`) with
+open stdin. When `git push` fails a pre-push hook or `gh pr create` wants to
+confirm a branch target, `gh` / `git` detect `isatty(0)` and block forever on
+an arrow-key TUI prompt, hanging the entire turn indefinitely (`thr_89pk3krh5q`
+and `thr_hkc2dagkgj`).
+
+`plugins/provider-antigravity` and `plugins/provider-fx` now inject
+`GH_PROMPT_DISABLED=1`, `GIT_TERMINAL_PROMPT=0`, `PAGER=cat`, and
+`GIT_PAGER=cat` (when unset) as defense in depth.
+
+Ask: upstream in `agy`, avoid attaching an open interactive stdin PTY to
+headless `acp` commands (or detect stdin-wait / add a command timeout). In BB
+(`host-daemon` / `provider-acp`), set standard non-interactive defaults
+(`GH_PROMPT_DISABLED=1`, `GIT_TERMINAL_PROMPT=0`, `PAGER=cat`, `GIT_PAGER=cat`)
+uniformly across all providers when unset. No issue filed. Suggested title:
+`Set non-interactive CLI env defaults (GH_PROMPT_DISABLED, GIT_TERMINAL_PROMPT, PAGER) in host-daemon`.

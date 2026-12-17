@@ -63,6 +63,7 @@ async function harness(overrides: Partial<FxPoolDeps> & { statusFor?: (fxHome: s
     pluginDataDir: dataDir,
     home,
     now: () => clock.now,
+    baseEnv: () => ({}),
     resolveFx: async () => "/usr/bin/fx",
     runStatus: async (_cmd, fxHome) => {
       statusRuns.push(fxHome);
@@ -182,9 +183,47 @@ describe("routing", () => {
     expect(entries.map((e) => [e.name, e.value])).toEqual([
       ["FX_HOME", a.fxHome],
       ["FX_DISABLE_KEYCHAIN", "1"],
+      ["GH_PROMPT_DISABLED", "1"],
+      ["GIT_TERMINAL_PROMPT", "0"],
+      ["PAGER", "cat"],
+      ["GIT_PAGER", "cat"],
     ]);
     const counts = Object.fromEntries((await h.pool.status()).accounts.map((x) => [x.label, x.pinnedThreadCount]));
     expect(counts).toEqual({ Default: 0, "AI 1": 2, "AI 2": 2 });
+  });
+
+  it("injects non-interactive CLI env defaults and preserves pre-existing overrides", async () => {
+    let hostEnv: NodeJS.ProcessEnv = {};
+    const h = await harness({ baseEnv: () => hostEnv });
+    const a = await addSignedIn(h, "AI 1");
+
+    const defaults = await h.pool.contributeEnv({ threadId: "t_ni", projectId: null, hostId: "h" });
+    const defaultMap = Object.fromEntries(defaults.map((e) => [e.name, e.value]));
+    expect(defaultMap).toEqual({
+      FX_HOME: a.fxHome,
+      FX_DISABLE_KEYCHAIN: "1",
+      GH_PROMPT_DISABLED: "1",
+      GIT_TERMINAL_PROMPT: "0",
+      PAGER: "cat",
+      GIT_PAGER: "cat",
+    });
+    expect(defaultMap.CI).toBeUndefined();
+
+    // Explicit host env values are not overwritten; unset ones are still injected.
+    hostEnv = { GH_PROMPT_DISABLED: "0", PAGER: "less -R", GIT_PAGER: "" };
+    const partial = await h.pool.contributeEnv({ threadId: "t_ni", projectId: null, hostId: "h" });
+    expect(partial.map((e) => [e.name, e.value])).toEqual([
+      ["FX_HOME", a.fxHome],
+      ["FX_DISABLE_KEYCHAIN", "1"],
+      ["GIT_TERMINAL_PROMPT", "0"],
+    ]);
+
+    hostEnv = { GH_PROMPT_DISABLED: "0", GIT_TERMINAL_PROMPT: "1", PAGER: "less", GIT_PAGER: "delta" };
+    const allOverridden = await h.pool.contributeEnv({ threadId: "t_ni", projectId: null, hostId: "h" });
+    expect(allOverridden.map((e) => [e.name, e.value])).toEqual([
+      ["FX_HOME", a.fxHome],
+      ["FX_DISABLE_KEYCHAIN", "1"],
+    ]);
   });
 
   it("rotates cleanly even when an idle account has a refreshable stale access token or same-ms bursts", async () => {
@@ -507,6 +546,10 @@ describe("server wiring", () => {
     vi.stubEnv("PATH", await tmpDir("fx-empty-path-"));
     const home = await tmpDir("fx-home-");
     vi.stubEnv("HOME", home);
+    vi.stubEnv("GH_PROMPT_DISABLED", undefined);
+    vi.stubEnv("GIT_TERMINAL_PROMPT", undefined);
+    vi.stubEnv("PAGER", undefined);
+    vi.stubEnv("GIT_PAGER", undefined);
     const handlers = new Map<string, (event: unknown) => unknown>();
     let contributeEnv!: (ctx: { threadId: string | null; projectId: string | null; hostId: string }) => Promise<
       readonly { name: string; value: unknown }[]
@@ -556,7 +599,14 @@ describe("server wiring", () => {
     expect(await s.contributeEnv()({ threadId: "thr_1", projectId: null, hostId: "host_mac" })).toEqual([]);
     expect(await s.contributeHealth()({ hostId: "host_mac" })).toBeNull();
     const local = await s.contributeEnv()({ threadId: null, projectId: null, hostId: "host_local" });
-    expect(local.map((e) => e.name)).toEqual(["FX_HOME", "FX_DISABLE_KEYCHAIN"]);
+    expect(local.map((e) => e.name)).toEqual([
+      "FX_HOME",
+      "FX_DISABLE_KEYCHAIN",
+      "GH_PROMPT_DISABLED",
+      "GIT_TERMINAL_PROMPT",
+      "PAGER",
+      "GIT_PAGER",
+    ]);
     expect([...s.handlers.keys()].sort()).toEqual(["thread.archived", "thread.deleted", "thread.idle", "turn.failed"]);
     s.dispose();
   });

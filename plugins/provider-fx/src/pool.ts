@@ -22,6 +22,7 @@ import {
   ensureGoogleSettings,
   ensureProfileDir,
   linkSharedEntries,
+  nonInteractiveCliEnvEntries,
   probeFxStatus,
   resolveFx,
   settlesWithin,
@@ -212,6 +213,7 @@ export interface FxPoolDeps {
   pluginDataDir: string;
   home?: string;
   now?: () => number;
+  baseEnv?: () => NodeJS.ProcessEnv;
   resolveFx?: () => Promise<string | null>;
   runStatus?: StatusRunner;
   spawnLogin?: LoginSpawner;
@@ -234,6 +236,7 @@ export class FxPool {
   private readonly defaultHome: string;
   private readonly profilesRoot: string;
   private readonly now: () => number;
+  private readonly baseEnv: () => NodeJS.ProcessEnv;
   private readonly resolveCmd: () => Promise<string | null>;
   private readonly runStatus: StatusRunner | undefined;
   private readonly spawnLogin: LoginSpawner | undefined;
@@ -274,7 +277,8 @@ export class FxPool {
     this.defaultHome = defaultFxHome(this.home);
     this.profilesRoot = path.join(deps.pluginDataDir, "profiles");
     this.now = deps.now ?? (() => Date.now());
-    this.resolveCmd = deps.resolveFx ?? (() => resolveFx(process.env.PATH, this.home));
+    this.baseEnv = deps.baseEnv ?? (() => process.env);
+    this.resolveCmd = deps.resolveFx ?? (() => resolveFx(this.baseEnv().PATH, this.home));
     this.runStatus = deps.runStatus;
     this.spawnLogin = deps.spawnLogin;
     this.loginTimeoutMs = deps.loginTimeoutMs;
@@ -687,6 +691,7 @@ export class FxPool {
     return [
       { name: "FX_HOME", value: account.fxHome, reason: `Route fx to account ${account.label || account.id}` },
       { name: "FX_DISABLE_KEYCHAIN", value: "1", reason: "Keep each fx account's credentials in its own FX_HOME" },
+      ...nonInteractiveCliEnvEntries(this.baseEnv()),
     ];
   }
 

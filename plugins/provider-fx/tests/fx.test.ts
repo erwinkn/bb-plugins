@@ -6,8 +6,10 @@ import {
   defaultRunStatus,
   displayPath,
   ensureGoogleSettings,
+  fxEnv,
   fxErrorMessage,
   linkSharedEntries,
+  nonInteractiveCliEnvEntries,
   parseAuthorizationUrl,
   parseFxStatus,
   probeFxStatus,
@@ -201,6 +203,48 @@ describe("profile files", () => {
   it("shortens paths under home", () => {
     expect(displayPath("/home/u/.fx", "/home/u")).toBe("~/.fx");
     expect(displayPath("/srv/x", "/home/u")).toBe("/srv/x");
+  });
+
+  it("injects non-interactive CLI env defaults without clobbering pre-existing values or setting CI", () => {
+    const env = fxEnv("/profiles/a", { PATH: "/usr/bin", PAGER: undefined });
+    expect(env).toMatchObject({
+      FX_HOME: "/profiles/a",
+      FX_DISABLE_KEYCHAIN: "1",
+      GH_PROMPT_DISABLED: "1",
+      GIT_TERMINAL_PROMPT: "0",
+      PAGER: "cat",
+      GIT_PAGER: "cat",
+    });
+    expect(env.CI).toBeUndefined();
+
+    const entries = nonInteractiveCliEnvEntries({ PATH: "/usr/bin", GIT_PAGER: undefined });
+    expect(entries.map((e) => [e.name, e.value])).toEqual([
+      ["GH_PROMPT_DISABLED", "1"],
+      ["GIT_TERMINAL_PROMPT", "0"],
+      ["PAGER", "cat"],
+      ["GIT_PAGER", "cat"],
+    ]);
+    expect(entries.every((e) => e.reason.length > 0)).toBe(true);
+    expect(entries.some((e) => e.name === "CI")).toBe(false);
+
+    const custom: NodeJS.ProcessEnv = {
+      GH_PROMPT_DISABLED: "0",
+      GIT_TERMINAL_PROMPT: "1",
+      PAGER: "less -R",
+      GIT_PAGER: "",
+    };
+    const preserved = fxEnv("/profiles/a", custom);
+    expect(preserved.GH_PROMPT_DISABLED).toBe("0");
+    expect(preserved.GIT_TERMINAL_PROMPT).toBe("1");
+    expect(preserved.PAGER).toBe("less -R");
+    expect(preserved.GIT_PAGER).toBe("");
+    expect(nonInteractiveCliEnvEntries(custom)).toEqual([]);
+
+    const partial = nonInteractiveCliEnvEntries({ GH_PROMPT_DISABLED: "0", GIT_PAGER: "delta" });
+    expect(partial.map((e) => [e.name, e.value])).toEqual([
+      ["GIT_TERMINAL_PROMPT", "0"],
+      ["PAGER", "cat"],
+    ]);
   });
 });
 
