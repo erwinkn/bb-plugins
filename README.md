@@ -2414,3 +2414,24 @@ Ask: expose an editable mode on `experimental_SourceCode` (or a host-owned
 runtime) so plugins can offer in-place code editing without bundling a separate
 copy of `@pierre/diffs`. No issue filed. Suggested title:
 `Expose host-owned editable source editor (EditProvider) in plugin SDK`.
+
+### Pending steers stranded when target turn is interrupted (2026-12-17)
+
+When user messages are sent as `target: { kind: "steer", expectedTurnId }` while
+a turn is stuck inside a hung tool/command call (observed on `acp-antigravity`
+in `thr_hkc2dagkgj`, seqs 3582–3584 targeting `da2ac79e68-t7`), and the user
+manually stops the turn (`system/thread/interrupted` → `turn/completed` with
+`status: "interrupted"`), those steer `client/turn/requested` events never
+receive `turn/input/accepted` and are neither converted into queued/next-turn
+inputs nor marked cancelled/dropped.
+
+Effect: `queuedMessageCount` drops to `0` and later turns run normally, but the
+agent never saw the three steered messages while BB's timeline UI continues to
+render them permanently as pending steers.
+
+Ask: when a turn completes or is interrupted with unaccepted steers targeting
+that `expectedTurnId`, either promote them into the thread's pending queue /
+next turn or emit a terminal cancelled/not-delivered status with a one-click
+resend action so steers are never silently dropped or stuck pending in the UI.
+No issue filed. Suggested title:
+`Resolve unaccepted pending steers when their target turn is interrupted`.
