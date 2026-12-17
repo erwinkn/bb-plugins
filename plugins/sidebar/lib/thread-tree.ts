@@ -99,9 +99,9 @@ export function buildThreadTree(
   return roots;
 }
 
-// A hidden worker's live work outranks an older unread reply. A draft belongs
+// Unread replies outrank live work across a collapsed family. A draft belongs
 // only to the thread it was written in.
-const priority = { attention: 3, working: 2, unread: 1, draft: 0, done: 0 };
+const priority = { attention: 3, unread: 2, working: 1, draft: 0, done: 0 };
 export function familyStatus(node: ThreadNode, children = node.children): Status {
   return children.reduce((highest, child) => {
     const next = familyStatus(child);

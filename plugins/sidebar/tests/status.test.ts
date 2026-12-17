@@ -42,8 +42,20 @@ describe("status policy", () => {
     "workflow",
     "plan-mode",
     "working-draft",
-  ] as const)("recognizes live %s even with an unread flag", (indicator) =>
+  ] as const)("puts unread ahead of live %s and draft", (indicator) =>
     expect(statusOf(thread({ indicator, isUnread: true }), true)).toBe(
+      "unread",
+    ),
+  );
+  it.each([
+    "runtime",
+    "background-agent",
+    "background-command",
+    "workflow",
+    "plan-mode",
+    "working-draft",
+  ] as const)("recognizes live %s ahead of draft when read", (indicator) =>
+    expect(statusOf(thread({ indicator, isUnread: false }), true)).toBe(
       "working",
     ),
   );
@@ -52,18 +64,27 @@ describe("status policy", () => {
     "backgroundAgents",
     "backgroundCommands",
     "planMode",
-  ] as const)("uses live %s counts", (activity) =>
+  ] as const)("uses live %s counts when read and lets unread win over them", (activity) => {
     expect(
       statusOf(thread({ activity: { ...thread().activity, [activity]: 1 } })),
-    ).toBe("working"),
-  );
-  it("follows running -> unread -> read -> draft -> cleared", () => {
+    ).toBe("working");
+    expect(
+      statusOf(
+        thread({
+          isUnread: true,
+          activity: { ...thread().activity, [activity]: 1 },
+        }),
+      ),
+    ).toBe("unread");
+  });
+  it("follows unread over running -> running when read -> unread -> read -> draft -> cleared", () => {
     const t = thread({ indicator: "runtime", isUnread: true });
-    expect(statusOf(t)).toBe("working");
+    expect(statusOf(t)).toBe("unread");
+    t.isUnread = false;
+    expect(statusOf(t, true)).toBe("working");
     t.indicator = "unread-success";
     expect(statusOf(t, true)).toBe("unread");
     t.indicator = "none";
-    t.isUnread = false;
     expect(statusOf(t)).toBe("done");
     expect(statusOf(t, true)).toBe("draft");
     expect(statusOf(t, false)).toBe("done");

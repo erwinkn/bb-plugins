@@ -85,7 +85,7 @@ describe("thread families", () => {
     const parent = tree.find((node) => node.thread.id === "parent")!;
     expect(ids(parent.children)).toEqual(["child-pin", "old", "new"]);
   });
-  it("prioritizes attention, then work, then unread across descendants without changing own statuses", () => {
+  it("prioritizes attention, then unread, then work across descendants without changing own statuses", () => {
     const tree = buildThreadTree(
       rows(
         thread({ id: "parent" }),
@@ -106,11 +106,23 @@ describe("thread families", () => {
     expect(tree[0].status).toBe("done");
     expect(tree[0].children[0].status).toBe("working");
     tree[0].children[0].children[0].children = [];
+    expect(familyStatus(tree[0])).toBe("unread");
+    tree[0].children[0].children[0].status = "done";
     expect(familyStatus(tree[0])).toBe("working");
     tree[0].children[0].status = "done";
-    expect(familyStatus(tree[0])).toBe("unread");
     tree[0].children[0].children[0].status = "draft";
     expect(familyStatus(tree[0])).toBe("done");
+  });
+  it("keeps a parent's own unread status ahead of a hidden working child", () => {
+    const tree = buildThreadTree(
+      rows(
+        thread({ id: "lead", isPinned: true, isUnread: true }),
+        thread({ id: "worker", parentThreadId: "lead", indicator: "runtime" }),
+      ),
+    );
+    expect(familyStatus(tree[0])).toBe("unread");
+    tree[0].status = "done";
+    expect(familyStatus(tree[0])).toBe("working");
   });
 });
 

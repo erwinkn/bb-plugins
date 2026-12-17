@@ -121,13 +121,14 @@ it("resolves root overrides before repository membership and keeps all pins ahea
   expect(row("solo")).toBeTruthy();
 });
 
-it("tracks hidden work through live changes and selection", async () => {
+it("tracks hidden work and unread replies through live changes and selection", async () => {
   const threads = fixture();
   mount(threads);
   const group = await slot.findByRole("region", { name: "Equisafe" });
   expect(regions()[0]).toBe(group.getAttribute("aria-label"));
   expect(row("worker")).toBeNull();
-  expect(row("lead")?.querySelector("svg[data-status-icon=working]")?.classList.contains("motion-safe:animate-spin")).toBe(true);
+  // Hidden unread child outranks hidden working child.
+  expect(marker("lead")).toBe("unread");
   const button = within(group).getByRole("button", { name: "Show 3 children of Platform" });
   expect(button.textContent).toBe("");
   expect(button.querySelector('[data-icon="ChevronDown"]')).toBeTruthy();
@@ -149,7 +150,11 @@ it("tracks hidden work through live changes and selection", async () => {
   expect(marker("lead")).toBeUndefined();
   expect(marker("worker")).toBe("working");
   threads.pop();
-  threads[2] = { ...threads[2], indicator: "none" };
+  threads[3] = { ...threads[3], isUnread: false };
+  slot.rerender(<Component {...props} />);
+  expect(row("lead")?.querySelector("svg[data-status-icon=working]")?.classList.contains("motion-safe:animate-spin")).toBe(true);
+  // A pinned thread with its own unread message keeps the bell even while a hidden child runs.
+  threads[0] = { ...threads[0], isUnread: true };
   slot.rerender(<Component {...props} />);
   expect(marker("lead")).toBe("unread");
 });

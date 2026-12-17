@@ -81,13 +81,13 @@ and without Drive, and one directory read per burst of changes.
 | Status          | Rule                                                                        |
 | --------------- | --------------------------------------------------------------------------- |
 | Needs Attention | Pending question or approval, an unread run error, or a snooze that ended.  |
-| Unread          | No current work; BB reports an unread reply.                                |
-| Working         | A live runtime, background agent, command, workflow, or plan.         |
-| Draft           | No attention, work, or unread reply; an unsent draft is known.              |
+| Unread          | No attention needed; BB reports an unread reply.                            |
+| Working         | No attention or unread reply; a live runtime, background agent, command, workflow, or plan. |
+| Draft           | No attention, unread reply, or work; an unsent draft is known.              |
 | Done            | None of the above. This means idle and read, not confirmed task completion. |
 
-Attention takes precedence over work. Work takes precedence over an old unread
-flag. Unread takes precedence over a draft.
+Attention takes precedence over unread. Unread takes precedence over work. Work
+takes precedence over a draft.
 
 ## Order and nesting
 
@@ -120,7 +120,7 @@ Deeper descendants appear at the second level in family order, with their actual
 parent still shown in the info card.
 
 A collapsed row includes the statuses of hidden descendants. Needs Attention
-wins over Working, then Unread, then the parent's own status. Expanding the
+wins over Unread, then Working, then the parent's own status. Expanding the
 row moves each visible worker's signal to that worker. Workers on later pages
 still count toward the parent. The info card always reports the thread's own
 status. When a parent is missing, archived or hidden by BB, visible children

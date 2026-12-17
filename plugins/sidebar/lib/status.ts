@@ -17,7 +17,8 @@ const WORK_INDICATORS = new Set([
   "working-draft",
 ]);
 
-// Live work outranks an old unread flag.
+// Unread replies outrank live work so new messages are not hidden by
+// running turns or background subagents.
 // `woke` is the sidebar's own signal: a snooze ended and the thread has not
 // been opened since, so it needs attention even without a host indicator.
 export function statusOf(
@@ -32,12 +33,12 @@ export function statusOf(
     thread.indicator === "unread-error"
   )
     return "attention";
+  if (thread.isUnread || thread.indicator === "unread-success") return "unread";
   if (
     WORK_INDICATORS.has(thread.indicator) ||
     Object.values(thread.activity).some((count) => count > 0)
   )
     return "working";
-  if (thread.isUnread || thread.indicator === "unread-success") return "unread";
   if (hasDraft || thread.indicator === "draft") return "draft";
   return "done";
 }
