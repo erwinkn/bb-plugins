@@ -92,13 +92,13 @@ plugins from that checkout on every reload or restart.
   worktree there), never on `env_pepnyn24rr` (its registered path is the Mac
   checkout), always with `--permission-mode full`.
   Use one work child per substantial batch, combining related features. Use
-  Gemini Helium High (`acp-antigravity`; use `acp-fx` once fx exposes
-  `gemini-helium`) as the default general workhorse, and GPT-6.3 Astra High
-  (`codex`) for hard tasks and UI work (Claude Opus 5.5 only on explicit opt-in
-  for UI polish/prose). Review Gemini Helium (and any Claude) workers with a
-  fresh Gemini Helium High child (never review Gemini with another model
-  family); Codex workers self-review by default (Gemini Helium second opinion
-  only if needed). Small fixes get no
+  Gemini 4 Neon High (`acp-fx`, falling back to `acp-antigravity`) as the
+  default general workhorse, and GPT-6.3 Astra High (`codex`) for hard tasks
+  and UI work (Claude Opus 5.5 only on explicit opt-in for UI polish/prose).
+  Review Gemini 4 Neon (and any Claude) workers with a fresh Gemini 4 Neon High
+  child (never review Neon with another model family); Codex workers
+  self-review by default (Gemini 4 Neon second opinion only if needed). Small
+  fixes get no
   separate review, and more work children need the user's explicit yes.
   Exception (Erwin, 2026-11-12): tooling gaps that other coordinators route
   here (bb-plugins or the BB fork) need no approval. The orchestrator spawns
