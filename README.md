@@ -2454,3 +2454,28 @@ headless `acp` commands (or detect stdin-wait / add a command timeout). In BB
 (`GH_PROMPT_DISABLED=1`, `GIT_TERMINAL_PROMPT=0`, `PAGER=cat`, `GIT_PAGER=cat`)
 uniformly across all providers when unset. No issue filed. Suggested title:
 `Set non-interactive CLI env defaults (GH_PROMPT_DISABLED, GIT_TERMINAL_PROMPT, PAGER) in host-daemon`.
+
+### Markdown math: support `\(...\)` and `\[...\]` LaTeX delimiters (2026-12-23)
+
+BB 0.52.0 bundles KaTeX (`rehype-katex` + `katex.min.css`) and renders `$$...$$`
+(via `remark-math` + `normalizeMathFences`) and `$...$` (via BB's custom
+`inlineDollarMath` micromark extension), but has no support for standard LaTeX
+`\(...\)` inline or `\[...\]` display delimiters — the default syntax emitted by
+Codex / OpenAI models (observed in `thr_kgb3juhuyy`, `thr_bk7bbg8cej`,
+`thr_8pkej3ibxp`, and `thr_8x4mkefarr`).
+
+Because `markdownMayContainMath` only checks `$$` and `$...$` and neither
+`normalizeMathFences` nor the remark/micromark pipeline handles `\(` / `\[`,
+CommonMark strips the leading backslashes (`\(` → `(`, `\[` → `[`) and parses
+the formula body as plain Markdown (turning `_` pairs into `<em>` and collapsing
+`\\`). A plugin cannot fix this cleanly: `@get-bb/plugin-sdk` exposes no
+remark/rehype hook for core thread messages, and post-render DOM patching cannot
+recover escapes or emphasis already mangled by CommonMark.
+
+Ask: support `\(...\)` and `\[...\]` math delimiters in BB's Markdown pipeline
+(outside fenced/indented code and inline code spans, respecting escaped `\\(` /
+`\\[`), update `markdownMayContainMath` to detect them so KaTeX lazy-loads, and
+teach streaming/incremental block splitting (`streaming-markdown-split` /
+`markdown-incremental-pieces`) not to split open `\[...\]` display math blocks.
+No issue filed. Suggested title:
+`Markdown: render \(...\) and \[...\] LaTeX math delimiters in threads`.
